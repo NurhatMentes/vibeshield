@@ -261,13 +261,10 @@ async function runPerformanceBenchmark() {
   
   const startCache = performance.now();
   
-  // First request to populate the cache
+  // First request populates the cache: the entry is stored once the body was read to the end
   const firstRes = await cachedHandler(req());
   await firstRes.text();
   
-  // Yield execution to allow non-blocking background cache write to complete
-  await new Promise(r => setTimeout(r, 10));
-
   // Blast remaining 999 requests
   for (let i = 1; i < iterations; i++) {
     const res = await cachedHandler(req());

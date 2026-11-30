@@ -5,6 +5,7 @@ import vibeshield
 EXPECTED_PUBLIC_NAMES = [
     "COMMON_PASSWORDS",
     "CachedResponse",
+    "DEFAULT_COMMAND_POLICIES",
     "DEFAULT_SKIP_FIELDS",
     "PromptShield",
     "RAW_BODY_KEY",
@@ -14,7 +15,10 @@ EXPECTED_PUBLIC_NAMES = [
     "VibeShieldBudgetError",
     "VibeShieldCache",
     "VibeShieldCommandInjectionError",
+    "VibeShieldCommandPolicyError",
     "VibeShieldDeserializationError",
+    "VibeShieldExecLimitError",
+    "VibeShieldExecStartError",
     "VibeShieldFetchError",
     "VibeShieldSSRFError",
     "VibeShieldSanitizationError",
