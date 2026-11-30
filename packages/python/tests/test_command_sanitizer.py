@@ -1,7 +1,11 @@
+import ast
+import errno
 import json
 import os
 import re
+import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -15,7 +19,8 @@ from vibeshield.core.exec.command_sanitizer import (
     sanitize_shell_input,
     validate_safe_command,
 )
-from vibeshield.core.exec.safe_exec import VibeShieldExecLimitError, safe_exec
+from vibeshield.core.exec import safe_exec as safe_exec_module
+from vibeshield.core.exec.safe_exec import VibeShieldExecLimitError, VibeShieldExecStartError, safe_exec
 
 PREFIX = "[VibeShield] Command Injection Protection: "
 VECTORS = json.loads(
@@ -26,17 +31,16 @@ POLICY_NAMES = {
     "maxArgs": "max_args",
     "minPositionals": "min_positionals",
     "defaultFlags": "default_flags",
+    "maxPositionals": "max_positionals",
     "timeoutMs": "timeout_ms",
 }
 
 
 def to_native(value):
-    """Vector files use camelCase names and write a pattern as {"pattern": "..."}; the API takes a compiled pattern."""
+    """Vector files use camelCase field names; the {"pattern": "..."} form is accepted by the API as it is."""
     if isinstance(value, list):
         return [to_native(item) for item in value]
     if isinstance(value, dict):
-        if list(value.keys()) == ["pattern"] and isinstance(value["pattern"], str):
-            return re.compile(value["pattern"])
         return {POLICY_NAMES.get(key, key): to_native(item) for key, item in value.items()}
     return value
 
@@ -55,6 +59,31 @@ POSIX_DEFAULTS = build_default_command_policies(False)
 # Gerçek bir süreç: testlerin çalıştığı Python yorumlayıcısı, mutlak yol anahtarıyla.
 PYTHON = sys.executable
 PYTHON_POLICY = {PYTHON: {"allowed_flags": [{"flag": "-c", "value": re.compile(r"[^\n]+")}], "max_args": 2}}
+
+
+def is_gone(pid):
+    """True once the process is gone (or only a zombie waiting for its new parent to reap it)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        return False
+    return text[text.rindex(")") + 2] == "Z"
+
+
+def wait_until_gone(pid):
+    deadline = time.monotonic() + 1.0
+    while not is_gone(pid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert is_gone(pid), f"process {pid} is still running"
+
+
+def open_fds():
+    return len(os.listdir("/proc/self/fd"))
 
 
 def run_python(script, options=None, policy=None):
@@ -152,6 +181,31 @@ class TestValidateSafeCommand:
         for value in ("abc", "xa"):
             with pytest.raises(VibeShieldCommandInjectionError):
                 validate_safe_command("tool", [value], custom)
+
+    def test_compiled_patterns_use_ascii_classes_like_javascript_l3(self):
+        """The digit and word classes are Unicode-aware in Python by default: fullwidth digits and "é" passed only here."""
+        custom = {
+            "num": {"argument": re.compile(r"\d+")},
+            "word": {"argument": re.compile(r"\w+", re.UNICODE)},
+            "text": {"argument": {"pattern": "\\d+"}},
+            "nocase": {"argument": re.compile(r"[a-z]+", re.IGNORECASE)},
+        }
+        assert validate_safe_command("num", ["42"], custom) == ["42"]
+        assert validate_safe_command("word", ["abc_1"], custom) == ["abc_1"]
+        assert validate_safe_command("nocase", ["AbC"], custom) == ["AbC"]
+        for command, value in (("num", "４"), ("num", "٣"), ("word", "é"), ("text", "４"), ("nocase", "ſ")):
+            with pytest.raises(VibeShieldCommandInjectionError):
+                validate_safe_command(command, [value], custom)
+
+    def test_default_policies_are_read_only_l2(self):
+        ping = DEFAULT_COMMAND_POLICIES["ping"]
+        with pytest.raises(TypeError):
+            DEFAULT_COMMAND_POLICIES["sh"] = {}
+        with pytest.raises(TypeError):
+            ping["max_args"] = 64
+        with pytest.raises(TypeError):
+            ping["allowed_flags"][0]["value"]["pattern"] = ".*"
+        assert isinstance(ping["allowed_flags"], tuple)
 
     def test_bytes_pattern_and_unknown_kind_are_setup_errors(self):
         for argument in (re.compile(rb"[a-z]+"), "path", 5, True):
@@ -345,9 +399,180 @@ class TestSafeExecRealProcesses:
             with pytest.raises(VibeShieldCommandInjectionError):
                 safe_exec(command, args)
 
-    def test_missing_program_raises_instead_of_hanging(self):
-        with pytest.raises(FileNotFoundError):
+    def test_missing_program_is_a_typed_start_error_l4(self):
+        with pytest.raises(VibeShieldExecStartError) as exc_info:
             safe_exec("vibeshield-no-such-program", [], None, {"vibeshield-no-such-program": {}})
+        error = exc_info.value
+        assert error.code == "not-found"
+        assert str(error) == "[VibeShield] Command Execution: The program could not be started (not-found)."
+        # FileNotFoundError taşıdığı dosya adıyla birlikte erişilebilir kalmamalı.
+        assert error.__cause__ is None and error.__context__ is None
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+    def test_non_executable_file_is_permission_denied_l4(self, tmp_path):
+        tool = tmp_path / "tool"
+        tool.write_text("#!/bin/sh\necho hi\n")
+        tool.chmod(0o644)
+        with pytest.raises(VibeShieldExecStartError) as exc_info:
+            safe_exec(str(tool), [], None, {str(tool): {}})
+        assert exc_info.value.code == "permission-denied"
+        assert str(tool) not in str(exc_info.value)
+
+    @pytest.mark.parametrize("error,code", [
+        (FileNotFoundError(errno.ENOENT, "No such file", "secret-path"), "not-found"),
+        (NotADirectoryError(errno.ENOTDIR, "Not a directory", "secret-path"), "not-found"),
+        (PermissionError(errno.EACCES, "Permission denied", "secret-path"), "permission-denied"),
+        (OSError(errno.EPERM, "Operation not permitted"), "permission-denied"),
+        (OSError(errno.EMFILE, "Too many open files"), "resource-exhausted"),
+        (OSError(errno.ENFILE, "Too many open files in system"), "resource-exhausted"),
+        (BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable"), "resource-exhausted"),
+        (MemoryError(), "resource-exhausted"),
+        (OSError(errno.ENOMEM, "Cannot allocate memory"), "resource-exhausted"),
+        (OSError(errno.EIO, "I/O error"), "spawn-failed"),
+        (ValueError("embedded null byte"), "spawn-failed"),
+        (subprocess.SubprocessError("Exception occurred in preexec_fn."), "spawn-failed"),
+    ], ids=lambda value: value if isinstance(value, str) else type(value).__name__)
+    def test_every_start_failure_maps_to_a_short_code_l4(self, monkeypatch, error, code):
+        def failing_popen(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(safe_exec_module.subprocess, "Popen", failing_popen)
+        with pytest.raises(VibeShieldExecStartError) as exc_info:
+            run_python("pass")
+        assert exc_info.value.code == code
+        assert "secret-path" not in str(exc_info.value)
+        assert exc_info.value.__context__ is None
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX resource limits")
+    def test_fd_exhaustion_never_leaks_an_untyped_error_h1(self):
+        """200 concurrent calls under a low descriptor limit: every call ends with a result or a typed error."""
+        script = "\n".join([
+            "import collections, resource, sys, threading",
+            "from vibeshield.core.exec.safe_exec import safe_exec, VibeShieldExecStartError",
+            "resource.setrlimit(resource.RLIMIT_NOFILE, (60, 60))",
+            "policy = {sys.executable: {'allowed_flags': [{'flag': '-c', 'value': {'pattern': '.+'}}], 'max_args': 2}}",
+            "seen = collections.Counter()",
+            "def work():",
+            "    try:",
+            "        safe_exec(sys.executable, ['-c', 'import time;time.sleep(0.3)'], {'timeout_ms': 20000}, policy)",
+            "        seen['ok'] += 1",
+            "    except VibeShieldExecStartError as error:",
+            "        seen['start:' + error.code] += 1",
+            "    except BaseException as error:",
+            "        seen['untyped:' + type(error).__name__] += 1",
+            "threads = [threading.Thread(target=work) for _ in range(200)]",
+            "[t.start() for t in threads]",
+            "[t.join() for t in threads]",
+            "print(dict(seen))",
+        ])
+        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"))
+        done = subprocess.run([sys.executable, "-B", "-c", script], capture_output=True, text=True, env=env, timeout=120)
+        assert done.returncode == 0, done.stderr
+        seen = ast.literal_eval(done.stdout.strip().splitlines()[-1])
+        assert sum(seen.values()) == 200
+        assert not [key for key in seen if key.startswith("untyped")], seen
+        assert seen.get("start:resource-exhausted", 0) > 0, seen
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+    @pytest.mark.parametrize("limit", ["timeout", "output"])
+    def test_descendants_are_killed_and_nothing_is_leaked_m2(self, tmp_path, limit):
+        """Only the direct child used to be killed: descendants lived on, with 2 threads and 2 pipes per call."""
+        flood = 'exec("while True: sys.stdout.write(chr(121)*65536)")' if limit == "output" else "time.sleep(60)"
+        threads_before, fds_before = threading.active_count(), open_fds()
+        pids = []
+        for i in range(5):
+            pid_file = tmp_path / f"{limit}-{i}.pid"
+            script = (
+                "import subprocess,sys,time;"
+                'c=subprocess.Popen([sys.executable,"-c","import time;time.sleep(60)"]);'
+                f'open({str(pid_file)!r},"w").write(str(c.pid));{flood}'
+            )
+            started = time.monotonic()
+            with pytest.raises(VibeShieldExecLimitError) as exc_info:
+                run_python(script, {"timeout_ms": 600 if limit == "timeout" else 10000})
+            assert exc_info.value.limit == limit
+            assert time.monotonic() - started < (1.2 if limit == "timeout" else 5)
+            pids.append(int(pid_file.read_text()))
+        for pid in pids:
+            wait_until_gone(pid)
+        assert threading.active_count() == threads_before
+        assert open_fds() == fds_before
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+    def test_child_runs_in_its_own_process_group_m2(self):
+        result = run_python("import os,sys;sys.stdout.write(str(os.getpgid(0)==os.getpid())+' '+str(os.getpgid(0)))")
+        own_group, group = result["stdout"].split()
+        assert own_group == "True" and int(group) != os.getpgid(0)
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+    def test_timeout_is_honoured_when_the_kill_fails_m1(self, monkeypatch):
+        """A child that cannot be killed (setuid, sudo) used to block the caller for its whole lifetime."""
+        created = []
+        real_popen = subprocess.Popen
+
+        class UnkillablePopen(real_popen):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                created.append(self)
+
+            def kill(self):
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        def denied(*args):
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        monkeypatch.setattr(safe_exec_module.subprocess, "Popen", UnkillablePopen)
+        monkeypatch.setattr(safe_exec_module.os, "killpg", denied, raising=False)
+        started = time.monotonic()
+        try:
+            with pytest.raises(VibeShieldExecLimitError) as exc_info:
+                run_python("import time;time.sleep(8)", {"timeout_ms": 300})
+            assert exc_info.value.limit == "timeout"
+            assert time.monotonic() - started < 2.0
+        finally:
+            monkeypatch.undo()
+            for process in created:
+                real_popen.kill(process)
+                process.wait(timeout=5)
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+    @pytest.mark.parametrize("failing_start", [1, 2])
+    def test_child_is_killed_and_reaped_when_a_reader_cannot_start_l1(self, monkeypatch, failing_start):
+        created = []
+        real_popen = subprocess.Popen
+
+        class RecordingPopen(real_popen):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                created.append(self)
+
+        real_start = threading.Thread.start
+        calls = {"count": 0}
+
+        def flaky_start(self):
+            calls["count"] += 1
+            if calls["count"] == failing_start:
+                raise RuntimeError("can't start new thread")
+            return real_start(self)
+
+        threads_before, fds_before = threading.active_count(), open_fds()
+        monkeypatch.setattr(safe_exec_module.subprocess, "Popen", RecordingPopen)
+        monkeypatch.setattr(threading.Thread, "start", flaky_start)
+        started = time.monotonic()
+        with pytest.raises(VibeShieldExecStartError) as exc_info:
+            run_python("import time;time.sleep(47)", {"timeout_ms": 5000})
+        monkeypatch.undo()
+        assert exc_info.value.code == "resource-exhausted"
+        assert time.monotonic() - started < 2.0
+        assert len(created) == 1 and created[0].returncode is not None
+        assert threading.active_count() == threads_before
+        assert open_fds() == fds_before
+
+    def test_none_means_the_default_everywhere_l5(self):
+        policy = {PYTHON: dict(PYTHON_POLICY[PYTHON], timeout_ms=None, min_positionals=None, default_flags=None)}
+        options = {"timeout_ms": None, "max_output_bytes": None, "cwd": None, "env": None}
+        assert run_python('import sys;sys.stdout.write("ok")', options, policy)["stdout"] == "ok"
+        assert validate_safe_command("dig", ["+short", "example.com"], None) == ["+short", "example.com"]
 
     def test_output_is_decoded_as_utf8(self):
         result = run_python("import sys;sys.stdout.buffer.write(bytes([0xc3,0xa9,0xff]))")

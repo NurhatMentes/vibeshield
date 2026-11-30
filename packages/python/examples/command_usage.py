@@ -14,7 +14,6 @@ Run with: python examples/command_usage.py
 
 import json
 import os
-import re
 import sys
 
 # Allow importing from src/vibeshield
@@ -27,6 +26,7 @@ from vibeshield import (
     VibeShieldCommandInjectionError,
     VibeShieldCommandPolicyError,
     VibeShieldExecLimitError,
+    VibeShieldExecStartError,
 )
 
 
@@ -52,6 +52,8 @@ scenarios = [
     ("ping", ["-c", "2", "example.com"]),
     ("dig", ["+short", "example.com"]),
     ("host", ["-t", "MX", "example.com"]),
+    ("host", ["example.com", "attacker-ns.example"]),  # a second positional would choose the resolver
+    ("dig", ["example.com", "any"]),  # bare type keyword instead of the allow-listed -t
     ("ping", ["-f", "8.8.8.8"]),  # option that is not in ping's policy
     ("ping", ["--help"]),
     ("dig", ["-f", ".env"]),  # would read a local file
@@ -71,7 +73,7 @@ print()
 print("--- 2. Custom policy map ---")
 policies = {
     "curl": {
-        "allowed_flags": ["--silent", "--fail", {"flag": "--max-time", "value": re.compile(r"[0-9]{1,2}")}],
+        "allowed_flags": ["--silent", "--fail", {"flag": "--max-time", "value": {"pattern": "[0-9]{1,2}"}}],
         "default_flags": [{"flag": "--max-time", "value": "5"}],
         "argument": "url",
         "min_positionals": 1,
@@ -107,8 +109,11 @@ try:
     print(f"[DONE] exit code: {result['code']}")
     for line in result["stdout"].splitlines()[:3]:
         print(f"  {line}")
-except FileNotFoundError:
-    print("[INFO] ping is not installed on this machine; nothing was run.")
+except VibeShieldExecStartError as e:
+    if e.code == "not-found":
+        print("[INFO] ping is not installed on this machine; nothing was run.")
+    else:
+        print(f"[ERROR] {e}")
 except VibeShieldExecLimitError as e:
     print(f"[KILLED] {e}")
 
@@ -120,7 +125,7 @@ except VibeShieldCommandInjectionError as e:
     print(f"[BLOCKED] {e}")
 
 # Limits, shown with this Python interpreter registered by absolute path (fixed demo scripts only).
-python = {sys.executable: {"allowed_flags": [{"flag": "-c", "value": re.compile(r"[^\n]+")}], "max_args": 2}}
+python = {sys.executable: {"allowed_flags": [{"flag": "-c", "value": {"pattern": ".+"}}], "max_args": 2}}
 
 print("\nA program that never exits, with timeout_ms: 500")
 try:

@@ -1,4 +1,6 @@
+import errno
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -19,6 +21,21 @@ _OPTION_KEYS = ("timeout_ms", "max_output_bytes", "cwd", "env")
 _POSIX_ENV_KEYS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE")
 _WINDOWS_ENV_KEYS = ("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP")
 _READ_CHUNK = 65536
+# Öldürme isteğinden sonra sürecin toplanması ve okuyucuların bitmesi için tanınan süre (saniye).
+_CLEANUP_GRACE = 1.0
+_START_ERROR_CODES = {
+    errno.ENOENT: "not-found",
+    errno.ENOTDIR: "not-found",
+    errno.EACCES: "permission-denied",
+    errno.EPERM: "permission-denied",
+    errno.EMFILE: "resource-exhausted",
+    errno.ENFILE: "resource-exhausted",
+    errno.EAGAIN: "resource-exhausted",
+    errno.ENOMEM: "resource-exhausted",
+}
+# POSIX'te çocuk kendi oturumunda (süreç grubunda) başlatılır; böylece torunlarıyla birlikte öldürülebilir.
+# Windows'ta süreç grubu yoktur: yalnızca doğrudan çocuk öldürülür.
+_USE_PROCESS_GROUP = os.name == "posix"
 
 
 class VibeShieldExecLimitError(RuntimeError):
@@ -26,6 +43,19 @@ class VibeShieldExecLimitError(RuntimeError):
     def __init__(self, limit: str, message: str):
         super().__init__(f"[VibeShield] Command Execution: {message}")
         self.limit = limit
+        self.message = message
+
+
+class VibeShieldExecStartError(RuntimeError):
+    """
+    Raised when the program could not be started. ``code`` is one of ``'not-found'``,
+    ``'permission-denied'``, ``'resource-exhausted'``, ``'spawn-failed'``; the operating-system error,
+    the path and the arguments are deliberately left out.
+    """
+    def __init__(self, code: str):
+        message = f"The program could not be started ({code})."
+        super().__init__(f"[VibeShield] Command Execution: {message}")
+        self.code = code
         self.message = message
 
 
@@ -84,23 +114,67 @@ def _normalize_options(options: Any) -> Dict[str, Any]:
     }
 
 
+def _start_error_code(error: BaseException) -> str:
+    """Maps an operating-system spawn error to the short public code; nothing else of the error is kept."""
+    if isinstance(error, MemoryError):
+        return "resource-exhausted"
+    if isinstance(error, OSError):
+        return _START_ERROR_CODES.get(error.errno, "spawn-failed")
+    return "spawn-failed"
+
+
+def _start_process(argv: List[str], env: Dict[str, str], cwd: Optional[str]) -> "subprocess.Popen[bytes]":
+    code = None
+    try:
+        return subprocess.Popen(
+            argv,
+            shell=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            cwd=cwd,
+            start_new_session=_USE_PROCESS_GROUP,
+        )
+    except (OSError, ValueError, MemoryError, subprocess.SubprocessError) as error:
+        code = _start_error_code(error)
+    # except bloğunun dışında yükseltilir: özgün hata (dosya adı ve argümanlarla) __context__ olarak kalmaz.
+    raise VibeShieldExecStartError(code)
+
+
+def _kill_tree(process: "subprocess.Popen[bytes]") -> None:
+    """Kills the program and, where process groups exist, everything it started. Never raises."""
+    if _USE_PROCESS_GROUP:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            # Grup çoktan bitmiş (ESRCH) ya da öldürülemiyor (EPERM) olabilir; çağıran yine de beklemez.
+            pass
+    try:
+        process.kill()
+    except OSError:
+        pass
+
+
 class _OutputCollector:
-    """Reads both pipes on daemon threads and kills the process as soon as the shared cap is exceeded."""
+    """Reads both pipes on daemon threads and kills the process tree as soon as the shared cap is exceeded."""
 
     def __init__(self, process: "subprocess.Popen[bytes]", max_bytes: int):
         self._process = process
         self._max_bytes = max_bytes
         self._lock = threading.Lock()
         self._total = 0
+        self._threads: List[threading.Thread] = []
         self.overflowed = False
         self.stdout: List[bytes] = []
         self.stderr: List[bytes] = []
-        self._threads = [
-            threading.Thread(target=self._drain, args=(process.stdout, self.stdout), daemon=True),
-            threading.Thread(target=self._drain, args=(process.stderr, self.stderr), daemon=True),
-        ]
-        for thread in self._threads:
+
+    def start(self) -> None:
+        """Starts the readers. May raise RuntimeError when no thread can be started."""
+        for stream, chunks in ((self._process.stdout, self.stdout), (self._process.stderr, self.stderr)):
+            thread = threading.Thread(target=self._drain, args=(stream, chunks), daemon=True)
             thread.start()
+            self._threads.append(thread)
 
     def _drain(self, stream: Any, chunks: List[bytes]) -> None:
         try:
@@ -114,7 +188,7 @@ class _OutputCollector:
                     self._total += len(chunk)
                     if self._total > self._max_bytes:
                         self.overflowed = True
-                        _kill(self._process)
+                        _kill_tree(self._process)
                         return
                     chunks.append(chunk)
         except (OSError, ValueError):
@@ -122,17 +196,19 @@ class _OutputCollector:
             return
 
     def join(self, deadline: float) -> bool:
-        """Waits for both readers until the deadline; False when a pipe is still open (held by a descendant)."""
+        """Waits for the started readers until the deadline; False when a pipe is still open."""
         for thread in self._threads:
             thread.join(max(0.0, deadline - time.monotonic()))
         return not any(thread.is_alive() for thread in self._threads)
 
 
-def _kill(process: "subprocess.Popen[bytes]") -> None:
-    try:
-        process.kill()
-    except OSError:
-        pass
+def _close_pipes(process: "subprocess.Popen[bytes]") -> None:
+    for stream in (process.stdout, process.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
 
 
 def safe_exec(
@@ -146,14 +222,17 @@ def safe_exec(
 
     It is not a way to evaluate code: only programs that have a policy can run, and only with the
     options and arguments their policy allows. The program gets no stdin, a minimal environment,
-    a timeout and an output cap; when a limit is hit the program is killed and
-    ``VibeShieldExecLimitError`` is raised.
+    a timeout and an output cap. When a limit is hit the program is killed together with the
+    processes it started (its process group; on Windows only the program itself) and
+    ``VibeShieldExecLimitError`` is raised. The call never waits longer than the timeout plus a
+    short clean-up grace, even when the program cannot be killed.
 
     Args:
         command: Program to run; a key of the policy map (default: ping, nslookup, dig, host, whois).
         args: Arguments for the program.
         options: ``timeout_ms`` (default: the policy's value, else 10 000), ``max_output_bytes``
-            (stdout + stderr, default 1 MiB), ``cwd``, ``env``. Anything else is rejected.
+            (stdout + stderr, default 1 MiB), ``cwd``, ``env``. ``None`` means the default;
+            anything else is rejected.
         allowed_commands: Optional policy map replacing the built-in one.
 
     Returns:
@@ -163,43 +242,51 @@ def safe_exec(
     Raises:
         VibeShieldCommandInjectionError: If the command or an argument is rejected.
         VibeShieldCommandPolicyError: If the policy map or an option is invalid.
+        VibeShieldExecStartError: If the program could not be started.
         VibeShieldExecLimitError: If the timeout or the output cap is hit.
     """
     opts = _normalize_options(options)
     resolved = resolve_safe_command(command, args, allowed_commands)
     timeout_ms = opts["timeout_ms"] or resolved.timeout_ms or DEFAULT_EXEC_TIMEOUT_MS
 
-    process = subprocess.Popen(
-        [resolved.command] + resolved.args,
-        shell=False,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=opts["env"],
-        cwd=opts["cwd"],
-    )
+    process = _start_process([resolved.command] + resolved.args, opts["env"], opts["cwd"])
     deadline = time.monotonic() + timeout_ms / 1000
     collector = _OutputCollector(process, opts["max_output_bytes"])
     timed_out = False
+    readers_failed = False
+    finished = False
     try:
         try:
-            process.wait(timeout=timeout_ms / 1000)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-        # Süreç bitse bile boruyu elinde tutan bir torun süreç okumayı sonsuza dek bekletebilir.
-        if not timed_out and not collector.join(deadline):
-            timed_out = True
+            collector.start()
+        except RuntimeError:
+            # "can't start new thread": çıktı okunamaz; süreç aşağıda öldürülür ve toplanır.
+            readers_failed = True
+        if not readers_failed:
+            try:
+                process.wait(timeout=timeout_ms / 1000)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+            # Süreç bitse bile boruyu elinde tutan bir torun süreç okumayı sonsuza dek bekletebilir.
+            if not timed_out and not collector.join(deadline):
+                timed_out = True
+        finished = not (timed_out or readers_failed or collector.overflowed)
     finally:
-        if process.poll() is None:
-            _kill(process)
-            process.wait()
-        # Okuyucular daemon'dur: boru bir torun süreçte açık kaldıysa çağıran yine de beklemez.
-        # Akışlar yalnızca okuyucular bittiyse kapatılır (read() içindeki bir akışı kapatmak kilitlenir).
-        if collector.join(time.monotonic() + 1.0):
-            for stream in (process.stdout, process.stderr):
-                if stream is not None:
-                    stream.close()
+        cleanup_deadline = time.monotonic() + _CLEANUP_GRACE
+        if not finished:
+            _kill_tree(process)
+            try:
+                # Öldürülemeyen bir süreç (EPERM) çağıranı ömrü boyunca bekletmesin.
+                process.wait(timeout=_CLEANUP_GRACE)
+            except subprocess.TimeoutExpired:
+                pass
+        # Okuyucular daemon'dur ve grup öldürülünce boru kapandığı için biter. Bir boru yine de açık
+        # kaldıysa (oturumdan ayrılmış ya da öldürülemeyen süreç) akış kapatılmaz: read() içindeki bir
+        # akışı kapatmak kilitlenir; çağıran beklemeden döner.
+        if collector.join(cleanup_deadline):
+            _close_pipes(process)
 
+    if readers_failed:
+        raise VibeShieldExecStartError("resource-exhausted")
     if collector.overflowed:
         raise VibeShieldExecLimitError("output", f"Command output exceeded {opts['max_output_bytes']} bytes.")
     if timed_out:

@@ -16,6 +16,7 @@ EXPECTED_PUBLIC_NAMES = [
     "VibeShieldCommandPolicyError",
     "VibeShieldDeserializationError",
     "VibeShieldExecLimitError",
+    "VibeShieldExecStartError",
     "VibeShieldSSRFError",
     "VibeShieldSanitizationError",
     "VibeShieldSchemaError",

@@ -115,7 +115,7 @@ class TestInputType:
 
 
 class TestOptions:
-    @pytest.mark.parametrize("max_depth", [float("nan"), float("inf"), "abc", "5", None, True, 0, -1, 2.0, [], {}])
+    @pytest.mark.parametrize("max_depth", [float("nan"), float("inf"), "abc", "5", True, 0, -1, 2.0, [], {}, 2 ** 53])
     def test_invalid_max_depth_does_not_disable_the_limit(self, max_depth):
         deep = "[" * 200 + "]" * 200
         with pytest.raises(VibeShieldDeserializationError, match="max_depth must be a positive integer"):
@@ -123,10 +123,19 @@ class TestOptions:
         with pytest.raises(VibeShieldDeserializationError, match="max_depth must be a positive integer"):
             enforce_safe_json(deep, max_depth)
 
-    @pytest.mark.parametrize("max_bytes", [float("inf"), "1000", None, True, 0, -1, 10.0])
+    @pytest.mark.parametrize("max_bytes", [float("inf"), "1000", True, 0, -1, 10.0, 2 ** 53, 10 ** 30])
     def test_invalid_max_bytes(self, max_bytes):
         with pytest.raises(VibeShieldDeserializationError, match="max_bytes must be a positive integer"):
             safe_json_parse("{}", max_bytes=max_bytes)
+
+    def test_none_means_the_default_l5(self):
+        deep = "[" * 65 + "]" * 65
+        with pytest.raises(VibeShieldDeserializationError, match="Maximum JSON depth of 64 exceeded"):
+            safe_json_parse(deep, max_depth=None, max_bytes=None)
+        assert enforce_safe_json('{"a": 1}', None, None) == {"a": 1}
+
+    def test_limits_share_the_javascript_safe_integer_range_l5(self):
+        assert safe_json_parse("{}", max_depth=2 ** 53 - 1, max_bytes=2 ** 53 - 1) == {}
 
     def test_huge_max_depth_cannot_become_a_recursion_error(self):
         deep = "[" * 15000 + "]" * 15000
@@ -142,7 +151,8 @@ class TestOptions:
 
         assert array_depth(nested_call(200)) == 256
 
-    def test_recursion_error_is_reported_as_a_depth_error(self):
+    def test_depth_256_survives_a_small_recursion_limit(self):
+        """The cleaner is iterative: it adds no Python frames per nesting level."""
         deep = "[" * 256 + "]" * 256
         limit = sys.getrecursionlimit()
 
@@ -151,10 +161,26 @@ class TestOptions:
 
         sys.setrecursionlimit(400)
         try:
-            with pytest.raises(VibeShieldDeserializationError, match="Maximum JSON depth"):
-                nested_call(250)
+            try:
+                assert array_depth(nested_call(100)) == 256
+            except VibeShieldDeserializationError as error:
+                # Interpreters whose C JSON scanner shares the Python recursion limit fail closed instead.
+                assert "Maximum JSON depth" in str(error)
         finally:
             sys.setrecursionlimit(limit)
+
+    def test_recursion_error_is_reported_as_a_depth_error(self, monkeypatch):
+        from vibeshield.core.exec import deserialization_protector
+
+        def exhausted(*args, **kwargs):
+            raise RecursionError("maximum recursion depth exceeded")
+
+        monkeypatch.setattr(deserialization_protector.json, "loads", exhausted)
+        with pytest.raises(VibeShieldDeserializationError) as exc_info:
+            safe_json_parse("[[1]]", max_depth=5)
+        monkeypatch.undo()
+        assert str(exc_info.value) == PREFIX + "Maximum JSON depth of 5 exceeded."
+        assert exc_info.value.__context__ is None
 
 
 class TestNumbers:
@@ -181,7 +207,24 @@ class TestErrorsAndLimits:
         with pytest.raises(VibeShieldDeserializationError) as exc_info:
             safe_json_parse('{"password": "%s" oops}' % secret)
         assert str(exc_info.value) == PREFIX + "Malformed JSON payload."
-        assert exc_info.value.__cause__ is None and exc_info.value.__suppress_context__
+        # JSONDecodeError keeps the whole payload in .doc; it must not stay reachable from the typed error.
+        assert exc_info.value.__cause__ is None and exc_info.value.__context__ is None
+
+    @pytest.mark.parametrize("payload", [
+        '{"password": "hunter2-secret-token" oops}',
+        '{"password": "hunter2-secret-token", "n": NaN}',
+        b'{"password": "hunter2-secret-token", "x": "\xff"}',
+        '{"password": "hunter2-secret-token", "n": 1e999}',
+        "[" * 300 + '"hunter2-secret-token"',
+        "[1, 2]",
+    ])
+    def test_no_error_keeps_the_payload_reachable(self, payload):
+        for parse in (safe_json_parse, enforce_safe_json):
+            with pytest.raises(VibeShieldDeserializationError) as exc_info:
+                parse(payload) if parse is enforce_safe_json or payload != "[1, 2]" else enforce_safe_json(payload)
+            error = exc_info.value
+            assert error.__cause__ is None and error.__context__ is None
+            assert "hunter2" not in str(error) and "hunter2" not in repr(error.args)
 
     def test_50_mb_body_is_rejected_by_size_without_parsing(self):
         big = "[" + "1," * 25_000_000 + "1]"

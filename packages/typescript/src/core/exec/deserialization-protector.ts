@@ -37,12 +37,12 @@ export const DEFAULT_JSON_MAX_DEPTH = 64;
 export const JSON_MAX_DEPTH_LIMIT = 256;
 export const DEFAULT_JSON_MAX_BYTES = 1024 * 1024;
 
-/** Options of `safeJsonParse`. */
+/** Options of `safeJsonParse`. `null` or `undefined` means "use the default". */
 export interface SafeJsonOptions {
   /** Maximum nesting depth (default 64; values above 256 are clamped to 256). */
-  maxDepth?: number;
+  maxDepth?: number | null;
   /** Maximum size of the UTF-8 encoded text in bytes (default 1 MiB). */
-  maxBytes?: number;
+  maxBytes?: number | null;
 }
 
 interface JsonLimits {
@@ -50,8 +50,9 @@ interface JsonLimits {
   maxBytes: number;
 }
 
-function resolveJsonLimits(options: SafeJsonOptions | undefined): JsonLimits {
-  if (options !== undefined && (options === null || typeof options !== 'object' || Array.isArray(options))) {
+function resolveJsonLimits(options: SafeJsonOptions | null | undefined): JsonLimits {
+  // null ve undefined "ayarlanmadı, varsayılanı kullan" demektir (Python'daki None gibi).
+  if (options !== undefined && options !== null && (typeof options !== 'object' || Array.isArray(options))) {
     throw new VibeShieldDeserializationError('Options must be an object.');
   }
   for (const key of Object.keys(options ?? {})) {
@@ -59,8 +60,8 @@ function resolveJsonLimits(options: SafeJsonOptions | undefined): JsonLimits {
       throw new VibeShieldDeserializationError('Unknown option; supported options: maxDepth, maxBytes.');
     }
   }
-  const maxDepth = options?.maxDepth === undefined ? DEFAULT_JSON_MAX_DEPTH : options.maxDepth;
-  const maxBytes = options?.maxBytes === undefined ? DEFAULT_JSON_MAX_BYTES : options.maxBytes;
+  const maxDepth = options?.maxDepth ?? DEFAULT_JSON_MAX_DEPTH;
+  const maxBytes = options?.maxBytes ?? DEFAULT_JSON_MAX_BYTES;
   // NaN, kesirli sayı veya metin sınırı sessizce devre dışı bırakmasın.
   if (typeof maxDepth !== 'number' || !Number.isSafeInteger(maxDepth) || maxDepth < 1) {
     throw new VibeShieldDeserializationError('maxDepth must be a positive integer.');
@@ -75,7 +76,7 @@ function resolveJsonLimits(options: SafeJsonOptions | undefined): JsonLimits {
  * Validates the options, the input type and the size, in that order, and returns the effective limits.
  * Shared by `safeJsonParse` and `enforceSafeJson` so both apply the same checks before looking at the text.
  */
-export function checkJsonInput(text: unknown, options?: SafeJsonOptions): JsonLimits {
+export function checkJsonInput(text: unknown, options?: SafeJsonOptions | null): JsonLimits {
   const limits = resolveJsonLimits(options);
   // JSON.parse girdiyi metne çevirir (Buffer, tek elemanlı dizi); sınır denetimleri ise metin varsayar.
   if (typeof text !== 'string') {
@@ -163,7 +164,7 @@ function cleanJsonValue(value: unknown): unknown {
  * @returns The parsed and sanitized value.
  * @throws VibeShieldDeserializationError on a non-string input, an invalid option, a limit or malformed JSON.
  */
-export function safeJsonParse<T>(text: string, options?: SafeJsonOptions): T {
+export function safeJsonParse<T>(text: string, options?: SafeJsonOptions | null): T {
   const { maxDepth } = checkJsonInput(text, options);
   checkJsonDepth(text, maxDepth);
 

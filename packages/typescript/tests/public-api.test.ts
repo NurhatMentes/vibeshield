@@ -13,6 +13,7 @@ const EXPECTED_EXPORTS = [
   'VibeShieldCommandPolicyError',
   'VibeShieldDeserializationError',
   'VibeShieldExecLimitError',
+  'VibeShieldExecStartError',
   'VibeShieldSSRFError',
   'VibeShieldSanitizationError',
   'VibeShieldSchemaError',

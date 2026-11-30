@@ -18,9 +18,9 @@ export {
   VibeShieldCommandInjectionError,
   VibeShieldCommandPolicyError
 } from './core/exec/command-sanitizer.js';
-export type { ArgumentKind, CommandPolicy, CommandPolicyMap, DefaultFlag, FlagWithValue } from './core/exec/command-sanitizer.js';
-export { safeExec, VibeShieldExecLimitError } from './core/exec/safe-exec.js';
-export type { ExecResult, SafeExecOptions } from './core/exec/safe-exec.js';
+export type { ArgumentKind, CommandPolicy, CommandPolicyMap, DefaultFlag, FlagWithValue, PatternSpec } from './core/exec/command-sanitizer.js';
+export { safeExec, VibeShieldExecLimitError, VibeShieldExecStartError } from './core/exec/safe-exec.js';
+export type { ExecResult, ExecStartErrorCode, SafeExecOptions } from './core/exec/safe-exec.js';
 export * from './types/index.js';
 export { safeJsonParse, detectUnsafeDeserialization, VibeShieldDeserializationError } from './core/exec/deserialization-protector.js';
 export type { SafeJsonOptions } from './core/exec/deserialization-protector.js';

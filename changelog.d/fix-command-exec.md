@@ -26,3 +26,22 @@
 - `validateSafeCommand` / `validate_safe_command` return the argument vector that would be executed (default flags included).
 - Shared vectors `test-vectors/command-policy.json` and `test-vectors/safe-json.json`, asserted by both test suites.
 - AI rule templates in `ai-rules/` no longer present `safeExec` as the alternative to `eval()` / `exec()`: it runs an allow-listed external program with validated arguments and is not a way to evaluate code.
+
+### Security — command execution, review round (TypeScript + Python)
+- TypeScript: a failed spawn (file-descriptor exhaustion, missing program) no longer produces an untyped `TypeError`, an unhandled `'error'` event that killed the Node process, or a second uncaught error from the timeout timer. The `error` listener is attached before any stream is touched, missing stdio streams are tolerated and the promise settles exactly once.
+- Python: the timeout is honoured even when the program cannot be killed (`PermissionError`, e.g. a setuid child): the call returns after the timeout plus a clean-up grace of one second instead of blocking for the child's whole lifetime. If a reader thread cannot be started the child is killed and reaped instead of being left running.
+- The program runs in its own process group (`detached` in Node, `start_new_session` in Python) and the whole group is killed on a timeout or on the output cap: descendants no longer outlive the call, and Python no longer leaks two reader threads and two pipe descriptors per call. On Windows only the program itself is killed.
+- The built-in policies accept exactly one target. `host name attacker-ns` and `nslookup name evil-ns` let the caller choose the resolver; `dig +tcp axfr name`, `dig name any` and `dig version.bind txt ch` bypassed the `-t` allow-list through bare type/class keywords and ran several queries per call; `ping` accepted several hosts. `dig` additionally requires a name with at least two labels (or an IP address), which no type or class keyword can satisfy.
+- Custom patterns behave the same in both languages for `\d` and `\w`: Python evaluates every pattern with ASCII character classes (it accepted `４`, `٣`, `é`).
+- TypeScript: the exported `DEFAULT_COMMAND_POLICIES` contain no `RegExp` object any more (one shared instance could be rewritten with `.compile()` and weakened every policy map built from the defaults); the object is deeply frozen and the built-in policies are compiled from a private copy.
+- Python: typed JSON errors no longer keep the decoder's exception reachable through `__context__` (`JSONDecodeError.doc` and `UnicodeDecodeError.object` hold the whole payload).
+
+### Changed (breaking) — command execution, review round
+- New policy field `maxPositionals` / `max_positionals`, default **1**. A policy that needs more positional arguments must say so.
+- Built-in policies: one positional argument each; `nslookup name server` and `dig name TYPE` are rejected (use `-type=` / `-t`), `dig` rejects single-label names.
+- A program that cannot be started raises `VibeShieldExecStartError` with `code` `not-found`, `permission-denied`, `resource-exhausted` or `spawn-failed` (was Node's `Error: spawn … ENOENT` carrying `spawnargs`, and `FileNotFoundError` / `PermissionError` in Python).
+- `null` / `None` for an option or a policy field means "use the default" in both languages (TypeScript used to reject `null`); `max_depth` / `max_bytes` above 2^53 − 1 are rejected in Python as in TypeScript.
+- Policy keys ending in `.bat` / `.cmd` are refused (Windows runs them through `cmd.exe`).
+
+### Added — command execution, review round
+- `VibeShieldExecStartError`; argument kinds `fqdn` and `fqdn-or-ip`; the portable pattern form `{ pattern: '...' }` for `argument` and flag values, compiled identically in both languages.

@@ -24,9 +24,13 @@ _JSON_BLANK = re.compile(r'[ \t\n\r]*')
 _MAX_FINITE_INT_DIGITS = 400
 
 
+# JavaScript'in güvenli tam sayı sınırı: aynı değerler iki dilde de kabul ya da reddedilsin.
+_MAX_SAFE_INTEGER = 2 ** 53 - 1
+
+
 def _is_positive_int(value: Any) -> bool:
     # bool, int'in alt sınıfıdır; True bir sınır değeri olarak kabul edilmez.
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= _MAX_SAFE_INTEGER
 
 
 def _check_json_input(text: Any, max_depth: Any, max_bytes: Any) -> Tuple[str, int]:
@@ -37,6 +41,11 @@ def _check_json_input(text: Any, max_depth: Any, max_bytes: Any) -> Tuple[str, i
     as UTF-8 here so that every later check runs on text (a depth check that compares characters
     never matches anything in a bytes object).
     """
+    # None "ayarlanmadı, varsayılanı kullan" demektir (TypeScript'teki null / undefined gibi).
+    if max_depth is None:
+        max_depth = DEFAULT_JSON_MAX_DEPTH
+    if max_bytes is None:
+        max_bytes = DEFAULT_JSON_MAX_BYTES
     if not _is_positive_int(max_depth):
         raise VibeShieldDeserializationError("max_depth must be a positive integer.")
     if not _is_positive_int(max_bytes):
@@ -44,10 +53,16 @@ def _check_json_input(text: Any, max_depth: Any, max_bytes: Any) -> Tuple[str, i
     if isinstance(text, (bytes, bytearray)):
         if len(text) > max_bytes:
             raise VibeShieldDeserializationError(f"Payload exceeds the maximum size of {max_bytes} bytes.")
+        decoded = None
         try:
-            text = bytes(text).decode("utf-8")
+            decoded = bytes(text).decode("utf-8")
         except UnicodeDecodeError:
-            raise VibeShieldDeserializationError("Input is not valid UTF-8.") from None
+            pass
+        if decoded is None:
+            # except bloğunun dışında yükseltilir: UnicodeDecodeError (.object ile tüm gövdeyi taşır)
+            # __context__ olarak erişilebilir kalmaz.
+            raise VibeShieldDeserializationError("Input is not valid UTF-8.")
+        text = decoded
     elif isinstance(text, str):
         if len(text) > max_bytes or len(text.encode("utf-8", errors="surrogatepass")) > max_bytes:
             raise VibeShieldDeserializationError(f"Payload exceeds the maximum size of {max_bytes} bytes.")
@@ -92,48 +107,62 @@ def _parse_json_int(digits: str) -> Any:
     return value
 
 
+def _clean_json_scalar(value: Any) -> Any:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise VibeShieldDeserializationError("Non-finite numbers are not allowed.")
+    return value
+
+
 def _clean_json_value(value: Any) -> Any:
     """
     Copies a parsed value into fresh containers. ``__proto__`` keys are dropped (they would become
     a prototype in a JavaScript consumer); every other key, including ``constructor`` and
     ``prototype``, is ordinary data and is kept. Non-finite numbers (``1e999``) are rejected.
+
+    Iterative on purpose: it must not add Python frames on top of a caller that is already deep.
     """
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise VibeShieldDeserializationError("Non-finite numbers are not allowed.")
-        return value
-    if isinstance(value, list):
-        items = []
-        for item in value:
-            items.append(_clean_json_value(item))
-        return items
-    if isinstance(value, dict):
-        clean = {}
-        for key, item in value.items():
-            if key == "__proto__":
+    if not isinstance(value, (list, dict)):
+        return _clean_json_scalar(value)
+    root: Any = [] if isinstance(value, list) else {}
+    pending = [(value, root)]
+    while pending:
+        source, target = pending.pop()
+        is_list = isinstance(source, list)
+        for key, item in (enumerate(source) if is_list else source.items()):
+            if not is_list and key == "__proto__":
                 continue
-            clean[key] = _clean_json_value(item)
-        return clean
-    return value
+            if isinstance(item, (list, dict)):
+                cleaned: Any = [] if isinstance(item, list) else {}
+                pending.append((item, cleaned))
+            else:
+                cleaned = _clean_json_scalar(item)
+            if is_list:
+                target.append(cleaned)
+            else:
+                target[key] = cleaned
+    return root
 
 
 def _parse_checked_json(text: str, max_depth: int) -> Any:
     _check_json_depth(text, max_depth)
+    failure = None
+    parsed = None
     try:
         parsed = json.loads(text, parse_constant=_reject_constant, parse_int=_parse_json_int)
-        return _clean_json_value(parsed)
     except RecursionError:
         # Çağıranın yığını zaten derinse sınırın altında da taşabilir; kapalı tarafta kal.
-        raise VibeShieldDeserializationError(f"Maximum JSON depth of {max_depth} exceeded.") from None
-    except VibeShieldDeserializationError:
-        raise
+        failure = f"Maximum JSON depth of {max_depth} exceeded."
     except ValueError:
-        # Ayrıştırıcının hata metni girdiden bir parça içerebilir; geri yansıtılmaz.
-        raise VibeShieldDeserializationError("Malformed JSON payload.") from None
+        failure = "Malformed JSON payload."
+    if failure is not None:
+        # except bloğunun dışında yükseltilir: JSONDecodeError (.doc ile tüm gövdeyi taşır) ne mesajda
+        # ne de __context__ / __cause__ üzerinden erişilebilir kalır.
+        raise VibeShieldDeserializationError(failure)
+    return _clean_json_value(parsed)
 
 
-def safe_json_parse(text: Union[str, bytes, bytearray], max_depth: int = DEFAULT_JSON_MAX_DEPTH,
-                    max_bytes: int = DEFAULT_JSON_MAX_BYTES) -> Any:
+def safe_json_parse(text: Union[str, bytes, bytearray], max_depth: Optional[int] = DEFAULT_JSON_MAX_DEPTH,
+                    max_bytes: Optional[int] = DEFAULT_JSON_MAX_BYTES) -> Any:
     """
     Safely parses JSON: size and nesting limits, no ``__proto__`` keys, no ``NaN`` / ``Infinity``
     and no numbers outside the double range.
@@ -142,7 +171,7 @@ def safe_json_parse(text: Union[str, bytes, bytearray], max_depth: int = DEFAULT
 
     Args:
         text: The JSON text as ``str``, or UTF-8 encoded ``bytes`` / ``bytearray``.
-        max_depth: Maximum nesting depth (default 64; values above 256 are clamped to 256).
+        max_depth: Maximum nesting depth (default 64; values above 256 are clamped to 256). ``None`` means the default.
         max_bytes: Maximum size of the UTF-8 encoded text in bytes (default 1 MiB).
 
     Returns:
@@ -155,14 +184,14 @@ def safe_json_parse(text: Union[str, bytes, bytearray], max_depth: int = DEFAULT
     return _parse_checked_json(decoded, depth_limit)
 
 
-def enforce_safe_json(body_text: Union[str, bytes, bytearray], max_depth: int = DEFAULT_JSON_MAX_DEPTH,
-                      max_bytes: int = DEFAULT_JSON_MAX_BYTES) -> Dict[str, Any]:
+def enforce_safe_json(body_text: Union[str, bytes, bytearray], max_depth: Optional[int] = DEFAULT_JSON_MAX_DEPTH,
+                      max_bytes: Optional[int] = DEFAULT_JSON_MAX_BYTES) -> Dict[str, Any]:
     """
     Parses an HTTP request body with the safe JSON limits.
 
     Args:
         body_text: The raw request body as ``str``, or UTF-8 encoded ``bytes`` / ``bytearray``.
-        max_depth: Maximum nesting depth (default 64; values above 256 are clamped to 256).
+        max_depth: Maximum nesting depth (default 64; values above 256 are clamped to 256). ``None`` means the default.
         max_bytes: Maximum size of the body in bytes (default 1 MiB).
 
     Returns:

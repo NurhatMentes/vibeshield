@@ -19,6 +19,7 @@ import {
   VibeShieldCommandInjectionError,
   VibeShieldCommandPolicyError,
   VibeShieldExecLimitError,
+  VibeShieldExecStartError,
   type CommandPolicyMap
 } from '../src/index.js';
 
@@ -47,6 +48,8 @@ const scenarios: Array<[string, string[]]> = [
   ['ping', ['-c', '2', 'example.com']],
   ['dig', ['+short', 'example.com']],
   ['host', ['-t', 'MX', 'example.com']],
+  ['host', ['example.com', 'attacker-ns.example']], // a second positional would choose the resolver
+  ['dig', ['example.com', 'any']], // bare type keyword instead of the allow-listed -t
   ['ping', ['-f', '8.8.8.8']], // option that is not in ping's policy
   ['ping', ['--help']],
   ['dig', ['-f', '.env']], // would read a local file
@@ -67,7 +70,7 @@ console.log();
 console.log('--- 2. Custom policy map ---');
 const policies: CommandPolicyMap = {
   curl: {
-    allowedFlags: ['--silent', '--fail', { flag: '--max-time', value: /^[0-9]{1,2}$/ }],
+    allowedFlags: ['--silent', '--fail', { flag: '--max-time', value: { pattern: '[0-9]{1,2}' } }],
     defaultFlags: [{ flag: '--max-time', value: '5' }],
     argument: 'url',
     minPositionals: 1,
@@ -104,8 +107,11 @@ async function runDemo(): Promise<void> {
     console.log(`✅ Finished (exit code: ${result.code})`);
     console.log(result.stdout.split('\n').slice(0, 3).join('\n'));
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    console.log(code === 'ENOENT' ? 'ℹ️ ping is not installed on this machine; nothing was run.' : `❌ ${(error as Error).message}`);
+    if (error instanceof VibeShieldExecStartError && error.code === 'not-found') {
+      console.log('ℹ️ ping is not installed on this machine; nothing was run.');
+    } else {
+      console.log(`❌ ${(error as Error).message}`);
+    }
   }
 
   console.log('\nTrying a command that has no policy: rm -rf /');
@@ -117,7 +123,7 @@ async function runDemo(): Promise<void> {
   }
 
   // Limits, shown with this Node binary registered by absolute path (fixed demo scripts only).
-  const node: CommandPolicyMap = { [process.execPath]: { allowedFlags: [{ flag: '-e', value: /^[^\n]+$/ }], maxArgs: 2 } };
+  const node: CommandPolicyMap = { [process.execPath]: { allowedFlags: [{ flag: '-e', value: { pattern: '.+' } }], maxArgs: 2 } };
 
   console.log('\nA program that never exits, with timeoutMs: 500');
   try {
