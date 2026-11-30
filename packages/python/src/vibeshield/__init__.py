@@ -14,7 +14,7 @@ from .core.errors.stack_sanitizer import sanitize_traceback
 from .core.auth.jwt_validator import validate_jwt_secret
 from .core.auth.jwt_security import enforce_jwt_security
 from .core.network.cors_validator import validate_cors_config
-from .core.network.cors_security import enforce_cors_policy
+from .core.network.cors_security import enforce_cors_policy, resolve_cors_headers, VibeShieldCorsError
 from .core.scanners.rce_detector import detect_rce_patterns
 from .core.network.ssrf_protector import validate_url
 from .core.network.ssrf_security import enforce_safe_url, VibeShieldSSRFError
@@ -76,6 +76,8 @@ __all__ = [
     "enforce_jwt_security",
     "validate_cors_config",
     "enforce_cors_policy",
+    "resolve_cors_headers",
+    "VibeShieldCorsError",
     "detect_rce_patterns",
     "validate_url",
     "enforce_safe_url",

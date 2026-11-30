@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { validatePayload } from '../src/core/validation/validation.js';
-import { startAuditTimer, endAuditTimer, logPerformanceWarning } from '../src/core/errors/logging.js';
+import { startAuditTimer, endAuditTimer, logAudit, logPerformanceWarning } from '../src/core/errors/logging.js';
+import { formatMilliseconds } from '../src/core/errors/log-format.js';
+import { vibeShield } from '../src/adapters/next/wrapper.js';
 
 describe('VibeShield Phase 3.5: Recursive Validation & Logging Engine', () => {
   describe('Deep Recursive Validation Engine (validatePayload compatibility wrapper)', () => {
@@ -115,6 +117,78 @@ describe('VibeShield Phase 3.5: Recursive Validation & Logging Engine', () => {
       logPerformanceWarning('POST', '/api/checkout', 600, 500);
       expect(consoleWarnSpy).toHaveBeenCalled();
       expect(consoleWarnSpy.mock.calls[0][0]).toContain('PERFORMANCE WARNING');
+      consoleWarnSpy.mockRestore();
+    });
+
+    // T11: testler yalnızca türleri değil, yazılan metni doğrular (README'deki örneklerle aynı).
+    it('measures real elapsed time in milliseconds', async () => {
+      const start = startAuditTimer();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      const duration = endAuditTimer(start);
+      expect(duration).toBeGreaterThanOrEqual(20);
+      expect(duration).toBeLessThan(2000);
+    });
+
+    it('emits the documented audit line', () => {
+      const consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      logAudit('GET', '/api/users', 200, 12.3456);
+      expect(consoleLogSpy.mock.calls).toEqual([['[VIBESHIELD AUDIT] GET /api/users - Status: 200 - Duration: 12.346ms']]);
+      consoleLogSpy.mockRestore();
+    });
+
+    it('emits the documented performance warning line', () => {
+      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      logPerformanceWarning('POST', '/api/checkout', 600, 500);
+      expect(consoleWarnSpy.mock.calls).toEqual([
+        ['[VIBESHIELD PERFORMANCE WARNING] POST /api/checkout - Duration: 600.000ms - Threshold: 500.000ms'],
+      ]);
+      consoleWarnSpy.mockRestore();
+    });
+
+    it.each([
+      [0, '0.000'],
+      [0.0004, '0.000'],
+      [0.0005, '0.001'],
+      [0.0625, '0.063'],
+      [1.0005, '1.001'],
+      [12.3456, '12.346'],
+      [999.9996, '1000.000'],
+      [1234567.891, '1234567.891'],
+      [-1, '0.000'],
+      [Number.NaN, '0.000'],
+      [Number.POSITIVE_INFINITY, '0.000'],
+    ])('formats %s ms as %s (same text as Python)', (duration, expected) => {
+      expect(formatMilliseconds(duration)).toBe(expected);
+    });
+
+    it('keeps a forged line break in the path on one line', () => {
+      const consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      logAudit('GET', '/a\n[VIBESHIELD AUDIT] DELETE /admin - Status: 200 - Duration: 1.000ms', 404, 1);
+      const line: string = consoleLogSpy.mock.calls[0][0];
+      expect(line).not.toContain('\n');
+      expect(line).toBe('[VIBESHIELD AUDIT] GET /a\\n[VIBESHIELD AUDIT] DELETE /admin - Status: 200 - Duration: 1.000ms - Status: 404 - Duration: 1.000ms');
+      consoleLogSpy.mockRestore();
+    });
+
+    it('the wrapper writes the audit line and the warning for a real request', async () => {
+      const consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const wrapped = vibeShield(
+        async () => {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          return Response.json({ ok: true }, { status: 201 });
+        },
+        { logging: { audit: true, performanceThresholdMs: 5 } },
+      );
+      const response = await wrapped(new Request('http://localhost:3000/api/orders?x=1', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }));
+      expect(response.status).toBe(201);
+      expect(consoleLogSpy.mock.calls).toHaveLength(1);
+      expect(consoleLogSpy.mock.calls[0][0]).toMatch(/^\[VIBESHIELD AUDIT\] POST \/api\/orders - Status: 201 - Duration: \d+\.\d{3}ms$/);
+      expect(consoleWarnSpy.mock.calls).toHaveLength(1);
+      expect(consoleWarnSpy.mock.calls[0][0]).toMatch(
+        /^\[VIBESHIELD PERFORMANCE WARNING\] POST \/api\/orders - Duration: \d+\.\d{3}ms - Threshold: 5\.000ms$/,
+      );
+      consoleLogSpy.mockRestore();
       consoleWarnSpy.mockRestore();
     });
   });
