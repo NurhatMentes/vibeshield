@@ -30,7 +30,9 @@ payloads = [
     ('{"a": 1, "b": 2}', 5),
     ('{"a": {"b": {"c": {"d": 4}}}}', 3), # Exceeds depth 3
     ('{"__proto__": {"polluted": true}, "safe_key": "hello"}', 5), # Prototype pollution
-    ('{"nested": {"constructor": "danger", "prototype": "danger"}}', 5), # Other keyword sanitisation
+    ('{"nested": {"constructor": "Acme Ltd", "prototype": "v2"}}', 5), # Ordinary data keys are kept
+    (b'{"a": {"b": {"c": {"d": 4}}}}', 3), # bytes bodies get the same depth check
+    ('{"n": NaN}', 5), # NaN / Infinity are not JSON
     ('{"malformed":', 5) # Malformed JSON
 ]
 
@@ -49,6 +51,7 @@ body_texts = [
     "",
     "   ",
     '{"username": "vibe_user"}',
+    '[1, 2, 3]',  # a request body must be a JSON object
     '{"nested": {"nested": {"nested": 1}}}'
 ]
 

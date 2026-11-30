@@ -10,4 +10,5 @@ alwaysApply: true
 # VibeShield Security Rules
 Every HTTP Handler Must use `vibeShield()` wrapper (TS) or `VibeShieldASGIMiddleware` (Python) and define `validationSchema`.
 Forbidden: `eval()`, `pickle.loads()`, `shell=True`, hardcoded secrets.
-Always use `safeJsonParse`, `enforceSafeUrl`, and `safeExec`.
+Always use `safeJsonParse` and `enforceSafeUrl`; start external programs only through `safeExec` / `safe_exec`.
+`safeExec` / `safe_exec` runs an allow-listed external program (default: ping, nslookup, dig, host, whois; others need an explicit argument policy) with validated arguments and no shell. It is not a way to evaluate code and not a replacement for `eval()` / `exec()`.
