@@ -194,13 +194,16 @@ What the Python middleware does with a request body:
 
 | Body | Handling |
 |------|----------|
-| `application/json`, `application/*+json` (any letter case), any method | Parsed strictly (`NaN`, `Infinity`, overflowing numbers and malformed JSON → `400`), sanitized, validated, encrypted. Forwarded byte-for-byte when nothing changed. |
+| `application/json` and any `application/…+json` subtype (any letter case; deliberately as loose as the frameworks: `application/a+b+json`, `application/*+json`), any method | Parsed strictly (`NaN`, `Infinity`, overflowing numbers and malformed JSON → `400`), sanitized, validated, encrypted. Forwarded byte-for-byte when nothing changed. |
 | `application/x-www-form-urlencoded` | Keys and values sanitized. |
-| `text/plain` or no content type | Sanitized if it parses as a JSON object/array, otherwise untouched. |
-| Everything else (`multipart/form-data`, images, binary) | Streamed through untouched, never buffered. |
+| `multipart/*` | Streamed through untouched, never buffered. |
+| Any other type, or none | The first meaningful byte decides. A body that starts with `{` or `[` is buffered and, if it parses as JSON, sanitized (frameworks parse JSON regardless of the content type: `await request.json()`, `get_json(force=True)`); if it does not parse it is forwarded byte-for-byte. Everything else keeps streaming untouched. |
 
 - A body that cannot be sanitized or validated is **never forwarded**: the client gets `400`.
 - Buffered bodies are limited by `max_body_bytes` (default 10 MiB) → `413`.
+- A request with both `Content-Length` and `Transfer-Encoding: chunked` is rejected with `400` (ambiguous framing).
+- Responses are streamed as the application produces them (SSE and background tasks are not delayed). Only JSON responses are buffered, and only when field encryption is on; a response is cached only when it was produced completely, and `text/event-stream` is never cached.
+- `crypto_fields` without a non-empty `str` `crypto_secret` raises `TypeError` at startup (TypeScript: `crypto.encryptFields` without a non-empty `crypto.secretKey`).
 - The original bytes stay available for webhook signature checks: `request.scope["vibeshield.raw_body"]` (ASGI) / `request.environ["vibeshield.raw_body"]` (WSGI).
 
 ---
@@ -336,7 +339,7 @@ Zero-dependency recursive validation engine with **whitelist-only** property ret
 
 This is the **one** validation engine: `validateSchema()` / `validate_schema()`, the `validationSchema` / `querySchema` options and `validateRequest` all run it. Both implementations are held to the same results and messages by `test-vectors/schema-validator.json`.
 
-Format rules: `email` needs exactly one `@`, a local part of up to 64 characters without whitespace, control characters, `"(),:;<>[]\` or leading/trailing/double dots (apostrophes and non-ASCII letters are fine), and an ASCII domain of at least two labels whose last label starts with a letter; `uuid` accepts any version (including nil and v7); `ipv6` accepts compressed forms; `ipv4` rejects leading zeros; `date` is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS[.fff]][Z|±HH:MM]` and must exist in the calendar (`2023-02-30` is rejected); `url` is http/https only, without whitespace, control characters, quotes or credentials; `phone` is 7–15 digits with an optional `+`; string lengths are counted in Unicode code points. `pattern` is searched like a JavaScript `RegExp.test()` (anchor it with `^…$`); in Python `$` never matches before a trailing newline.
+Format rules: `email` needs exactly one `@`, a local part of up to 64 characters without whitespace, control characters, `"(),:;<>[]\` or leading/trailing/double dots (apostrophes and non-ASCII letters are fine), and an ASCII domain of at least two labels whose last label starts with a letter; `uuid` accepts any version (including nil and v7); `ipv6` accepts compressed forms; `ipv4` rejects leading zeros; `date` is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS[.fff]][Z|±HH:MM]` and must exist in the calendar (`2023-02-30` is rejected); `url` is http/https only, without whitespace, control characters, quotes or credentials; `phone` is 7–15 digits with an optional `+`; string lengths are counted in Unicode code points. `pattern` is searched like a JavaScript `RegExp.test()` (anchor it with `^…$`); in Python `$` never matches before a trailing newline. A pattern given as a string uses ASCII character classes in both languages (`\d`, `\w`, `\s`, `\b` do not match `１２３４` or `é`). A pattern you compile yourself (`RegExp`, `re.compile`) keeps its own flags, so in Python it is Unicode-aware unless you pass `re.ASCII`; and `.` differs between the languages (JavaScript also stops at `\r`, U+2028 and U+2029, Python only at `\n`). Numbers are finite IEEE-754 doubles: `Infinity`, `NaN`, `1e999` and integers beyond the double range are rejected, also inside free-form `object` / `array` values. `url` and `email` reject lone surrogates and invisible or look-alike characters (zero-width, bidirectional controls, soft hyphen, fullwidth forms).
 
 ### Input Validation
 
@@ -374,8 +377,9 @@ Query values are strings, so they are converted to the schema's `number` / `bool
 Validation fails closed. With `validationSchema` set, the handler does not run and the client gets `400` when:
 
 - the body is not valid JSON, is not a JSON object, or was already consumed,
-- the `Content-Type` is not `application/json` or `application/*+json` (matched case-insensitively),
+- the `Content-Type` is not `application/json` or an `application/…+json` subtype (matched case-insensitively),
 - a `POST` / `PUT` / `PATCH` has no body,
+- any other method except `GET` / `HEAD` / `OPTIONS` (for example `DELETE`) has no body while the schema has a `required` field,
 - a field is unknown, missing or breaks a rule.
 
 The body is sanitized first, then validated, then encrypted. The 400 response lists `source` (`body` / `query` / `params`), `field` and `message` only:
@@ -384,6 +388,8 @@ The body is sanitized first, then validated, then encrypted. The 400 response li
 { "status": "error", "error": "Bad Request", "message": "Schema validation failed",
   "errors": [{ "source": "query", "field": "page", "message": "Value must be at least 1" }] }
 ```
+
+The response stays small whatever the client sends: at most 100 errors are collected per source, followed by one `Too many validation errors` entry (validation stops there); an unknown field is reported as `Unknown field is not allowed` with the key only in `field`; and every `field` path is cut to 100 characters plus `…`.
 
 #### `validateRequest` — body, query and route params side by side
 
@@ -400,7 +406,7 @@ export const PUT = validateRequest({
 });
 ```
 
-`validateRequest(schema)` with a plain schema validates the body only. In Express the results are on `req.validated` (and `req.body` is replaced by the validated body). Python: `@validate_request(schema)` or `@validate_request(body=..., query=..., params=...)`; results are on `request.state.validated` (FastAPI) / `request.validated` (Flask).
+`validateRequest(schema)` with a plain schema validates the body only. In Express the results are on `req.validated` (and `req.body` is replaced by the validated body); a body that a body parser already parsed is only accepted when the request's `Content-Type` is JSON. Python: `@validate_request(schema)` or `@validate_request(body=..., query=..., params=...)`; results are on `request.state.validated` (FastAPI) / `request.validated` (Flask).
 
 #### Raw body and webhook signatures
 
@@ -734,7 +740,7 @@ vibeshield/
 | `validationSchema` | object | Strict schema for the JSON request body (any method with a body); unknown fields, malformed or non-JSON bodies → `400` | — |
 | `querySchema` | object | Schema for the query string (every method); values are coerced to `number` / `boolean`, unknown parameters are removed | — |
 | `crypto.secretKey` | string | Secret for AES-256-GCM field encryption | — |
-| `crypto.encryptFields` | string[] | Fields to encrypt | `[]` |
+| `crypto.encryptFields` | string[] | Fields to encrypt (requires a non-empty `crypto.secretKey`; otherwise `vibeShield()` throws) | `[]` |
 | `logging.audit` | boolean | Log every request with its duration | `false` |
 | `logging.performanceThresholdMs` | number | Warn when a request is slower than this | — |
 | `budget.enabled` (`vibeFetch`) | boolean | Budget circuit-breaker | `false` |

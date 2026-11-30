@@ -21,6 +21,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python middlewares never emit a second `http.response.start` / call `start_response` twice without `exc_info`; undecodable query strings and a non-numeric `Content-Length` are a `400`, not an unmasked crash.
 - TypeScript wrapper: `req.clone()` returns an equally protected request; `req.formData()` filters field names like JSON keys and sanitizes file names; `nextUrl.searchParams` is sanitized through every accessor (`entries`, `forEach`, `keys`, `values`, `toString`, `size`, `has`) together with `nextUrl.search` and `href`.
 
+### Security — second review round (TypeScript + Python)
+- Validation errors are capped: at most 100 per source, then one `Too many validation errors` entry, and validation stops walking the input. A 1 MB array of wrong-typed items used to produce a 41 MB (TypeScript) / 92 MB (Python) 400 response.
+- The 400 response no longer repeats the submitted key in the message (`Unknown field is not allowed`) and every reported `field` path is cut to 100 characters plus `…`; a 1 MB key used to come back twice.
+- `url` and `email` reject lone surrogates, zero-width and bidirectional control characters, the soft hyphen and fullwidth forms (`http://a／b.com`, `http://exa\u200bmple.com`).
+- Non-finite numbers are rejected everywhere, including inside free-form `object` / `array` values (`{"m":{"x":1e999}}`); Python rejects integers outside the IEEE-754 double range like TypeScript does.
+- String `pattern`s are compiled with ASCII character classes in Python, as in JavaScript (`^\d{4}$` accepted `１２３４` only in Python); `^[]$]+$` is anchored correctly.
+- A body schema with a `required` field rejects a bodiless request on every method except `GET` / `HEAD` / `OPTIONS` (a bodiless `DELETE` used to skip the schema).
+- Express-mode `validateRequest` requires a JSON `Content-Type` for an already parsed `req.body` (a form-encoded or `text/plain` body used to pass the JSON schema).
+- Query validation runs before the cache lookup: with a custom key generator an invalid query could be answered from the cache.
+- `encryptFields` / `crypto_fields` without a usable secret now fail at setup instead of silently leaving the fields in plaintext. Field encryption skips `__proto__` / `constructor` / `prototype` keys (with `sanitizeBody: false` a `__proto__` key became the prototype of the object returned by `req.json()`) and bounds its recursion depth.
+- TypeScript wrapper: `req.nextUrl.clone()` returns an equally protected URL (it exposed the raw, un-whitelisted query); every `req.json()` call returns its own deep copy; errors with digest `DYNAMIC_SERVER_USAGE` / `BAILOUT_TO_CLIENT_SIDE_RENDERING` are rethrown like `NEXT_*`.
+- Python middlewares:
+  - A request with both `Content-Length` and `Transfer-Encoding: chunked` is rejected (`400`). WSGI trusted `Content-Length: 0` while werkzeug handed Flask the unsanitized chunked body.
+  - JSON detection follows the frameworks: every `application/…+json` subtype counts as JSON, and a body of any other non-multipart, non-form type that starts with `{` or `[` is buffered and sanitized (it used to bypass sanitization for `await request.json()` / `get_json(force=True)`).
+  - WSGI responses are streamed instead of joined (SSE was delivered as one block and an endless generator never answered). ASGI responses with field encryption are released when the final body message arrives, not when the application returns; only JSON responses are buffered.
+  - Data written through the WSGI `write()` callable and unknown ASGI message types (`http.response.pathsend`) are no longer dropped while buffering; no response is fabricated for an application that sends nothing.
+  - A response is cached only when it was produced completely (a client disconnect used to cache the partial body), `text/event-stream` is never cached, and cached headers are converted to the protocol's type.
+  - A raw non-ASCII WSGI `QUERY_STRING` is no longer double-encoded (`é` → `Ã©`); an undecodable one is a `400`.
+
+### Changed (breaking) — second review round
+- Unknown-field message is `Unknown field is not allowed` (it used to contain the key); at most 100 errors are reported.
+- `Number must be finite` for non-finite numbers inside free-form values; huge integers are `Infinity` for the `number` type in Python.
+- Python string patterns are ASCII-only for `\d`, `\w`, `\s`, `\b`; pass a compiled pattern to keep Unicode classes.
+- A `DELETE` (or any method but `GET` / `HEAD` / `OPTIONS`) without a body is `400` when the body schema has a required field.
+- Express `validateRequest` answers `400` for a parsed body without a JSON content type.
+- `vibeShield()` / the Python middlewares throw at setup for `encryptFields` / `crypto_fields` without a non-empty string secret.
+- `VibeShieldWSGIMiddleware` returns a generator instead of a one-item list; an error after the first body bytes can no longer be turned into a 500.
+- Python: `application/…+json` subtypes and `{` / `[`-prefixed bodies of other content types are now sanitized (and limited by `max_body_bytes`); `text/plain` bodies that do not start with `{` or `[` are streamed without a size limit.
+
 ### Changed (breaking) — validation and wrapper
 - `validationSchema` / `validation_schema` reject unknown fields and non-JSON bodies with `400`, and the handler receives the validated, whitelisted data. `validationSchema` validates the body only; use the new `querySchema` / `query_schema` for query parameters.
 - The 400 response is `{ status, error, message, errors: [{ source, field, message }] }` everywhere (`vibeShield`, the Python middlewares, `validateRequest`). `ValidationError.value` is gone.
