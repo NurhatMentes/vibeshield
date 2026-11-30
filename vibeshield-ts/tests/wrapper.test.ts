@@ -48,7 +48,7 @@ describe('VibeShield Core Wrapper (Module A)', () => {
     const result = await response.json();
 
     expect(result.username).toBe('admin'); // tag stripped
-    expect(result.query).toBe("1'' OR 1=1 __"); // single quote escaped, comment stripped
+    expect(result.query).toBe("1' OR 1=1 --"); // text is not rewritten: SQL safety comes from parameterized queries
     expect(result.$where).toBeUndefined(); // MongoDB dollar-operator key removed
   });
 
@@ -68,7 +68,7 @@ describe('VibeShield Core Wrapper (Module A)', () => {
     const result = await response.json();
 
     expect(result.user).toBe('john'); // tag stripped
-    expect(result.id).toBe("1'' or 1=1"); // SQLi quotes escaped
+    expect(result.id).toBe("1' or 1=1"); // text is not rewritten
   });
 
   it('should sanitize Next.js 13/14 dynamic context parameters (plain object)', async () => {
@@ -112,7 +112,7 @@ describe('VibeShield Core Wrapper (Module A)', () => {
     const response = await wrapped(req, context);
     const params = await response.json();
 
-    expect(params.userId).toBe("5'' OR ''1''=''1"); // SQLi escaped
+    expect(params.userId).toBe("5' OR '1'='1"); // text is not rewritten
     expect(params.$operator).toBeUndefined(); // Mongo operator stripped
   });
 

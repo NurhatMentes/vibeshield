@@ -9,7 +9,6 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
 [![Python](https://img.shields.io/badge/Python-3.9+-green.svg)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/Tests-910%20passing-brightgreen.svg)]()
 [![CI](https://github.com/NurhatMentes/vibeshield/actions/workflows/test.yml/badge.svg)](https://github.com/NurhatMentes/vibeshield/actions)
 [![Dual Stack](https://img.shields.io/badge/Stack-TS%20%2B%20Python-purple.svg)]()
 
@@ -83,7 +82,7 @@ These features are typically found only in enterprise security platforms, now av
 ## ✨ Why VibeShield?
 
 - 🛡️ **15 Security Modules** — Comprehensive protection across all attack vectors
-- 🧪 **910 Passing Tests** — Every module is covered on both the TypeScript and Python stacks
+- 🧪 **Tested on both stacks** — Every module has a TypeScript and a Python suite, and shared test vectors prove both produce identical results
 - 🎯 **Zero Dependencies** — The TypeScript core has no runtime dependencies; the Python core needs only `cryptography`. Minimal supply-chain risk, serverless-friendly cold starts
 - 💸 **VibeBudgeter** — Financial circuit-breaker for AI/API costs
 - 🤖 **AI Assistant Native** — Ships with rules files for Cursor, Claude, Copilot, Windsurf & more
@@ -231,9 +230,34 @@ cors: {
 }
 ```
 
-#### 💉 SQL Injection Mitigation (Defense-in-Depth)
+#### 🧼 Input Sanitizer
 
-VibeShield provides **partial mitigation** through input sanitization, but this is NOT a substitute for proper database security practices.
+Runs on the request body, query and route parameters. It removes what is dangerous **without rewriting ordinary text**:
+
+| Input | Result |
+|-------|--------|
+| `Hello <script>alert(1)</script><b>World</b>` | `Hello World` — tags removed, script/style content dropped |
+| `<img src=x onerror=alert(1)` (never closed) | `img src=x onerror=alert(1)` — can no longer become a tag |
+| `javascript:alert(1)`, `jav&#x61;script:…`, `data:text/html,…` at the start of a value | `unsafe-protocol:…` |
+| `{"$where": "…", "role": {"$ne": null}}` | `{"role": {}}` — NoSQL operator keys removed |
+| `{"__proto__": {"isAdmin": true}}` | `{}` — prototype keys removed |
+| `O'Brien`, `5 < 10`, `a -- b`, `He said "hi"` | unchanged |
+| `password`, `newPassword`, `new_password`, … | never modified |
+
+Options (`security` in TypeScript, the second argument of `sanitize()` in Python):
+
+| Option | Values | Default | Meaning |
+|--------|--------|---------|---------|
+| `xss` | `'strip'` · `'escape'` · `'off'` | `'strip'` | `'escape'` keeps the text and HTML-encodes `& < > " '` |
+| `sql` | `'off'` · `'escape'` | `'off'` | Legacy quote doubling — see below |
+| `skipFields` (`skip_fields`) | string[] | password fields | Field names whose values are left untouched |
+| `maxDepth` (`max_depth`) | number | `64` | Deeper (or circular) input is rejected |
+
+Stripping tags protects text placed in an HTML body. When you write user data into an HTML **attribute**, encode it on output with `escapeHtml()` / `escape_html()`.
+
+#### 💉 SQL Injection
+
+The sanitizer does **not** rewrite quotes by default: doubling `'` corrupts real data (`O'Brien`, `Ankara'da`) and can still be bypassed. `sql: 'escape'` restores the old behaviour for legacy code, but it is NOT a substitute for proper database security practices.
 
 **✅ ALWAYS use:**
 - Parameterized queries (prepared statements)
@@ -244,7 +268,7 @@ VibeShield provides **partial mitigation** through input sanitization, but this 
 - String concatenation in SQL queries
 - Input sanitization as primary defense
 
-VibeShield's sanitization is a **secondary layer** that helps catch missed vulnerabilities, not a primary defense mechanism.
+VibeShield does not make string-concatenated SQL safe; parameterized queries do.
 
 ---
 
@@ -462,9 +486,9 @@ def chat_endpoint():
 
 | Attack Type | Example Payload | VibeShield Action |
 |-------------|-----------------|-------------------|
-| **SQL Injection** | `' OR '1'='1` | Escaped to `' OR ''1''=''1` |
+| **SQL Injection** | `' OR '1'='1` | Left intact by default — use parameterized queries (`sql: 'escape'` opts into legacy quote doubling) |
 | **NoSQL Injection** | `{"$ne": "admin"}` | Stripped to `{}` |
-| **XSS** | `<script>alert(1)</script>` | Sanitized to `Nice post!` |
+| **XSS** | `<script>alert(1)</script>Nice post!` | Sanitized to `Nice post!` |
 | **Command Injection** | `; rm -rf /` | Blocked (whitelist fail) |
 | **SSRF** | `http://169.254.169.254/` | Blocked (metadata IP) |
 | **Prototype Pollution** | `{"__proto__": {"admin": true}}` | Key stripped |
@@ -570,23 +594,9 @@ VibeShield ships with **native rules files** for every major AI coding assistant
 
 ## 🧪 Test Coverage
 
-**910 passing tests** (461 TypeScript + 449 Python). Every module is tested on both stacks; counts differ slightly because each stack has a few framework-specific cases.
+Every module has a Vitest suite (TypeScript) and a pytest suite (Python); CI runs both on every pull request (see the badge at the top).
 
-| Module | TS Tests | Python Tests | Total |
-|--------|----------|--------------|-------|
-| Stack Trace Sanitizer & Error Handler | 31 | 18 | 49 |
-| JWT Security Validator | 32 | 32 | 64 |
-| CORS Validator | 38 | 34 | 72 |
-| RCE Detector | 36 | 32 | 68 |
-| SSRF Protector | 37 | 28 | 65 |
-| Command Injection | 26 | 27 | 53 |
-| Deserialization | 28 | 33 | 61 |
-| Schema Validator | 40 | 61 | 101 |
-| Authorization | 61 | 62 | 123 |
-| Password Policy | 39 | 37 | 76 |
-| Prompt Shield | 47 | 47 | 94 |
-| Core (Wrapper/Middleware, Cache, Crypto, Budget, Sanitizer, Validation & Logging) | 46 | 38 | 84 |
-| **TOTAL** | **461** | **449** | **910** |
+Behaviour that must be identical in both languages is pinned by shared vectors in [`test-vectors/`](./test-vectors): each implementation loads the same JSON file and must produce the same output.
 
 ```bash
 # TypeScript
@@ -617,14 +627,14 @@ vibeshield/
 │   │   │   ├── password-protector.ts
 │   │   │   └── prompt-shield.ts
 │   │   └── middleware/               # Integration wrappers
-│   └── tests/                        # 461 Vitest tests
+│   └── tests/                        # Vitest tests
 │
 ├── vibeshield-python/                # Python stack
 │   ├── vibeshield/                   # Mirror of TS modules (import name: vibeshield)
 │   │   ├── prompt_shield.py
 │   │   └── middleware/
 │   │       └── prompt_shield_middleware.py
-│   └── tests/                        # 449 pytest tests
+│   └── tests/                        # pytest tests
 │
 └── (repository root)                 # AI assistant integration rules
     ├── CLAUDE.md, AGENTS.md, CODEX.md
@@ -644,6 +654,10 @@ vibeshield/
 | `security.sanitizeBody` | boolean | Deep-sanitize the request body | `true` |
 | `security.sanitizeQuery` | boolean | Sanitize URL query parameters | `true` |
 | `security.sanitizeParams` | boolean | Sanitize route parameters | `true` |
+| `security.xss` | `'strip'` \| `'escape'` \| `'off'` | How HTML in strings is handled | `'strip'` |
+| `security.sql` | `'off'` \| `'escape'` | Legacy SQL quote doubling | `'off'` |
+| `security.skipFields` | string[] | Fields that are never modified | password fields |
+| `security.maxDepth` | number | Maximum nesting depth of sanitized input | `64` |
 | `errors.maskErrors` | boolean | Replace exceptions with a safe message + tracking code | `true` |
 | `errors.logErrors` | boolean | Log full stack traces server-side | `true` |
 | `cache.enabled` | boolean | Enable LRU cache for GET requests | `false` |
@@ -667,7 +681,7 @@ vibeshield/
 ### ✅ Completed (Phases 1–5)
 - [x] Dual-stack runtime core (TS + Python)
 - [x] Zero-dependency TypeScript core (Python core: `cryptography` only)
-- [x] 15 security modules with 910 tests
+- [x] 15 security modules, tested on both stacks
 - [x] AI assistant rules for 11+ platforms
 - [x] AES-256-GCM encryption
 - [x] VibeBudgeter financial circuit-breaker

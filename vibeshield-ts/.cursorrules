@@ -30,7 +30,7 @@ export const POST = vibeShield(async (req) => {
   // 3. Request body (req.json(), req.formData(), req.text()) is auto-sanitized.
   const body = await req.json();
   
-  // Safe from XSS, SQLi, NoSQLi operators (like $gt, $ne)
+  // HTML tags and NoSQL operators (like $gt, $ne) are removed; use parameterized queries for SQL
   return NextResponse.json({ received: body });
 });
 ```

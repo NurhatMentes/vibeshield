@@ -1,5 +1,12 @@
 from .core import VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware, global_cache
-from .sanitizer import sanitize
+from .sanitizer import (
+    sanitize,
+    sanitize_string,
+    escape_html,
+    strip_html_tags,
+    VibeShieldSanitizationError,
+    DEFAULT_SKIP_FIELDS,
+)
 from .cache import VibeShieldCache, CachedResponse
 from .errors import handle_exception
 from .fetch import vibe_fetch
@@ -52,6 +59,11 @@ __all__ = [
     "VibeShieldWSGIMiddleware",
     "global_cache",
     "sanitize",
+    "sanitize_string",
+    "escape_html",
+    "strip_html_tags",
+    "VibeShieldSanitizationError",
+    "DEFAULT_SKIP_FIELDS",
     "VibeShieldCache",
     "CachedResponse",
     "handle_exception",

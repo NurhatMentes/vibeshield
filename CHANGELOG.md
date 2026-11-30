@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — sanitizer rewrite (TypeScript + Python)
+- A `__proto__` key in the input no longer becomes the prototype of the sanitized object (the wrapper used to introduce a prototype injection that raw `JSON.parse` does not have). `constructor` and `prototype` keys are dropped too.
+- NoSQL operator keys can no longer be rebuilt from a tag prefix (`"<b>$where"` used to come out as `$where`). Any key that changes under sanitization is dropped.
+- Tags are removed by a linear-time scanner instead of backtracking regexes: 80 KB of `<script ` took 1.2 s (Python: 23 s for 200 KB of `<`), now a few milliseconds.
+- Unterminated tags (`<img src=x onerror=…`) are neutralized in Python as well, and nested payloads such as `<<b>script>` can no longer re-assemble into a tag.
+- `javascript:` detection now covers `vbscript:`, `data:text/html`, whitespace/control-character and HTML-entity obfuscation.
+- Input nested deeper than 64 levels, or circular, raises `VibeShieldSanitizationError` instead of overflowing the stack.
+
+### Changed (breaking) — sanitizer
+- **Text is no longer rewritten.** Single quotes are not doubled, `--` and `/* */` are not replaced, and `<` / `>` / `"` that are not part of a tag are kept, so `O'Brien`, `5 < 10` and JSON read through `req.text()` survive intact. The old SQL escaping is available as `sql: 'escape'`; HTML encoding as `xss: 'escape'` or `escapeHtml()`.
+- A dangerous URL scheme is neutralized only at the start of a value, not inside a sentence.
+- Password fields are never modified (`skipFields` / `skip_fields`).
+- Class instances, `Map`, `Set` etc. pass through unchanged instead of being flattened to `{}`.
+- `sanitizeUrl` sanitizes relative URLs and the fragment, and returns `about:blank` for non-http(s) or unparseable URLs.
+- Python: `sanitize(value, options)` accepts the same options; query-string and form keys carrying NoSQL operators or markup are dropped; new exports `sanitize_string`, `escape_html`, `strip_html_tags`.
+
+### Added
+- `test-vectors/sanitizer.json`: shared vectors that both implementations must satisfy.
+- README no longer hard-codes test counts.
+
 ### Security
 - **Authorization (TypeScript + Python):** the ownership (IDOR) check no longer trusts an owner id sent by the client (`body.ownerId` / `body.userId`, Python `owner_id` / `resource_owner_id` arguments) and no longer passes when the owner or the resource id is missing. The owner comes from `getResourceOwnerId` / `owner_id_extractor`, `resourceIsOwner` / `resource_is_owner`, or a server-set `req.resourceOwnerId`; otherwise the request is denied.
 - `validateResourceOwnership` / `validate_resource_ownership` return `false` for missing, empty or non-primitive ids (previously `undefined` matched `undefined`).
