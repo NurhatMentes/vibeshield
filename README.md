@@ -202,7 +202,7 @@ What the Python middleware does with a request body:
 - A body that cannot be sanitized or validated is **never forwarded**: the client gets `400`.
 - Buffered bodies are limited by `max_body_bytes` (default 10 MiB) → `413`.
 - A request with both `Content-Length` and `Transfer-Encoding: chunked` is rejected with `400` (ambiguous framing).
-- Responses are streamed as the application produces them (SSE and background tasks are not delayed). Only JSON responses are buffered, and only when field encryption is on; a response is cached only when it was produced completely, and `text/event-stream` is never cached.
+- Responses are streamed as the application produces them (SSE and background tasks are not delayed). Only JSON responses are buffered, and only when field encryption is on; a response is cached only when it was produced completely and is shareable (see [In-Memory Response Cache](#-in-memory-response-cache)); `text/event-stream` and bodies over `max_entry_bytes` are never cached or held in memory for the cache.
 - `crypto_fields` without a non-empty `str` `crypto_secret` raises `TypeError` at startup (TypeScript: `crypto.encryptFields` without a non-empty `crypto.secretKey`).
 - The original bytes stay available for webhook signature checks: `request.scope["vibeshield.raw_body"]` (ASGI) / `request.environ["vibeshield.raw_body"]` (WSGI).
 
@@ -614,23 +614,74 @@ performanceThresholdMs: 200
 // Duration: 558 ms (threshold exceeded)
 ```
 
-### ⚡ High-Performance LRU Cache
+### ⚡ In-Memory Response Cache
 
-VibeShield includes a high-performance in-memory LRU cache to accelerate response times and minimize database query load.
+An in-memory LRU cache for `GET` responses, off by default. It is a small shared cache, so it is deliberately strict about what it stores.
 
-**Cache Key Strategy:**
-By default, cache keys include method, path, and sorted query parameters. For APIs where query parameter order matters, this prevents cache poisoning.
+**What is cached**
 
-**TTL Limit:**
-Maximum TTL is 60 seconds (in-memory LRU cache). For longer caching, use Redis or external cache solutions.
+- Only `GET` requests, and only complete `200` responses. A response the client abandoned midway, or whose body failed, is not stored.
+- Never a response with `Set-Cookie`; with `Cache-Control` containing `no-store`, `private`, `no-cache`, `must-revalidate`, `proxy-revalidate`, or a `max-age` / `s-maxage` that is zero or not a number; with `Pragma: no-cache`; with an `Expires` date that is in the past or not an RFC 9110 date such as `Sun, 06 Nov 1994 08:49:37 GMT` (ignored when `max-age` is given); with `Vary: *`; or of type `text/event-stream`.
+- Never a body larger than `cache.maxEntryBytes` / `max_entry_bytes` (default 1 MiB). Large and streaming responses are passed on as they are produced: the body is copied only while the client reads it, nothing is read ahead, and copying stops at the limit. A body that takes longer than 30 seconds to be read is not stored either.
+- `Vary` is honoured: an entry stored for `Vary: Accept` is served only to requests with the same `Accept` value.
+- Requests that cannot be answered with a stored full `200` bypass the cache completely (no lookup, no store): requests with `Range`, `If-Range`, `If-None-Match`, `If-Modified-Since`, `If-Match` or `If-Unmodified-Since`, and requests that declare a body (`Content-Length` other than `0`, or `Transfer-Encoding`), so body validation always runs.
+- The cache never changes or breaks a response: if a body cannot be copied (for example a stream of non-`Uint8Array` chunks in TypeScript), it is passed on untouched and not stored.
 
-**Custom key generator:**
+**Credentials**
+
+A request that carries a credential header is **not cached and not answered from the cache** by default, also when a custom key generator is set. The credential headers are `Authorization`, `Cookie`, `Proxy-Authorization`, `X-Api-Key`, `X-Auth-Token` and `X-CSRF-Token`; `cache.credentialHeaders` / `credential_headers` replaces that list (names are case-insensitive). Set `cache.varyByCredentials` / `vary_by_credentials` to `true` to cache such requests per credential: the key then includes a SHA-256 digest of every listed header (never the raw values).
+
+**Any other request header that changes the response** (a tenant header, `Accept-Language`, an API key under another name, ...) must be listed in `credentialHeaders`, announced by the response through `Vary`, or be part of a custom key. Otherwise one caller's response is served to the next.
+
+**Cache key**
+
+The default key is method + host + path + query string. Query parameters are sorted by name (parameters with the same name keep their order) and every part is percent-encoded, so `?b=2&a=1` and `?a=1&b=2` share an entry while `?a=1%26b%3D2` and `?a=1&b=2`, `?x=1&x=2` and `?x=2&x=1`, or two hosts never do. Both implementations produce the same key (`test-vectors/cache-key.json`). In Python the path includes the mount prefix (WSGI `SCRIPT_NAME`, ASGI `root_path`), so one middleware mounted under two prefixes keeps them apart.
+
+A custom `keyGenerator` / `key_generator` replaces the default key. TypeScript: it receives the `Request`. Python: it receives a dict with `method`, `host`, `path` (including the mount prefix), `query_string` and `headers` (a read-only mapping with lower-cased names). If it throws or returns an empty or non-string key, the request is simply not cached.
+
+**Behind a reverse proxy**
+
+The key uses the host the middleware itself sees (`Host`, or the request URL in TypeScript); `X-Forwarded-Host` is never read. If the application trusts a proxy-header fixer (werkzeug `ProxyFix`, uvicorn/Starlette `ProxyHeadersMiddleware`), VibeShield must sit **inside** it, so that it sees the same host as the application:
+
+```python
+protect_flask_app(app, cache_enabled=True)       # first: innermost
+app.wsgi_app = ProxyFix(app.wsgi_app, x_host=1)  # then: outermost, runs before VibeShield
+```
+
+With the order reversed, responses that contain host-dependent links are shared between the forwarded hosts.
+
+**Scope and limits**
+
+- Each `vibeShield(...)` call and each middleware instance has its **own** cache; two handlers or apps never see each other's entries. To share entries on purpose, pass the same `VibeShieldCache` instance as `cache.store` / `cache_store` (the exported `globalCache` / `global_cache` is such an instance; nothing uses it implicitly).
+- `cache.limit` / `cache_limit` (default 500 entries, least recently used evicted first) and `cache.ttl` / `cache_ttl` (default 60 seconds, at most one year) are honoured as given. Invalid values (`NaN`, zero, negative, non-numbers, a TTL above one year, an empty or malformed credential header list, unknown cache options) raise `TypeError` at setup.
+- At most `limit` bodies are being copied at any moment; a copy that is not finished within 30 seconds gives its slot back and is dropped.
+- Expiry follows a monotonic clock; changing the system time does not expire or revive entries.
+- The cache lives in the memory of one process and is not shared between workers or instances. Concurrent requests for the same uncached URL each run the handler (there is no in-flight de-duplication).
+- Cache hits are audit-logged like any other request.
+
+**Do not enable the cache on routes that set cookies.** A `Set-Cookie` header on the response the handler returns is detected (TypeScript checks the headers as they are when the handler returns, and again before storing). Cookies that a framework adds afterwards, outside the wrapper's view, cannot be seen: in Next.js this is the case for `cookies().set()`. Such a route would cache the body without the cookie, and later callers would get the body but never the cookie.
+
 ```typescript
-cache: {
-  enabled: true,
-  ttl: 60, // Max 60 seconds
-  keyGenerator: (req) => `${req.method}:${req.url}` // Your custom logic
-}
+export const GET = vibeShield(handler, {
+  cache: {
+    enabled: true,
+    ttl: 300,                  // seconds
+    limit: 1000,               // entries
+    maxEntryBytes: 256 * 1024, // larger bodies are not cached
+    varyByCredentials: true,   // cache per Authorization / Cookie instead of bypassing
+  }
+});
+```
+
+```python
+app.add_middleware(
+    VibeShieldASGIMiddleware,
+    cache_enabled=True,
+    cache_ttl=300,
+    cache_limit=1000,
+    max_entry_bytes=256 * 1024,
+    vary_by_credentials=True,
+)
 ```
 
 ---
@@ -736,10 +787,14 @@ languages; see [docs/architecture.md](docs/architecture.md).
 | `security.maxDepth` | number | Maximum nesting depth of sanitized input | `64` |
 | `errors.maskErrors` | boolean | Replace exceptions with a safe message + tracking code | `true` |
 | `errors.logErrors` | boolean | Log full stack traces server-side | `true` |
-| `cache.enabled` | boolean | Enable LRU cache for GET requests | `false` |
-| `cache.ttl` | number | Cache TTL in seconds (max 60) | `60` |
-| `cache.limit` | number | Max cached entries (max 500) | `500` |
-| `cache.keyGenerator` | function | Custom cache key | `method:url` |
+| `cache.enabled` | boolean | Cache complete `200` `GET` responses in memory (see [In-Memory Response Cache](#-in-memory-response-cache)) | `false` |
+| `cache.ttl` | number | Entry lifetime in seconds (positive, at most one year) | `60` |
+| `cache.limit` | number | Maximum number of entries (positive integer); least recently used is evicted | `500` |
+| `cache.maxEntryBytes` | number | Largest response body that is stored; larger and streaming bodies are not cached | `1048576` |
+| `cache.varyByCredentials` | boolean | `false`: requests with a credential header bypass the cache. `true`: they are cached per credential (SHA-256 digest in the key) | `false` |
+| `cache.credentialHeaders` | string[] | Request headers that identify the caller (case-insensitive; replaces the default list) | `authorization`, `cookie`, `proxy-authorization`, `x-api-key`, `x-auth-token`, `x-csrf-token` |
+| `cache.keyGenerator` | function | Custom cache key; the credential rule still applies | method + host + path + sorted, encoded query |
+| `cache.store` | `VibeShieldCache` | Cache instance to share between handlers (cannot be combined with `cache.limit`) | a new cache per `vibeShield()` call |
 | `validationSchema` | object | Strict schema for the JSON request body (any method with a body); unknown fields, malformed or non-JSON bodies → `400` | — |
 | `querySchema` | object | Schema for the query string (every method); values are coerced to `number` / `boolean`, unknown parameters are removed | — |
 | `crypto.secretKey` | string | Secret for AES-256-GCM field encryption | — |
@@ -751,7 +806,7 @@ languages; see [docs/architecture.md](docs/architecture.md).
 | `budget.dailyDollarLimit` (`vibeFetch`) | number | Max estimated USD per UTC day | — |
 | `budget.estimatedCostPerToken` (`vibeFetch`) | number | USD per token, for cost tracking | — |
 
-Python middlewares (`VibeShieldASGIMiddleware`, `VibeShieldWSGIMiddleware`, `protect_flask_app`) take keyword arguments: `validation_schema`, `query_schema`, `max_body_bytes` (default `10 * 1024 * 1024`; `None` disables the limit), `cache_enabled`, `cache_ttl`, `key_generator`, `crypto_secret`, `crypto_fields`, `logging` (a dict; any other type raises `TypeError` at startup).
+Python middlewares (`VibeShieldASGIMiddleware`, `VibeShieldWSGIMiddleware`, `protect_flask_app`) take keyword arguments: `validation_schema`, `query_schema`, `max_body_bytes` (default `10 * 1024 * 1024`; `None` disables the limit), `crypto_secret`, `crypto_fields`, `logging` (a dict; any other type raises `TypeError` at startup), and the cache options `cache_enabled`, `cache_ttl`, `cache_limit`, `max_entry_bytes`, `vary_by_credentials`, `credential_headers`, `key_generator`, `cache_store` (same meaning and defaults as the `cache.*` rows above; invalid values raise `TypeError` at startup).
 
 ---
 
