@@ -3,7 +3,7 @@ import urllib.parse
 from urllib.parse import parse_qsl, urlencode
 import io
 
-from .sanitizer import sanitize
+from .sanitizer import sanitize, sanitize_query_pairs
 from .cache import VibeShieldCache, CachedResponse
 from .errors import handle_exception
 from .security.crypto import process_crypto_fields
@@ -49,7 +49,7 @@ class VibeShieldASGIMiddleware:
         query_string = scope.get("query_string", b"").decode("utf-8")
         if query_string:
             pairs = parse_qsl(query_string, keep_blank_values=True)
-            sanitized_pairs = [(k, sanitize(v)) for k, v in pairs]
+            sanitized_pairs = sanitize_query_pairs(pairs)
             scope["query_string"] = urlencode(sanitized_pairs).encode("utf-8")
 
         # 2. Sanitize Path Parameters if present
@@ -137,7 +137,7 @@ class VibeShieldASGIMiddleware:
                     try:
                         body_str = body.decode("utf-8")
                         pairs = parse_qsl(body_str, keep_blank_values=True)
-                        sanitized_pairs = [(k, sanitize(v)) for k, v in pairs]
+                        sanitized_pairs = sanitize_query_pairs(pairs)
                         sanitized_body = urlencode(sanitized_pairs).encode("utf-8")
                     except Exception:
                         sanitized_body = sanitize(body.decode("utf-8", errors="ignore")).encode("utf-8")
@@ -269,7 +269,7 @@ class VibeShieldWSGIMiddleware:
         query_string = environ.get("QUERY_STRING", "")
         if query_string:
             pairs = parse_qsl(query_string, keep_blank_values=True)
-            sanitized_pairs = [(k, sanitize(v)) for k, v in pairs]
+            sanitized_pairs = sanitize_query_pairs(pairs)
             environ["QUERY_STRING"] = urlencode(sanitized_pairs)
 
         method = environ.get("REQUEST_METHOD", "GET")
@@ -325,7 +325,7 @@ class VibeShieldWSGIMiddleware:
                 try:
                     body_str = body.decode("utf-8")
                     pairs = parse_qsl(body_str, keep_blank_values=True)
-                    sanitized_pairs = [(k, sanitize(v)) for k, v in pairs]
+                    sanitized_pairs = sanitize_query_pairs(pairs)
                     sanitized_body = urlencode(sanitized_pairs).encode("utf-8")
                 except Exception:
                     sanitized_body = sanitize(body.decode("utf-8", errors="ignore")).encode("utf-8")

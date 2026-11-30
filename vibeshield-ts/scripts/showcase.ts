@@ -34,6 +34,7 @@ async function runSecurityShowcase() {
   });
 
   console.log('--- CASE A: SQL INJECTION ---');
+  console.log('(Text is not rewritten: a quote is valid data. SQL safety comes from parameterized queries.)');
   console.log('Raw Payload sent:', JSON.stringify(sqliBody));
   
   const rawSqliRes = await mockNoviceHandler(sqliReq());

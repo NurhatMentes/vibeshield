@@ -37,6 +37,7 @@ async def run_security_showcase():
         # Case A: SQL Injection
         sqli_body = {"username": "admin' OR '1'='1"}
         print('--- CASE A: SQL INJECTION ---')
+        print('(Text is not rewritten: a quote is valid data. SQL safety comes from parameterized queries.)')
         print('Raw Payload sent:', json.dumps(sqli_body))
         
         res_before = await ac_unprotected.post("/login", json=sqli_body)
