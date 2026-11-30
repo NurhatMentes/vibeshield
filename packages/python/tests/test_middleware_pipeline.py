@@ -804,7 +804,7 @@ def test_asgi_encrypts_requests_and_decrypts_responses_end_to_end():
 
     response = TestClient(app).post("/save", json={"ssn": "123-45-6789", "name": "Ada"})
     assert response.json() == {"ssn": "123-45-6789", "name": "Ada"}
-    assert stored["ssn"].startswith("gcm:")
+    assert stored["ssn"].startswith("vs2:")
     assert int(response.headers["content-length"]) == len(response.content)
 
 
