@@ -89,7 +89,7 @@ describe('Runtime JSON guard', () => {
   describe('options (A17, A28e)', () => {
     it('NaN, Infinity and non-numbers do not disable the depth limit', () => {
       const deep = '['.repeat(200) + ']'.repeat(200);
-      for (const maxDepth of [Number.NaN, Infinity, -Infinity, 'abc', '5', null, {}, [], 2 ** 53]) {
+      for (const maxDepth of [Number.NaN, Infinity, -Infinity, 'abc', '5', {}, [], 2 ** 53]) {
         expect(() => safeJsonParse(deep, { maxDepth } as never), String(maxDepth)).toThrow(PREFIX + 'maxDepth must be a positive integer.');
         expect(() => enforceSafeJson(deep, maxDepth as never), String(maxDepth)).toThrow(VibeShieldDeserializationError);
       }
@@ -105,7 +105,11 @@ describe('Runtime JSON guard', () => {
     it('rejects unknown options and non-object options', () => {
       expect(() => safeJsonParse('{}', { maxdepth: 1 } as never)).toThrow(VibeShieldDeserializationError);
       expect(() => safeJsonParse('{}', 5 as never)).toThrow(VibeShieldDeserializationError);
-      expect(() => safeJsonParse('{}', null as never)).toThrow(VibeShieldDeserializationError);
+      expect(() => safeJsonParse('{}', 'x' as never)).toThrow(VibeShieldDeserializationError);
+      // L5: null means "use the defaults", as in Python.
+      expect(safeJsonParse('{"a":1}', null)).toEqual({ a: 1 });
+      expect(enforceSafeJson('{"a":1}', null)).toEqual({ a: 1 });
+      expect(enforceSafeJson('{"a":1}', { maxDepth: null, maxBytes: null })).toEqual({ a: 1 });
     });
   });
 

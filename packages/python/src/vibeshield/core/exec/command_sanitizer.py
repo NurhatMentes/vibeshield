@@ -9,13 +9,19 @@ must look like; everything else is rejected.
 A policy is a dict::
 
     {
-        "allowed_flags": ["-4", {"flag": "-c", "value": re.compile(r"[0-9]{1,3}")}],
+        "allowed_flags": ["-4", {"flag": "-c", "value": {"pattern": "[0-9]{1,3}"}}],
         "max_args": 4,            # default 8, at most 64
         "min_positionals": 1,     # default 0
-        "argument": "hostname-or-ip",   # 'hostname' | 'ip' | 'hostname-or-ip' | 'url' | compiled pattern
+        "max_positionals": 1,     # default 1 when "argument" is set
+        "argument": "hostname-or-ip",
         "default_flags": [{"flag": "-c", "value": "4"}],
         "timeout_ms": 10000,
     }
+
+``argument`` (and a flag ``value``) is 'hostname', 'fqdn' (at least two labels), 'ip', 'hostname-or-ip',
+'fqdn-or-ip', 'url' or a pattern. A pattern is ``{"pattern": "..."}`` or a compiled ``re.Pattern``; it must
+match the whole value and is always evaluated with ASCII character classes (digit and word classes as in JavaScript).
+``None`` for a field means "use the default".
 """
 
 import re
@@ -43,8 +49,10 @@ _DEFAULT_MAX_ARGS = 8
 _MAX_MAX_ARGS = 64
 _MAX_ARGUMENT_LENGTH = 2048
 _MAX_URL_LENGTH = 2048
-_POLICY_KEYS = ("allowed_flags", "max_args", "min_positionals", "argument", "default_flags", "timeout_ms")
-_ARGUMENT_KINDS = ("hostname", "ip", "hostname-or-ip", "url")
+_POLICY_KEYS = (
+    "allowed_flags", "max_args", "min_positionals", "max_positionals", "argument", "default_flags", "timeout_ms",
+)
+_ARGUMENT_KINDS = ("hostname", "fqdn", "ip", "hostname-or-ip", "fqdn-or-ip", "url")
 _ASCII_ALNUM = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
 _DIGITS = frozenset("0123456789")
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
@@ -136,12 +144,21 @@ def is_hostname(value: str) -> bool:
     return True
 
 
+def is_fqdn(value: str) -> bool:
+    """A host name with at least two labels (``example.com``, not ``localhost``)."""
+    return "." in value and is_hostname(value)
+
+
 def _is_ip(value: str) -> bool:
     return is_strict_ipv4(value) or is_strict_ipv6(value)
 
 
 def _is_hostname_or_ip(value: str) -> bool:
     return is_hostname(value) or _is_ip(value)
+
+
+def _is_fqdn_or_ip(value: str) -> bool:
+    return is_fqdn(value) or _is_ip(value)
 
 
 def _is_port(value: str) -> bool:
@@ -206,23 +223,44 @@ class _CompiledPolicy(NamedTuple):
     flags: Dict[str, Optional[_Matcher]]
     max_args: int
     min_positionals: int
+    max_positionals: int
     argument: Optional[_Matcher]
     default_flags: List[Tuple[str, Optional[str]]]
     timeout_ms: Optional[int]
 
 
+def _full_matcher(source: Any, flags: int, where: str) -> _Matcher:
+    # ASCII: \d ve \w JavaScript'teki gibi yalnızca ASCII karakterleri kapsar ("４" ya da "é" eşleşmez).
+    # fullmatch: "$" Python'da sondaki satır sonundan önce de eşleşir; tam eşleşme bunu kapatır.
+    if not isinstance(source, str):
+        raise VibeShieldCommandPolicyError(f"{where} is not a valid pattern.")
+    try:
+        pattern = re.compile(source, (flags & ~re.UNICODE & ~re.MULTILINE) | re.ASCII)
+    except (re.error, ValueError, RecursionError, OverflowError):
+        raise VibeShieldCommandPolicyError(f"{where} is not a valid pattern.") from None
+    return _Matcher(lambda value: pattern.fullmatch(value) is not None, "value matching the allowed pattern")
+
+
 def _compile_kind(kind: Any, where: str) -> _Matcher:
-    if isinstance(kind, re.Pattern) and isinstance(kind.pattern, str):
-        # fullmatch: "$" Python'da sondaki satır sonundan önce de eşleşir; tam eşleşme bunu kapatır.
-        return _Matcher(lambda value: kind.fullmatch(value) is not None, "value matching the allowed pattern")
-    if kind == "hostname" and isinstance(kind, str):
-        return _Matcher(is_hostname, "hostname")
-    if kind == "ip" and isinstance(kind, str):
-        return _Matcher(_is_ip, "IP address")
-    if kind == "hostname-or-ip" and isinstance(kind, str):
-        return _Matcher(_is_hostname_or_ip, "hostname or IP address")
-    if kind == "url" and isinstance(kind, str):
-        return _Matcher(is_http_url, "URL")
+    if isinstance(kind, re.Pattern):
+        return _full_matcher(kind.pattern, kind.flags, where)
+    if isinstance(kind, Mapping):
+        if list(kind.keys()) != ["pattern"]:
+            raise VibeShieldCommandPolicyError(f"{where} is not a valid pattern.")
+        return _full_matcher(kind["pattern"], 0, where)
+    if isinstance(kind, str):
+        if kind == "hostname":
+            return _Matcher(is_hostname, "hostname")
+        if kind == "fqdn":
+            return _Matcher(is_fqdn, "fully qualified domain name")
+        if kind == "ip":
+            return _Matcher(_is_ip, "IP address")
+        if kind == "hostname-or-ip":
+            return _Matcher(_is_hostname_or_ip, "hostname or IP address")
+        if kind == "fqdn-or-ip":
+            return _Matcher(_is_fqdn_or_ip, "fully qualified domain name or IP address")
+        if kind == "url":
+            return _Matcher(is_http_url, "URL")
     kinds = ", ".join(f"'{k}'" for k in _ARGUMENT_KINDS)
     raise VibeShieldCommandPolicyError(f"{where} must be one of {kinds} or a pattern.")
 
@@ -244,6 +282,9 @@ def _is_command_key(key: Any) -> bool:
     if not isinstance(key, str) or len(key) == 0 or len(key) > 4096:
         return False
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in key):
+        return False
+    # Toplu iş dosyaları cmd.exe üzerinden çalışır; kabuksuz çalıştırma güvencesi onlar için geçerli değildir.
+    if key.lower().endswith((".bat", ".cmd")):
         return False
     is_posix_absolute = key[0] == "/"
     is_windows_absolute = (
@@ -291,15 +332,27 @@ def _compile_policy(name: str, policy: Any) -> _CompiledPolicy:
             raise VibeShieldCommandPolicyError(f"{where}: max_args must be an integer between 0 and {_MAX_MAX_ARGS}.")
         max_args = policy["max_args"]
 
+    argument = None if policy.get("argument") is None else _compile_kind(policy["argument"], f"{where}: argument")
+
+    # Konumsal argüman sayısı açıkça yükseltilmedikçe birdir: "host ad çözümleyici" gibi ikinci bir
+    # konumsal argüman çoğu araçta başka bir anlam taşır.
+    max_positionals = 0 if argument is None else min(1, max_args)
+    if policy.get("max_positionals") is not None:
+        if not _is_integer_in_range(policy["max_positionals"], 0, max_args):
+            raise VibeShieldCommandPolicyError(f"{where}: max_positionals must be an integer between 0 and max_args.")
+        if policy["max_positionals"] > 0 and argument is None:
+            raise VibeShieldCommandPolicyError(f"{where}: max_positionals needs an argument kind.")
+        max_positionals = policy["max_positionals"]
+
     min_positionals = 0
     if policy.get("min_positionals") is not None:
         if not _is_integer_in_range(policy["min_positionals"], 0, max_args):
             raise VibeShieldCommandPolicyError(f"{where}: min_positionals must be an integer between 0 and max_args.")
         min_positionals = policy["min_positionals"]
-
-    argument = None if policy.get("argument") is None else _compile_kind(policy["argument"], f"{where}: argument")
     if min_positionals > 0 and argument is None:
         raise VibeShieldCommandPolicyError(f"{where}: min_positionals needs an argument kind.")
+    if min_positionals > max_positionals:
+        raise VibeShieldCommandPolicyError(f"{where}: min_positionals must not exceed max_positionals.")
 
     timeout_ms = policy.get("timeout_ms")
     if timeout_ms is not None and not _is_integer_in_range(timeout_ms, 1, MAX_COMMAND_TIMEOUT_MS):
@@ -330,7 +383,7 @@ def _compile_policy(name: str, policy: Any) -> _CompiledPolicy:
                 )
             default_flags.append((entry["flag"], value))
 
-    return _CompiledPolicy(flags, max_args, min_positionals, argument, default_flags, timeout_ms)
+    return _CompiledPolicy(flags, max_args, min_positionals, max_positionals, argument, default_flags, timeout_ms)
 
 
 def _compile_policies(allowed_commands: Any) -> Dict[str, _CompiledPolicy]:
@@ -345,7 +398,8 @@ def _compile_policies(allowed_commands: Any) -> Dict[str, _CompiledPolicy]:
     for name, policy in allowed_commands.items():
         if not _is_command_key(name):
             raise VibeShieldCommandPolicyError(
-                "A command name in allowed_commands must be a bare program name or an absolute path."
+                "A command name in allowed_commands must be a bare program name or an absolute path, "
+                "and not a .bat/.cmd file."
             )
         compiled[name] = _compile_policy(name, policy)
     return compiled
@@ -353,22 +407,26 @@ def _compile_policies(allowed_commands: Any) -> Dict[str, _CompiledPolicy]:
 
 # ── Built-in policies ──
 
-_DNS_RECORD_TYPE = re.compile(r"(A|AAAA|CAA|CNAME|MX|NS|PTR|SOA|SRV|TXT)")
+_DNS_RECORD_TYPE = MappingProxyType({"pattern": "(A|AAAA|CAA|CNAME|MX|NS|PTR|SOA|SRV|TXT)"})
+_PING_COUNT = MappingProxyType({"pattern": "[1-9][0-9]{0,2}"})
 
 
 def build_default_command_policies(is_windows: bool) -> Mapping[str, Mapping[str, Any]]:
     """
     Built-in policies. Only programs that cannot read or write local files or start other programs
     through their options are listed; anything else needs an explicit policy from the developer.
+    Each accepts exactly one target: a second positional argument would choose the resolver
+    (``host name server``) or, for dig, add queries and bare type/class keywords.
     """
     # ping sınırsız çalışmasın: Windows varsayılanı zaten 4 pakettir, POSIX'te sayı verilmezse sonsuzdur.
     count_flag = "-n" if is_windows else "-c"
     policies: Dict[str, Dict[str, Any]] = {
         "ping": {
-            "allowed_flags": ({"flag": count_flag, "value": re.compile(r"[1-9][0-9]{0,2}")}, "-4", "-6"),
+            "allowed_flags": ({"flag": count_flag, "value": _PING_COUNT}, "-4", "-6"),
             "default_flags": ({"flag": count_flag, "value": "4"},),
             "argument": "hostname-or-ip",
             "min_positionals": 1,
+            "max_positionals": 1,
             "max_args": 4,
         },
         "nslookup": {
@@ -377,7 +435,8 @@ def build_default_command_policies(is_windows: bool) -> Mapping[str, Mapping[str
             ),
             "argument": "hostname-or-ip",
             "min_positionals": 1,
-            "max_args": 3,
+            "max_positionals": 1,
+            "max_args": 2,
         },
         "dig": {
             "allowed_flags": (
@@ -385,18 +444,23 @@ def build_default_command_policies(is_windows: bool) -> Mapping[str, Mapping[str
                 {"flag": "-t", "value": _DNS_RECORD_TYPE},
                 {"flag": "-x", "value": "ip"},
             ),
-            "argument": "hostname-or-ip",
+            # dig, noktasız bir konumsal argümanı kayıt türü ya da sınıf (any, axfr, ch, type255) olarak
+            # yorumlayabilir; en az iki etiketli ad zorunlu tutulduğunda bu anahtar sözcükler geçemez.
+            "argument": "fqdn-or-ip",
+            "max_positionals": 1,
             "max_args": 8,
         },
         "host": {
             "allowed_flags": ("-4", "-6", {"flag": "-t", "value": _DNS_RECORD_TYPE}),
             "argument": "hostname-or-ip",
             "min_positionals": 1,
+            "max_positionals": 1,
             "max_args": 5,
         },
         "whois": {
             "argument": "hostname-or-ip",
             "min_positionals": 1,
+            "max_positionals": 1,
             "max_args": 1,
         },
     }
@@ -498,6 +562,10 @@ def resolve_safe_command(command: Any, args: Any, allowed_commands: Optional[Map
         else:
             if policy.argument is None:
                 raise VibeShieldCommandInjectionError("Positional arguments are not allowed for this command.")
+            if positionals >= policy.max_positionals:
+                raise VibeShieldCommandInjectionError(
+                    f"Too many positional arguments (maximum {policy.max_positionals})."
+                )
             if not policy.argument.test(arg):
                 raise VibeShieldCommandInjectionError(
                     f"Argument at index {i} is not a valid {policy.argument.label}."

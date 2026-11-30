@@ -1,5 +1,10 @@
-import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'fs';
+import { describe, it, expect, vi } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { fileURLToPath } from 'url';
+import { EventEmitter } from 'events';
+import { spawn, spawnSync, type ChildProcess } from 'child_process';
 import {
   sanitizeShellInput,
   validateSafeCommand,
@@ -9,7 +14,25 @@ import {
   VibeShieldCommandPolicyError,
   type CommandPolicyMap
 } from '../src/core/exec/command-sanitizer.js';
-import { safeExec, VibeShieldExecLimitError } from '../src/core/exec/safe-exec.js';
+import { safeExec, safeExecWith, VibeShieldExecLimitError, VibeShieldExecStartError } from '../src/core/exec/safe-exec.js';
+
+/** True once the process is gone (or only a zombie waiting for its new parent to reap it). */
+function isGone(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return true;
+  }
+  const stat = `/proc/${pid}/stat`;
+  if (!existsSync(stat)) return false;
+  const text = readFileSync(stat, 'utf8');
+  return text.slice(text.lastIndexOf(')') + 2, text.lastIndexOf(')') + 3) === 'Z';
+}
+
+async function waitUntilGone(pid: number): Promise<void> {
+  for (let i = 0; i < 40 && !isGone(pid); i++) await new Promise((resolve) => setTimeout(resolve, 25));
+  expect(isGone(pid), `process ${pid} is still running`).toBe(true);
+}
 
 const PREFIX = '[VibeShield] Command Injection Protection: ';
 
@@ -28,18 +51,8 @@ const vectors = JSON.parse(readFileSync(new URL('../../../test-vectors/command-p
   cases: VectorCase[];
 };
 
-/** Vector files write a pattern as { pattern: "..." }; the API takes a RegExp. */
-function toNative(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(toNative);
-  if (value !== null && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    if (typeof record.pattern === 'string' && Object.keys(record).length === 1) return new RegExp(record.pattern);
-    return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, toNative(v)]));
-  }
-  return value;
-}
-
-const CUSTOM = toNative(vectors.customPolicies) as CommandPolicyMap;
+// Vektörlerdeki { pattern: "..." } biçimi doğrudan API'nin kabul ettiği taşınabilir biçimdir.
+const CUSTOM = vectors.customPolicies as CommandPolicyMap;
 // Varsayılan politika platforma göre kurulur; vektörler POSIX biçimini sabitler.
 const POSIX_DEFAULTS = buildDefaultCommandPolicies(false);
 
@@ -74,7 +87,7 @@ describe('Command Injection Protection', () => {
 
     it('rejects every invalid policy map at setup', () => {
       for (const map of vectors.invalidPolicyMaps) {
-        expect(() => validateSafeCommand('ping', ['example.com'], toNative(map) as CommandPolicyMap), JSON.stringify(map)).toThrow(
+        expect(() => validateSafeCommand('ping', ['example.com'], map as CommandPolicyMap), JSON.stringify(map)).toThrow(
           VibeShieldCommandPolicyError
         );
       }
@@ -114,6 +127,37 @@ describe('Command Injection Protection', () => {
       for (const [command, args] of attempts) {
         expect(() => validateSafeCommand(command, args), `${command} ${args.join(' ')}`).toThrow(VibeShieldCommandInjectionError);
       }
+    });
+
+    it('L2: the exported defaults cannot be used to weaken later policies', () => {
+      const seen: unknown[] = [];
+      const walk = (value: unknown): void => {
+        if (value === null || typeof value !== 'object') return;
+        expect(value).not.toBeInstanceOf(RegExp);
+        expect(Object.isFrozen(value)).toBe(true);
+        seen.push(value);
+        for (const key of Object.keys(value)) walk((value as Record<string, unknown>)[key]);
+      };
+      walk(DEFAULT_COMMAND_POLICIES);
+      expect(seen.length).toBeGreaterThan(10);
+      const flag = (DEFAULT_COMMAND_POLICIES.ping.allowedFlags as unknown[])[0] as { value: { pattern: string } };
+      expect(() => {
+        'use strict';
+        flag.value.pattern = '.*';
+      }).toThrow(TypeError);
+      for (const policies of [undefined, { ...DEFAULT_COMMAND_POLICIES }, buildDefaultCommandPolicies(process.platform === 'win32')]) {
+        const count = process.platform === 'win32' ? '-n' : '-c';
+        expect(() => validateSafeCommand('ping', [count, 'abc', 'example.com'], policies)).toThrow(VibeShieldCommandInjectionError);
+        expect(() => validateSafeCommand('host', ['-t', 'ANY', 'example.com'], policies)).toThrow(VibeShieldCommandInjectionError);
+      }
+    });
+
+    it('a caller-supplied RegExp is copied, so mutating it later changes nothing already compiled and /g state is ignored', () => {
+      const pattern = /[0-9]{1,2}/g;
+      const custom: CommandPolicyMap = { tool: { argument: pattern } };
+      pattern.lastIndex = 5;
+      expect(validateSafeCommand('tool', ['42'], custom)).toEqual(['42']);
+      expect(() => validateSafeCommand('tool', ['423'], custom)).toThrow(VibeShieldCommandInjectionError);
     });
 
     it('rejects the old list form with an explanation', () => {
@@ -313,7 +357,7 @@ describe('Command Injection Protection', () => {
         const error = await runNode('1', options).catch((err) => err);
         expect(error, JSON.stringify(options)).toBeInstanceOf(VibeShieldCommandPolicyError);
       }
-      for (const options of [null, 'x', []]) {
+      for (const options of ['x', [], 5]) {
         const error = await safeExec(NODE, ['-e', '1'], options as never, NODE_POLICY).catch((err) => err);
         expect(error).toBeInstanceOf(VibeShieldCommandPolicyError);
       }
@@ -343,10 +387,12 @@ describe('Command Injection Protection', () => {
       await expect(safeExec('git', ['config', 'core.fsmonitor', 'touch'])).rejects.toBeInstanceOf(VibeShieldCommandInjectionError);
     });
 
-    it('rejects (does not hang or throw) when the program does not exist', async () => {
-      const error = await safeExec('vibeshield-no-such-program', [], {}, { 'vibeshield-no-such-program': {} }).catch((err) => err);
-      expect(error).toBeInstanceOf(Error);
-      expect((error as NodeJS.ErrnoException).code).toBe('ENOENT');
+    it('L5: null for an option, a policy field or the policy map means the default', async () => {
+      const policy: CommandPolicyMap = { [NODE]: { ...NODE_POLICY[NODE], timeoutMs: null, minPositionals: null, defaultFlags: null } };
+      const result = await safeExec(NODE, ['-e', 'process.stdout.write("ok")'], { timeoutMs: null, maxOutputBytes: null, cwd: null, env: null }, policy);
+      expect(result.stdout).toBe('ok');
+      expect((await safeExec(NODE, ['-e', 'process.stdout.write("ok")'], null, NODE_POLICY)).stdout).toBe('ok');
+      expect(validateSafeCommand('dig', ['+short', 'example.com'], null)).toEqual(['+short', 'example.com']);
     });
 
     it.skipIf(process.platform === 'win32')('a descendant that keeps the pipe open does not hang the caller', async () => {
@@ -360,6 +406,131 @@ describe('Command Injection Protection', () => {
     it.skipIf(process.platform === 'win32')('reports code null when the program is ended by a signal', async () => {
       const result = await runNode('process.kill(process.pid,"SIGTERM")');
       expect(result.code).toBeNull();
+    });
+
+    it.skipIf(process.platform === 'win32')('M2: descendants are killed with the program on timeout and on the output cap', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'vibeshield-exec-'));
+      try {
+        const scripts = {
+          timeout: (file: string) =>
+            `const c=require("child_process").spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"inherit"});require("fs").writeFileSync(${JSON.stringify(file)},String(c.pid));setInterval(()=>{},1000)`,
+          output: (file: string) =>
+            `const c=require("child_process").spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"inherit"});require("fs").writeFileSync(${JSON.stringify(file)},String(c.pid));const w=()=>{while(process.stdout.write("y".repeat(65536)));process.stdout.once("drain",w)};w()`
+        };
+        for (const [limit, script] of Object.entries(scripts)) {
+          const file = join(dir, `${limit}.pid`);
+          const error = await runNode(script(file), { timeoutMs: limit === 'timeout' ? 600 : 5000 }).catch((err) => err);
+          expect(error).toBeInstanceOf(VibeShieldExecLimitError);
+          expect(error.limit).toBe(limit);
+          const pid = Number(readFileSync(file, 'utf8'));
+          expect(pid).toBeGreaterThan(1);
+          await waitUntilGone(pid);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('M1: the timeout is honoured even when the program cannot be killed', async () => {
+      const children: ChildProcess[] = [];
+      const spawnUnkillable = ((...spawnArgs: Parameters<typeof spawn>) => {
+        const child = spawn(...spawnArgs);
+        child.kill = () => false;
+        children.push(child);
+        return child;
+      }) as typeof spawn;
+      const realKill = process.kill.bind(process);
+      const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => {
+        throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+      });
+      const started = Date.now();
+      try {
+        const error = await safeExecWith(spawnUnkillable, NODE, ['-e', 'setTimeout(()=>{},3000)'], { timeoutMs: 300 }, NODE_POLICY).catch((err) => err);
+        expect(error).toBeInstanceOf(VibeShieldExecLimitError);
+        expect(error.limit).toBe('timeout');
+        expect(Date.now() - started).toBeLessThan(1500);
+      } finally {
+        killSpy.mockRestore();
+        for (const child of children) if (child.pid !== undefined) realKill(child.pid, 'SIGKILL');
+      }
+    });
+
+    describe('H1 / L4: failures to start are typed and settle exactly once', () => {
+      const failingSpawn = (code: string, extra: { sync?: boolean; twice?: boolean } = {}) =>
+        ((file: string, spawnArgs: string[]) => {
+          const error = Object.assign(new Error(`spawn ${file} ${code}`), { code, path: file, spawnargs: spawnArgs, syscall: `spawn ${file}` });
+          if (extra.sync) throw error;
+          // Node'un yaptığı gibi: stdio akışları olmayan bir nesne ve sonradan gelen 'error' olayı.
+          const child = new EventEmitter() as unknown as ChildProcess;
+          process.nextTick(() => {
+            child.emit('error', error);
+            if (extra.twice) child.emit('close', null);
+          });
+          return child;
+        }) as unknown as typeof spawn;
+
+      const cases: Array<[string, string]> = [
+        ['ENOENT', 'not-found'],
+        ['EACCES', 'permission-denied'],
+        ['EPERM', 'permission-denied'],
+        ['EMFILE', 'resource-exhausted'],
+        ['ENFILE', 'resource-exhausted'],
+        ['EAGAIN', 'resource-exhausted'],
+        ['ENOMEM', 'resource-exhausted'],
+        ['EIO', 'spawn-failed']
+      ];
+      for (const [errno, code] of cases) {
+        it(`${errno} without stdio streams becomes "${code}"`, async () => {
+          for (const extra of [{}, { sync: true }, { twice: true }]) {
+            const error = await safeExecWith(failingSpawn(errno, extra), NODE, ['-e', 'secret-argument-value'], { timeoutMs: 50 }, NODE_POLICY).catch(
+              (err) => err
+            );
+            expect(error).toBeInstanceOf(VibeShieldExecStartError);
+            expect(error.code).toBe(code);
+            expect(error.message).toBe(`[VibeShield] Command Execution: The program could not be started (${code}).`);
+            // Node'un hata nesnesi spawnargs / path taşır; hiçbiri dışarı sızmaz.
+            expect(JSON.stringify({ ...error, message: error.message, stack: error.stack })).not.toContain('secret-argument-value');
+            expect(error.spawnargs).toBeUndefined();
+            expect(error.path).toBeUndefined();
+            expect(error.cause).toBeUndefined();
+          }
+          // Zamanlayıcı ateşlense de ikinci bir hata (yakalanmamış TypeError) oluşmamalı.
+          await new Promise((resolve) => setTimeout(resolve, 120));
+        });
+      }
+
+      it('a missing program is "not-found" with the real spawn', async () => {
+        const error = await safeExec('vibeshield-no-such-program', [], {}, { 'vibeshield-no-such-program': {} }).catch((err) => err);
+        expect(error).toBeInstanceOf(VibeShieldExecStartError);
+        expect(error.code).toBe('not-found');
+        expect(error.message).not.toContain('vibeshield-no-such-program');
+      });
+
+      it.skipIf(process.platform === 'win32')('a file that is not executable is "permission-denied"', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'vibeshield-exec-'));
+        try {
+          const file = join(dir, 'tool');
+          writeFileSync(file, '#!/bin/sh\necho hi\n', { mode: 0o644 });
+          const error = await safeExec(file, [], {}, { [file]: {} }).catch((err) => err);
+          expect(error).toBeInstanceOf(VibeShieldExecStartError);
+          expect(error.code).toBe('permission-denied');
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      });
+
+      it.skipIf(process.platform === 'win32')('H1: 200 concurrent calls under a low descriptor limit never crash the process', async () => {
+        const script = fileURLToPath(new URL('./fixtures/exec-fd-exhaustion.mts', import.meta.url));
+        const viteNode = fileURLToPath(new URL('../node_modules/vite-node/vite-node.mjs', import.meta.url));
+        const shell = `ulimit -n 80; exec "${process.execPath}" "${viteNode}" "${script}"`;
+        const result = spawnSync('/bin/sh', ['-c', shell], { encoding: 'utf8', timeout: 60_000 });
+        expect(result.status, result.stderr).toBe(0);
+        const summary = JSON.parse(result.stdout.trim().split('\n').pop() as string) as Record<string, number>;
+        expect(summary.uncaught).toBe(0);
+        expect(summary.untyped).toBe(0);
+        expect(summary.settled).toBe(200);
+        expect(summary.startErrors).toBeGreaterThan(0);
+      }, 90_000);
     });
 
     it('decodes output as UTF-8', async () => {

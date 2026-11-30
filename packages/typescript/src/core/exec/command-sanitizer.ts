@@ -31,10 +31,18 @@ export class VibeShieldCommandPolicyError extends Error {
   }
 }
 
-/** What a positional argument (or an option value) must look like. A RegExp must match the whole value. */
-export type ArgumentKind = 'hostname' | 'ip' | 'hostname-or-ip' | 'url' | RegExp;
+/** A pattern written as text: `{ pattern: '[0-9]{1,3}' }`. Compiled identically in TypeScript and Python. */
+export interface PatternSpec {
+  pattern: string;
+}
 
-/** An option that consumes the next argument as its value, e.g. `{ flag: '-c', value: /^[0-9]{1,3}$/ }`. */
+/**
+ * What a positional argument (or an option value) must look like.
+ * `fqdn` is a host name with at least two labels. A pattern (RegExp or `{ pattern }`) must match the whole value.
+ */
+export type ArgumentKind = 'hostname' | 'fqdn' | 'ip' | 'hostname-or-ip' | 'fqdn-or-ip' | 'url' | RegExp | PatternSpec;
+
+/** An option that consumes the next argument as its value, e.g. `{ flag: '-c', value: { pattern: '[0-9]{1,3}' } }`. */
 export interface FlagWithValue {
   flag: string;
   value: ArgumentKind;
@@ -43,26 +51,28 @@ export interface FlagWithValue {
 /** An option that is added in front of the arguments when the caller did not pass it. */
 export interface DefaultFlag {
   flag: string;
-  value?: string;
+  value?: string | null;
 }
 
-/** Argument policy of one allowed command. */
+/** Argument policy of one allowed command. `null` or `undefined` for a field means "use the default". */
 export interface CommandPolicy {
   /** Options the command accepts. Any other argument starting with `-` is rejected. */
-  allowedFlags?: ReadonlyArray<string | FlagWithValue>;
+  allowedFlags?: ReadonlyArray<string | FlagWithValue> | null;
   /** Maximum number of arguments the caller may pass (default 8, at most 64). */
-  maxArgs?: number;
+  maxArgs?: number | null;
   /** Minimum number of positional arguments (default 0). */
-  minPositionals?: number;
+  minPositionals?: number | null;
+  /** Maximum number of positional arguments (default 1 when `argument` is set). */
+  maxPositionals?: number | null;
   /** Shape of positional arguments. Without it the command accepts no positional argument. */
-  argument?: ArgumentKind;
+  argument?: ArgumentKind | null;
   /** Options added when missing (e.g. a bounded count for ping). Each must be listed in `allowedFlags`. */
-  defaultFlags?: ReadonlyArray<DefaultFlag>;
+  defaultFlags?: ReadonlyArray<DefaultFlag> | null;
   /** Timeout used by `safeExec` for this command, in milliseconds. */
-  timeoutMs?: number;
+  timeoutMs?: number | null;
 }
 
-/** Allowed commands. A key is a bare program name or an absolute path. */
+/** Allowed commands. A key is a bare program name or an absolute path (never a `.bat` / `.cmd` file). */
 export type CommandPolicyMap = Readonly<Record<string, CommandPolicy>>;
 
 export const MAX_COMMAND_TIMEOUT_MS = 300_000;
@@ -70,8 +80,8 @@ const DEFAULT_MAX_ARGS = 8;
 const MAX_MAX_ARGS = 64;
 const MAX_ARGUMENT_LENGTH = 2048;
 const MAX_URL_LENGTH = 2048;
-const POLICY_KEYS = ['allowedFlags', 'maxArgs', 'minPositionals', 'argument', 'defaultFlags', 'timeoutMs'];
-const ARGUMENT_KINDS = ['hostname', 'ip', 'hostname-or-ip', 'url'];
+const POLICY_KEYS = ['allowedFlags', 'maxArgs', 'minPositionals', 'maxPositionals', 'argument', 'defaultFlags', 'timeoutMs'];
+const ARGUMENT_KINDS = ['hostname', 'fqdn', 'ip', 'hostname-or-ip', 'fqdn-or-ip', 'url'];
 const URL_TAIL_CHARS = new Set(
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/?%#"
 );
@@ -165,6 +175,11 @@ export function isHostname(value: string): boolean {
   return true;
 }
 
+/** A host name with at least two labels (`example.com`, not `localhost`). */
+export function isFqdn(value: string): boolean {
+  return value.includes('.') && isHostname(value);
+}
+
 function isIp(value: string): boolean {
   return isStrictIPv4(value) || isStrictIPv6(value);
 }
@@ -234,6 +249,7 @@ interface CompiledPolicy {
   flags: Map<string, Matcher | null>;
   maxArgs: number;
   minPositionals: number;
+  maxPositionals: number;
   argument: Matcher | null;
   defaultFlags: Array<{ flag: string; value?: string }>;
   timeoutMs?: number;
@@ -247,20 +263,44 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+/** `null` and `undefined` both mean "not set, use the default" for every optional field. */
+function isUnset(value: unknown): value is null | undefined {
+  return value === undefined || value === null;
+}
+
+function fullMatcher(source: string, flags: string, where: string): Matcher {
+  // Tam eşleşme (Python'daki fullmatch gibi): desen sarılarak iki uca sabitlenir. g/y bayrakları
+  // lastIndex durumu taşıdığı, m bayrağı da "$" anlamını değiştirdiği için kopyadan çıkarılır.
+  let pattern: RegExp;
+  try {
+    pattern = new RegExp(`^(?:${source})$`, flags.replace(/[gym]/g, ''));
+  } catch {
+    throw new VibeShieldCommandPolicyError(`${where} is not a valid pattern.`);
+  }
+  return { label: 'value matching the allowed pattern', test: (value) => pattern.test(value) };
+}
+
 function compileKind(kind: unknown, where: string): Matcher {
   if (kind instanceof RegExp) {
-    // Tam eşleşme (Python'daki fullmatch gibi): desen sarılarak iki uca sabitlenir. g/y bayrakları
-    // lastIndex durumu taşıdığı, m bayrağı da "$" anlamını değiştirdiği için kopyadan çıkarılır.
-    const pattern = new RegExp(`^(?:${kind.source})$`, kind.flags.replace(/[gym]/g, ''));
-    return { label: 'value matching the allowed pattern', test: (value) => pattern.test(value) };
+    return fullMatcher(kind.source, kind.flags, where);
+  }
+  if (isPlainObject(kind)) {
+    if (typeof kind.pattern !== 'string' || Object.keys(kind).length !== 1) {
+      throw new VibeShieldCommandPolicyError(`${where} is not a valid pattern.`);
+    }
+    return fullMatcher(kind.pattern, '', where);
   }
   switch (kind) {
     case 'hostname':
       return { label: 'hostname', test: isHostname };
+    case 'fqdn':
+      return { label: 'fully qualified domain name', test: isFqdn };
     case 'ip':
       return { label: 'IP address', test: isIp };
     case 'hostname-or-ip':
       return { label: 'hostname or IP address', test: (value) => isHostname(value) || isIp(value) };
+    case 'fqdn-or-ip':
+      return { label: 'fully qualified domain name or IP address', test: (value) => isFqdn(value) || isIp(value) };
     case 'url':
       return { label: 'URL', test: isHttpUrl };
     default:
@@ -290,6 +330,9 @@ function isCommandKey(key: string): boolean {
     const code = key.charCodeAt(i);
     if (code < 0x20 || code === 0x7f) return false;
   }
+  // Toplu iş dosyaları cmd.exe üzerinden çalışır; kabuksuz çalıştırma güvencesi onlar için geçerli değildir.
+  const lower = key.toLowerCase();
+  if (lower.endsWith('.bat') || lower.endsWith('.cmd')) return false;
   const isPosixAbsolute = key[0] === '/';
   const isWindowsAbsolute =
     key.length > 3 && isAsciiAlnum(key.charCodeAt(0)) && !isDigits(key[0]) && key[1] === ':' && (key[2] === '\\' || key[2] === '/');
@@ -317,7 +360,7 @@ function compilePolicy(name: string, policy: unknown): CompiledPolicy {
   }
 
   const flags = new Map<string, Matcher | null>();
-  if (policy.allowedFlags !== undefined) {
+  if (!isUnset(policy.allowedFlags)) {
     if (!Array.isArray(policy.allowedFlags)) {
       throw new VibeShieldCommandPolicyError(`${where}: allowedFlags must be an array.`);
     }
@@ -334,28 +377,44 @@ function compilePolicy(name: string, policy: unknown): CompiledPolicy {
   }
 
   let maxArgs = DEFAULT_MAX_ARGS;
-  if (policy.maxArgs !== undefined) {
+  if (!isUnset(policy.maxArgs)) {
     if (!isIntegerInRange(policy.maxArgs, 0, MAX_MAX_ARGS)) {
       throw new VibeShieldCommandPolicyError(`${where}: maxArgs must be an integer between 0 and ${MAX_MAX_ARGS}.`);
     }
     maxArgs = policy.maxArgs;
   }
 
+  const argument = isUnset(policy.argument) ? null : compileKind(policy.argument, `${where}: argument`);
+
+  // Konumsal argüman sayısı açıkça yükseltilmedikçe birdir: "host ad çözümleyici" gibi ikinci bir
+  // konumsal argüman çoğu araçta başka bir anlam taşır.
+  let maxPositionals = argument === null ? 0 : Math.min(1, maxArgs);
+  if (!isUnset(policy.maxPositionals)) {
+    if (!isIntegerInRange(policy.maxPositionals, 0, maxArgs)) {
+      throw new VibeShieldCommandPolicyError(`${where}: maxPositionals must be an integer between 0 and maxArgs.`);
+    }
+    if (policy.maxPositionals > 0 && argument === null) {
+      throw new VibeShieldCommandPolicyError(`${where}: maxPositionals needs an argument kind.`);
+    }
+    maxPositionals = policy.maxPositionals;
+  }
+
   let minPositionals = 0;
-  if (policy.minPositionals !== undefined) {
+  if (!isUnset(policy.minPositionals)) {
     if (!isIntegerInRange(policy.minPositionals, 0, maxArgs)) {
       throw new VibeShieldCommandPolicyError(`${where}: minPositionals must be an integer between 0 and maxArgs.`);
     }
     minPositionals = policy.minPositionals;
   }
-
-  const argument = policy.argument === undefined ? null : compileKind(policy.argument, `${where}: argument`);
   if (minPositionals > 0 && argument === null) {
     throw new VibeShieldCommandPolicyError(`${where}: minPositionals needs an argument kind.`);
   }
+  if (minPositionals > maxPositionals) {
+    throw new VibeShieldCommandPolicyError(`${where}: minPositionals must not exceed maxPositionals.`);
+  }
 
   let timeoutMs: number | undefined;
-  if (policy.timeoutMs !== undefined) {
+  if (!isUnset(policy.timeoutMs)) {
     if (!isIntegerInRange(policy.timeoutMs, 1, MAX_COMMAND_TIMEOUT_MS)) {
       throw new VibeShieldCommandPolicyError(
         `${where}: timeoutMs must be an integer between 1 and ${MAX_COMMAND_TIMEOUT_MS}.`
@@ -365,7 +424,7 @@ function compilePolicy(name: string, policy: unknown): CompiledPolicy {
   }
 
   const defaultFlags: Array<{ flag: string; value?: string }> = [];
-  if (policy.defaultFlags !== undefined) {
+  if (!isUnset(policy.defaultFlags)) {
     if (!Array.isArray(policy.defaultFlags)) {
       throw new VibeShieldCommandPolicyError(`${where}: defaultFlags must be an array.`);
     }
@@ -380,15 +439,15 @@ function compilePolicy(name: string, policy: unknown): CompiledPolicy {
       }
       const matcher = flags.get(entry.flag as string) ?? null;
       const value = entry.value;
-      const valueOk = matcher === null ? value === undefined : typeof value === 'string' && matcher.test(value);
+      const valueOk = matcher === null ? isUnset(value) : typeof value === 'string' && matcher.test(value);
       if (!valueOk) {
         throw new VibeShieldCommandPolicyError(`${where}: the value of a default flag does not satisfy its own policy.`);
       }
-      defaultFlags.push(value === undefined ? { flag: entry.flag as string } : { flag: entry.flag as string, value: value as string });
+      defaultFlags.push(isUnset(value) ? { flag: entry.flag as string } : { flag: entry.flag as string, value: value as string });
     }
   }
 
-  return { flags, maxArgs, minPositionals, argument, defaultFlags, timeoutMs };
+  return { flags, maxArgs, minPositionals, maxPositionals, argument, defaultFlags, timeoutMs };
 }
 
 function compilePolicies(allowedCommands: unknown): CompiledPolicies {
@@ -405,7 +464,7 @@ function compilePolicies(allowedCommands: unknown): CompiledPolicies {
   for (const name of Object.keys(allowedCommands)) {
     if (!isCommandKey(name)) {
       throw new VibeShieldCommandPolicyError(
-        'A command name in allowedCommands must be a bare program name or an absolute path.'
+        'A command name in allowedCommands must be a bare program name or an absolute path, and not a .bat/.cmd file.'
       );
     }
     compiled.set(name, compilePolicy(name, allowedCommands[name]));
@@ -415,10 +474,13 @@ function compilePolicies(allowedCommands: unknown): CompiledPolicies {
 
 // ── Built-in policies ──
 
-const DNS_RECORD_TYPE = /^(A|AAAA|CAA|CNAME|MX|NS|PTR|SOA|SRV|TXT)$/;
+// Desenler metin olarak tutulur: dışa açılan varsayılanlarda değiştirilebilir bir RegExp nesnesi
+// (compile() ile yeniden yazılabilir) bulunmaz.
+const DNS_RECORD_TYPE = '(A|AAAA|CAA|CNAME|MX|NS|PTR|SOA|SRV|TXT)';
+const PING_COUNT = '[1-9][0-9]{0,2}';
 
 function deepFreeze<T>(value: T): T {
-  if (value !== null && typeof value === 'object' && !(value instanceof RegExp)) {
+  if (value !== null && typeof value === 'object') {
     for (const key of Object.keys(value)) deepFreeze((value as Record<string, unknown>)[key]);
     Object.freeze(value);
   }
@@ -428,47 +490,66 @@ function deepFreeze<T>(value: T): T {
 /**
  * Built-in policies. Only programs that cannot read or write local files or start other programs
  * through their options are listed; anything else needs an explicit policy from the developer.
+ * Each accepts exactly one target: a second positional argument would choose the resolver
+ * (`host name server`) or, for dig, add queries and bare type/class keywords.
  */
 export function buildDefaultCommandPolicies(isWindows: boolean): CommandPolicyMap {
   // ping sınırsız çalışmasın: Windows varsayılanı zaten 4 pakettir, POSIX'te sayı verilmezse sonsuzdur.
   const countFlag = isWindows ? '-n' : '-c';
   return deepFreeze({
     ping: {
-      allowedFlags: [{ flag: countFlag, value: /^[1-9][0-9]{0,2}$/ }, '-4', '-6'],
+      allowedFlags: [{ flag: countFlag, value: { pattern: PING_COUNT } }, '-4', '-6'],
       defaultFlags: [{ flag: countFlag, value: '4' }],
       argument: 'hostname-or-ip',
       minPositionals: 1,
+      maxPositionals: 1,
       maxArgs: 4
     },
     nslookup: {
       allowedFlags: ['-type=A', '-type=AAAA', '-type=CNAME', '-type=MX', '-type=NS', '-type=PTR', '-type=SOA', '-type=TXT'],
       argument: 'hostname-or-ip',
       minPositionals: 1,
-      maxArgs: 3
+      maxPositionals: 1,
+      maxArgs: 2
     },
     dig: {
-      allowedFlags: ['+short', '+noall', '+answer', '+tcp', '-4', '-6', { flag: '-t', value: DNS_RECORD_TYPE }, { flag: '-x', value: 'ip' }],
-      argument: 'hostname-or-ip',
+      allowedFlags: [
+        '+short',
+        '+noall',
+        '+answer',
+        '+tcp',
+        '-4',
+        '-6',
+        { flag: '-t', value: { pattern: DNS_RECORD_TYPE } },
+        { flag: '-x', value: 'ip' }
+      ],
+      // dig, noktasız bir konumsal argümanı kayıt türü ya da sınıf (any, axfr, ch, type255) olarak
+      // yorumlayabilir; en az iki etiketli ad zorunlu tutulduğunda bu anahtar sözcükler geçemez.
+      argument: 'fqdn-or-ip',
+      maxPositionals: 1,
       maxArgs: 8
     },
     host: {
-      allowedFlags: ['-4', '-6', { flag: '-t', value: DNS_RECORD_TYPE }],
+      allowedFlags: ['-4', '-6', { flag: '-t', value: { pattern: DNS_RECORD_TYPE } }],
       argument: 'hostname-or-ip',
       minPositionals: 1,
+      maxPositionals: 1,
       maxArgs: 5
     },
     whois: {
       argument: 'hostname-or-ip',
       minPositionals: 1,
+      maxPositionals: 1,
       maxArgs: 1
     }
   } satisfies Record<string, CommandPolicy>);
 }
 
-/** Default allow-list: `ping`, `nslookup`, `dig`, `host`, `whois`. */
+/** Default allow-list: `ping`, `nslookup`, `dig`, `host`, `whois`. Deeply frozen; contains no RegExp object. */
 export const DEFAULT_COMMAND_POLICIES: CommandPolicyMap = buildDefaultCommandPolicies(process.platform === 'win32');
 
-const DEFAULT_COMPILED = compilePolicies(DEFAULT_COMMAND_POLICIES);
+// Yerleşik politika dışa açılan nesneden değil, taze bir kopyadan derlenir.
+const DEFAULT_COMPILED = compilePolicies(buildDefaultCommandPolicies(process.platform === 'win32'));
 
 // ── Argument validation ──
 
@@ -518,8 +599,8 @@ export interface ResolvedCommand {
  * @throws {VibeShieldCommandInjectionError} If the command or an argument is rejected.
  * @throws {VibeShieldCommandPolicyError} If `allowedCommands` is not a valid policy map.
  */
-export function resolveSafeCommand(command: unknown, args: unknown, allowedCommands?: CommandPolicyMap): ResolvedCommand {
-  const policies = allowedCommands === undefined ? DEFAULT_COMPILED : compilePolicies(allowedCommands);
+export function resolveSafeCommand(command: unknown, args: unknown, allowedCommands?: CommandPolicyMap | null): ResolvedCommand {
+  const policies = isUnset(allowedCommands) ? DEFAULT_COMPILED : compilePolicies(allowedCommands);
   if (typeof command !== 'string') {
     throw new VibeShieldCommandInjectionError('Command must be a string.');
   }
@@ -565,6 +646,9 @@ export function resolveSafeCommand(command: unknown, args: unknown, allowedComma
       if (policy.argument === null) {
         throw new VibeShieldCommandInjectionError('Positional arguments are not allowed for this command.');
       }
+      if (positionals >= policy.maxPositionals) {
+        throw new VibeShieldCommandInjectionError(`Too many positional arguments (maximum ${policy.maxPositionals}).`);
+      }
       if (!policy.argument.test(arg)) {
         throw new VibeShieldCommandInjectionError(`Argument at index ${i} is not a valid ${policy.argument.label}.`);
       }
@@ -595,7 +679,7 @@ export function resolveSafeCommand(command: unknown, args: unknown, allowedComma
  * @throws {VibeShieldCommandInjectionError} If validation fails.
  * @throws {VibeShieldCommandPolicyError} If `allowedCommands` is not a valid policy map.
  */
-export function validateSafeCommand(command: string, args: string[], allowedCommands?: CommandPolicyMap): string[] {
+export function validateSafeCommand(command: string, args: string[], allowedCommands?: CommandPolicyMap | null): string[] {
   return resolveSafeCommand(command, args, allowedCommands).args;
 }
 

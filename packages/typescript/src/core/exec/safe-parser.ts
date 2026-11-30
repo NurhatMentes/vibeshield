@@ -9,8 +9,8 @@ import { checkJsonInput, safeJsonParse, VibeShieldDeserializationError, type Saf
  * @throws VibeShieldDeserializationError If the body is not a string, breaks a limit, is malformed,
  *   or is JSON that is not an object (`null`, an array, a number, a string).
  */
-export function enforceSafeJson(bodyText: string, options?: number | SafeJsonOptions): Record<string, unknown> {
-  const parseOptions: SafeJsonOptions = typeof options === 'object' && options !== null ? options : { maxDepth: options };
+export function enforceSafeJson(bodyText: string, options?: number | SafeJsonOptions | null): Record<string, unknown> {
+  const parseOptions: SafeJsonOptions | null | undefined = typeof options === 'object' || options === undefined ? options : { maxDepth: options };
   // Seçenekler, tür ve boyut boş gövdede de denetlenir: hatalı yapılandırma ilk istekte görünsün.
   checkJsonInput(bodyText, parseOptions);
   // Yalnızca JSON boşlukları "boş gövde" sayılır (trim() dile göre farklı karakterler siler).

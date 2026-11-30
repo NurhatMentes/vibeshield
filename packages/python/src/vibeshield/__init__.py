@@ -25,7 +25,7 @@ from .core.exec.command_sanitizer import (
     VibeShieldCommandInjectionError,
     VibeShieldCommandPolicyError,
 )
-from .core.exec.safe_exec import safe_exec, VibeShieldExecLimitError
+from .core.exec.safe_exec import safe_exec, VibeShieldExecLimitError, VibeShieldExecStartError
 from .core.exec.deserialization_protector import safe_json_parse, detect_unsafe_deserialization, VibeShieldDeserializationError
 from .core.exec.safe_parser import enforce_safe_json
 from .core.validation.schema_validator import validate_schema, assert_valid_schema, VibeShieldSchemaError
@@ -92,6 +92,7 @@ __all__ = [
     "VibeShieldCommandInjectionError",
     "VibeShieldCommandPolicyError",
     "VibeShieldExecLimitError",
+    "VibeShieldExecStartError",
     "DEFAULT_COMMAND_POLICIES",
     "safe_json_parse",
     "detect_unsafe_deserialization",
