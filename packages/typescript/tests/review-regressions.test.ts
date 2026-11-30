@@ -85,7 +85,7 @@ describe('F2 — field encryption never builds a prototype from input', () => {
           keys: Object.keys(data),
           nestedKeys: Object.keys(data.nested),
           plainPrototype: Object.getPrototypeOf(data) === Object.prototype,
-          encrypted: String(data.nested.ssn).startsWith('gcm:'),
+          encrypted: String(data.nested.ssn).startsWith('vs2:'),
         });
       },
       { crypto: { secretKey: SECRET, encryptFields: ['ssn'] }, security: { sanitizeBody: false } }
