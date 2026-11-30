@@ -11,7 +11,7 @@
  */
 
 import { FORMAT_VALIDATORS, FormatName, codePointLength } from './formats.js';
-import { DEFAULT_MAX_DEPTH } from '../sanitization/sanitizer.js';
+import { DEFAULT_MAX_DEPTH } from '../sanitization/limits.js';
 
 export interface ValidationError {
   field: string;

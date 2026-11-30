@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { MAX_DEPTH_LIMIT, VibeShieldSanitizationError } from '../sanitization/sanitizer.js';
+import { VibeShieldSanitizationError } from '../sanitization/sanitizer.js';
+import { MAX_DEPTH_LIMIT } from '../sanitization/limits.js';
 
 // --- HMAC SIGNATURES ---
 

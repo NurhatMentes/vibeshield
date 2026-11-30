@@ -1,18 +1,28 @@
+# Dependencies and build output
 node_modules/
 dist/
+build/
+coverage/
+*.tgz
 *.log
+
+# OS / editors
 .DS_Store
+.idea/
+.vscode/
+
+# Environment files
+.env*
+
+# Tool caches
 .npm
 .vitest/
-.system_generated/
-Desktop/
+.mypy_cache/
+.ruff_cache/
 
 # Python
 __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
-
-# Python build
 *.egg-info/
-build/

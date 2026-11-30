@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { validatePayload } from '../src/core/validation/validation';
-import { startAuditTimer, endAuditTimer, logPerformanceWarning } from '../src/core/errors/logging';
+import { validatePayload } from '../src/core/validation/validation.js';
+import { startAuditTimer, endAuditTimer, logPerformanceWarning } from '../src/core/errors/logging.js';
 
 describe('VibeShield Phase 3.5: Recursive Validation & Logging Engine', () => {
   describe('Deep Recursive Validation Engine (validatePayload compatibility wrapper)', () => {
