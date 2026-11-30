@@ -15,6 +15,7 @@ Kural adları camelCase (`allowNull`, `elementSchema`) ya da snake_case (`allow_
 import functools
 import math
 import re
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 from .formats import FORMAT_VALIDATORS, is_date
@@ -43,6 +44,34 @@ _RULES_BY_TYPE = {
 _COMMON_RULES = frozenset({"type", "required", "allowNull"})
 _ALIASES = {"allow_null": "allowNull", "element_schema": "elementSchema"}
 _REQUIRED = "Field is required"
+_NON_FINITE_NUMBER = "Number must be finite"
+
+# En fazla bu kadar hata toplanır; fazlası tek bir "çok fazla hata" kaydıyla kesilir.
+MAX_VALIDATION_ERRORS = 100
+TOO_MANY_ERRORS = "Too many validation errors"
+_MAX_FIELD_PATH_LENGTH = 100
+# IEEE-754 çift duyarlıklı sayının sınırı: JavaScript daha büyük tam sayıları Infinity yapar.
+_MAX_DOUBLE = 1.7976931348623157e308
+
+
+class _ErrorLimitReached(Exception):
+    pass
+
+
+class _ErrorCollector(list):
+    """
+    Sınırlı hata listesi. Sınır aşılınca doğrulama tümüyle durdurulur (istisna ile): yüz binlerce
+    hatalı öğe taşıyan bir gövde ne dev bir yanıt üretir ne de sonuna kadar dolaşılır.
+    Alan yolu saldırganın gönderdiği anahtarlardan oluştuğu için kısaltılır.
+    """
+
+    def append(self, error: Dict[str, Any]) -> None:
+        if len(self) >= MAX_VALIDATION_ERRORS:
+            raise _ErrorLimitReached()
+        field = error["field"]
+        if len(field) > _MAX_FIELD_PATH_LENGTH:
+            error = {**error, "field": field[:_MAX_FIELD_PATH_LENGTH] + "…"}
+        super().append(error)
 
 # JavaScript `String.prototype.trim()` ile aynı küme (`str.strip()` farklı karakterleri kırpar).
 _TRIM_CHARS = (
@@ -61,10 +90,17 @@ def _rule(field_schema: Dict[str, Any], name: str, default: Any = None) -> Any:
     return default
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def _is_finite_number(value: Any) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    """Sonlu bir IEEE-754 sayısı mı? Çift duyarlık sınırını aşan tam sayılar da sonlu sayılmaz."""
+    if not _is_number(value):
         return False
-    return not isinstance(value, float) or math.isfinite(value)
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return -_MAX_DOUBLE <= value <= _MAX_DOUBLE
 
 
 def _type_name(value: Any) -> str:
@@ -73,10 +109,12 @@ def _type_name(value: Any) -> str:
         return "null"
     if isinstance(value, bool):
         return "boolean"
-    if isinstance(value, float) and not math.isfinite(value):
-        return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
-    if isinstance(value, (int, float)):
-        return "number"
+    if _is_number(value):
+        if _is_finite_number(value):
+            return "number"
+        if isinstance(value, float) and math.isnan(value):
+            return "NaN"
+        return "Infinity" if value > 0 else "-Infinity"
     if isinstance(value, str):
         return "string"
     if isinstance(value, dict):
@@ -90,9 +128,34 @@ def _format_scalar(value: Any) -> str:
     """Değerleri mesajlarda JavaScript `String(value)` ile aynı biçimde yazar."""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
+    if _is_number(value):
+        return _js_number_string(value)
     return str(value)
+
+
+def _js_number_string(value: Any) -> str:
+    """ECMAScript `Number::toString`: `1.0` -> "1", `1e21` -> "1e+21", `1e-7` -> "1e-7"."""
+    number = float(value)
+    if number == 0:
+        return "0"
+    if not math.isfinite(number):
+        return "NaN" if math.isnan(number) else ("Infinity" if number > 0 else "-Infinity")
+    # `repr` en kısa gidiş-dönüş basamaklarını verir (JavaScript ile aynı basamaklar).
+    sign, digit_tuple, exponent = Decimal(repr(abs(number))).as_tuple()
+    digits = "".join(str(digit) for digit in digit_tuple).rstrip("0") or "0"
+    exponent += len(digit_tuple) - len(digits)
+    count = len(digits)
+    point = count + exponent  # ondalık noktanın basamaklara göre konumu
+    if count <= point <= 21:
+        text = digits + "0" * (point - count)
+    elif 0 < point <= 21:
+        text = digits[:point] + "." + digits[point:]
+    elif -6 < point <= 0:
+        text = "0." + "0" * -point + digits
+    else:
+        mantissa = digits[0] + ("." + digits[1:] if count > 1 else "")
+        text = f"{mantissa}e{'+' if point - 1 > 0 else '-'}{abs(point - 1)}"
+    return "-" + text if number < 0 else text
 
 
 def _enum_contains(values: List[Any], value: Any) -> bool:
@@ -124,8 +187,14 @@ def _anchor_dollar(source: str) -> str:
             result.append(source[index:index + 2])
             index += 2
             continue
-        if char == "[":
+        if char == "[" and not in_class:
             in_class = True
+            # `[]...]` ve `[^]...]`: açılıştan hemen sonraki `]` sınıfı kapatmaz, sıradan karakterdir.
+            head = 2 if source.startswith("^", index + 1) else 1
+            if source.startswith("]", index + head):
+                result.append(source[index:index + head + 1])
+                index += head + 1
+                continue
         elif char == "]":
             in_class = False
         result.append("\\Z" if char == "$" and not in_class else char)
@@ -143,7 +212,10 @@ def _compile_source(source: str, flags: int) -> "re.Pattern":
 
 def _compile_pattern(pattern: Any) -> "re.Pattern":
     if isinstance(pattern, str):
-        return _compile_source(pattern, 0)
+        # Metin desenleri JavaScript gibi ASCII sınıflarıyla derlenir: `\d`, `\w`, `\s`, `\b`
+        # Unicode rakam/harfleri (ör. tam genişlikli `１２３４`) kabul etmez.
+        return _compile_source(pattern, re.ASCII)
+    # Derlenmiş desen çağıranın bayraklarını korur.
     return _compile_source(pattern.pattern, pattern.flags)
 
 
@@ -204,6 +276,9 @@ def assert_valid_schema(schema: Any, path: str = "") -> None:
 
 def _clone_freeform(value: Any, path: str, depth: int, errors: List[Dict[str, Any]]) -> Any:
     """Şeması olmayan `object` / `array` değerlerini kopyalar."""
+    if _is_number(value) and not _is_finite_number(value):
+        errors.append({"field": path, "message": _NON_FINITE_NUMBER})
+        return None
     is_array = isinstance(value, (list, tuple))
     if not is_array and not isinstance(value, dict):
         return value
@@ -227,7 +302,8 @@ def _validate_object(data: Dict[str, Any], schema: Dict[str, Any], path: str, er
     if reject_unknown:
         for key in data:
             if key not in schema:
-                errors.append({"field": child_path(key), "message": f'Unknown field "{key}" is not allowed'})
+                # Anahtar metni mesajda yinelenmez: alan yolu onu (kısaltılmış olarak) zaten taşır.
+                errors.append({"field": child_path(key), "message": "Unknown field is not allowed"})
 
     for key, field_schema in schema.items():
         result = _validate_field(data[key] if key in data else _ABSENT, field_schema, child_path(key), errors, reject_unknown)
@@ -343,7 +419,10 @@ def validate_schema(data: Any, schema: Dict[str, Any], options: Optional[Dict[st
 
     options = options or {}
     unknown_fields = options.get("unknown_fields", options.get("unknownFields", "reject"))
-    errors: List[Dict[str, Any]] = []
-    sanitized_data = _validate_object(data, schema, "", errors, unknown_fields != "strip")
+    errors = _ErrorCollector()
+    try:
+        sanitized_data = _validate_object(data, schema, "", errors, unknown_fields != "strip")
+    except _ErrorLimitReached:
+        return {"valid": False, "errors": list(errors) + [{"field": "", "message": TOO_MANY_ERRORS}], "sanitized_data": None}
     valid = len(errors) == 0
-    return {"valid": valid, "errors": errors, "sanitized_data": sanitized_data if valid else None}
+    return {"valid": valid, "errors": list(errors), "sanitized_data": sanitized_data if valid else None}

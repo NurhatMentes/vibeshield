@@ -7373,7 +7373,7 @@
         "errors": [
           {
             "field": "age",
-            "message": "Unknown field \"age\" is not allowed"
+            "message": "Unknown field is not allowed"
           }
         ]
       }
@@ -7397,15 +7397,15 @@
         "errors": [
           {
             "field": "zeta",
-            "message": "Unknown field \"zeta\" is not allowed"
+            "message": "Unknown field is not allowed"
           },
           {
             "field": "isAdmin",
-            "message": "Unknown field \"isAdmin\" is not allowed"
+            "message": "Unknown field is not allowed"
           },
           {
             "field": "$where",
-            "message": "Unknown field \"$where\" is not allowed"
+            "message": "Unknown field is not allowed"
           }
         ]
       }
@@ -7431,15 +7431,15 @@
         "errors": [
           {
             "field": "toString",
-            "message": "Unknown field \"toString\" is not allowed"
+            "message": "Unknown field is not allowed"
           },
           {
             "field": "constructor",
-            "message": "Unknown field \"constructor\" is not allowed"
+            "message": "Unknown field is not allowed"
           },
           {
             "field": "hasOwnProperty",
-            "message": "Unknown field \"hasOwnProperty\" is not allowed"
+            "message": "Unknown field is not allowed"
           }
         ]
       }
@@ -7869,7 +7869,7 @@
           },
           {
             "field": "cart.items[2].extra",
-            "message": "Unknown field \"extra\" is not allowed"
+            "message": "Unknown field is not allowed"
           },
           {
             "field": "cart.items[2].productId",
@@ -8118,11 +8118,11 @@
         "errors": [
           {
             "field": "user.isAdmin",
-            "message": "Unknown field \"isAdmin\" is not allowed"
+            "message": "Unknown field is not allowed"
           },
           {
             "field": "user.profile.role",
-            "message": "Unknown field \"role\" is not allowed"
+            "message": "Unknown field is not allowed"
           }
         ]
       }
@@ -8697,7 +8697,7 @@
         "valid": false,
         "errors": [
           {
-            "field": "o.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n",
+            "field": "o.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.…",
             "message": "Nesting exceeds the maximum depth of 64"
           }
         ]
@@ -10205,6 +10205,5259 @@
             "expected": "object"
           }
         ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "exactly 100 errors are all reported",
+      "schema": {
+        "v": {
+          "type": "array",
+          "elementSchema": {
+            "type": "number"
+          }
+        }
+      },
+      "data": {
+        "v": [
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x"
+        ]
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v[0]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[1]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[2]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[3]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[4]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[5]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[6]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[7]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[8]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[9]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[10]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[11]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[12]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[13]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[14]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[15]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[16]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[17]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[18]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[19]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[20]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[21]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[22]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[23]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[24]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[25]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[26]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[27]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[28]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[29]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[30]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[31]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[32]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[33]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[34]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[35]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[36]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[37]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[38]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[39]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[40]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[41]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[42]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[43]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[44]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[45]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[46]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[47]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[48]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[49]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[50]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[51]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[52]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[53]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[54]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[55]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[56]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[57]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[58]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[59]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[60]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[61]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[62]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[63]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[64]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[65]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[66]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[67]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[68]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[69]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[70]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[71]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[72]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[73]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[74]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[75]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[76]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[77]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[78]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[79]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[80]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[81]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[82]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[83]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[84]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[85]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[86]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[87]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[88]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[89]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[90]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[91]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[92]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[93]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[94]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[95]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[96]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[97]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[98]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[99]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "101 errors are capped",
+      "schema": {
+        "v": {
+          "type": "array",
+          "elementSchema": {
+            "type": "number"
+          }
+        }
+      },
+      "data": {
+        "v": [
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x"
+        ]
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v[0]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[1]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[2]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[3]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[4]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[5]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[6]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[7]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[8]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[9]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[10]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[11]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[12]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[13]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[14]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[15]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[16]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[17]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[18]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[19]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[20]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[21]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[22]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[23]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[24]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[25]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[26]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[27]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[28]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[29]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[30]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[31]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[32]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[33]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[34]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[35]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[36]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[37]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[38]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[39]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[40]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[41]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[42]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[43]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[44]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[45]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[46]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[47]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[48]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[49]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[50]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[51]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[52]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[53]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[54]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[55]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[56]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[57]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[58]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[59]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[60]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[61]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[62]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[63]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[64]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[65]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[66]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[67]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[68]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[69]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[70]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[71]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[72]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[73]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[74]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[75]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[76]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[77]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[78]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[79]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[80]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[81]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[82]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[83]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[84]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[85]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[86]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[87]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[88]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[89]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[90]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[91]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[92]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[93]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[94]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[95]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[96]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[97]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[98]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[99]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "",
+            "message": "Too many validation errors"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "wrong-typed array items are capped",
+      "schema": {
+        "v": {
+          "type": "array",
+          "elementSchema": {
+            "type": "number"
+          }
+        }
+      },
+      "data": {
+        "v": [
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x",
+          "x"
+        ]
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v[0]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[1]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[2]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[3]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[4]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[5]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[6]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[7]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[8]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[9]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[10]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[11]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[12]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[13]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[14]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[15]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[16]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[17]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[18]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[19]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[20]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[21]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[22]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[23]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[24]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[25]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[26]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[27]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[28]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[29]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[30]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[31]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[32]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[33]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[34]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[35]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[36]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[37]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[38]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[39]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[40]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[41]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[42]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[43]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[44]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[45]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[46]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[47]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[48]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[49]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[50]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[51]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[52]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[53]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[54]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[55]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[56]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[57]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[58]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[59]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[60]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[61]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[62]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[63]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[64]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[65]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[66]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[67]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[68]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[69]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[70]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[71]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[72]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[73]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[74]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[75]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[76]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[77]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[78]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[79]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[80]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[81]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[82]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[83]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[84]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[85]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[86]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[87]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[88]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[89]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[90]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[91]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[92]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[93]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[94]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[95]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[96]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[97]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[98]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "v[99]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "",
+            "message": "Too many validation errors"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "unknown fields are capped",
+      "schema": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "data": {
+        "k0": 0,
+        "k1": 1,
+        "k2": 2,
+        "k3": 3,
+        "k4": 4,
+        "k5": 5,
+        "k6": 6,
+        "k7": 7,
+        "k8": 8,
+        "k9": 9,
+        "k10": 10,
+        "k11": 11,
+        "k12": 12,
+        "k13": 13,
+        "k14": 14,
+        "k15": 15,
+        "k16": 16,
+        "k17": 17,
+        "k18": 18,
+        "k19": 19,
+        "k20": 20,
+        "k21": 21,
+        "k22": 22,
+        "k23": 23,
+        "k24": 24,
+        "k25": 25,
+        "k26": 26,
+        "k27": 27,
+        "k28": 28,
+        "k29": 29,
+        "k30": 30,
+        "k31": 31,
+        "k32": 32,
+        "k33": 33,
+        "k34": 34,
+        "k35": 35,
+        "k36": 36,
+        "k37": 37,
+        "k38": 38,
+        "k39": 39,
+        "k40": 40,
+        "k41": 41,
+        "k42": 42,
+        "k43": 43,
+        "k44": 44,
+        "k45": 45,
+        "k46": 46,
+        "k47": 47,
+        "k48": 48,
+        "k49": 49,
+        "k50": 50,
+        "k51": 51,
+        "k52": 52,
+        "k53": 53,
+        "k54": 54,
+        "k55": 55,
+        "k56": 56,
+        "k57": 57,
+        "k58": 58,
+        "k59": 59,
+        "k60": 60,
+        "k61": 61,
+        "k62": 62,
+        "k63": 63,
+        "k64": 64,
+        "k65": 65,
+        "k66": 66,
+        "k67": 67,
+        "k68": 68,
+        "k69": 69,
+        "k70": 70,
+        "k71": 71,
+        "k72": 72,
+        "k73": 73,
+        "k74": 74,
+        "k75": 75,
+        "k76": 76,
+        "k77": 77,
+        "k78": 78,
+        "k79": 79,
+        "k80": 80,
+        "k81": 81,
+        "k82": 82,
+        "k83": 83,
+        "k84": 84,
+        "k85": 85,
+        "k86": 86,
+        "k87": 87,
+        "k88": 88,
+        "k89": 89,
+        "k90": 90,
+        "k91": 91,
+        "k92": 92,
+        "k93": 93,
+        "k94": 94,
+        "k95": 95,
+        "k96": 96,
+        "k97": 97,
+        "k98": 98,
+        "k99": 99,
+        "k100": 100,
+        "k101": 101,
+        "k102": 102,
+        "k103": 103,
+        "k104": 104,
+        "k105": 105,
+        "k106": 106,
+        "k107": 107,
+        "k108": 108,
+        "k109": 109,
+        "k110": 110,
+        "k111": 111,
+        "k112": 112,
+        "k113": 113,
+        "k114": 114,
+        "k115": 115,
+        "k116": 116,
+        "k117": 117,
+        "k118": 118,
+        "k119": 119,
+        "k120": 120,
+        "k121": 121,
+        "k122": 122,
+        "k123": 123,
+        "k124": 124,
+        "k125": 125,
+        "k126": 126,
+        "k127": 127,
+        "k128": 128,
+        "k129": 129,
+        "k130": 130,
+        "k131": 131,
+        "k132": 132,
+        "k133": 133,
+        "k134": 134,
+        "k135": 135,
+        "k136": 136,
+        "k137": 137,
+        "k138": 138,
+        "k139": 139,
+        "k140": 140,
+        "k141": 141,
+        "k142": 142,
+        "k143": 143,
+        "k144": 144,
+        "k145": 145,
+        "k146": 146,
+        "k147": 147,
+        "k148": 148,
+        "k149": 149
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "k0",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k1",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k2",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k3",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k4",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k5",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k6",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k7",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k8",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k9",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k10",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k11",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k12",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k13",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k14",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k15",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k16",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k17",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k18",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k19",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k20",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k21",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k22",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k23",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k24",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k25",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k26",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k27",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k28",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k29",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k30",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k31",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k32",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k33",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k34",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k35",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k36",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k37",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k38",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k39",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k40",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k41",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k42",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k43",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k44",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k45",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k46",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k47",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k48",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k49",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k50",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k51",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k52",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k53",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k54",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k55",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k56",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k57",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k58",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k59",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k60",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k61",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k62",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k63",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k64",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k65",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k66",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k67",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k68",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k69",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k70",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k71",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k72",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k73",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k74",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k75",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k76",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k77",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k78",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k79",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k80",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k81",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k82",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k83",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k84",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k85",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k86",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k87",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k88",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k89",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k90",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k91",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k92",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k93",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k94",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k95",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k96",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k97",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k98",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "k99",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "",
+            "message": "Too many validation errors"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "nested errors count towards the same cap",
+      "schema": {
+        "rows": {
+          "type": "array",
+          "elementSchema": {
+            "type": "object",
+            "schema": {
+              "n": {
+                "type": "number",
+                "required": true
+              }
+            }
+          }
+        }
+      },
+      "data": {
+        "rows": [
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          },
+          {
+            "n": "x",
+            "extra": 1
+          }
+        ]
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "rows[0].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[0].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[1].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[1].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[2].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[2].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[3].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[3].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[4].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[4].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[5].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[5].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[6].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[6].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[7].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[7].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[8].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[8].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[9].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[9].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[10].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[10].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[11].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[11].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[12].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[12].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[13].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[13].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[14].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[14].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[15].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[15].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[16].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[16].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[17].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[17].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[18].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[18].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[19].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[19].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[20].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[20].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[21].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[21].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[22].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[22].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[23].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[23].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[24].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[24].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[25].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[25].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[26].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[26].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[27].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[27].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[28].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[28].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[29].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[29].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[30].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[30].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[31].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[31].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[32].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[32].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[33].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[33].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[34].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[34].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[35].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[35].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[36].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[36].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[37].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[37].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[38].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[38].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[39].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[39].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[40].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[40].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[41].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[41].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[42].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[42].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[43].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[43].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[44].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[44].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[45].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[45].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[46].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[46].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[47].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[47].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[48].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[48].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "rows[49].extra",
+            "message": "Unknown field is not allowed"
+          },
+          {
+            "field": "rows[49].n",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "",
+            "message": "Too many validation errors"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "query",
+      "name": "repeated query values are capped",
+      "schema": {
+        "ids": {
+          "type": "array",
+          "elementSchema": {
+            "type": "number"
+          }
+        }
+      },
+      "pairs": [
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ],
+        [
+          "ids",
+          "x"
+        ]
+      ],
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "ids[0]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[1]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[2]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[3]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[4]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[5]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[6]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[7]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[8]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[9]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[10]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[11]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[12]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[13]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[14]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[15]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[16]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[17]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[18]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[19]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[20]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[21]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[22]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[23]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[24]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[25]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[26]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[27]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[28]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[29]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[30]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[31]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[32]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[33]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[34]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[35]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[36]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[37]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[38]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[39]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[40]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[41]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[42]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[43]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[44]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[45]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[46]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[47]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[48]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[49]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[50]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[51]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[52]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[53]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[54]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[55]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[56]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[57]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[58]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[59]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[60]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[61]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[62]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[63]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[64]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[65]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[66]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[67]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[68]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[69]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[70]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[71]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[72]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[73]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[74]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[75]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[76]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[77]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[78]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[79]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[80]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[81]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[82]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[83]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[84]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[85]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[86]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[87]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[88]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[89]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[90]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[91]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[92]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[93]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[94]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[95]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[96]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[97]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[98]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "ids[99]",
+            "message": "Expected type number, got string",
+            "expected": "number"
+          },
+          {
+            "field": "",
+            "message": "Too many validation errors"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "long unknown key is truncated in the field path",
+      "schema": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "data": {
+        "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": 1
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk…",
+            "message": "Unknown field is not allowed"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "field of exactly 100 characters is not truncated",
+      "schema": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "data": {
+        "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": 1
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+            "message": "Unknown field is not allowed"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "field of 101 characters is truncated",
+      "schema": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "data": {
+        "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": 1
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk…",
+            "message": "Unknown field is not allowed"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "truncation counts code points, not UTF-16 units",
+      "schema": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "data": {
+        "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀": 1
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀…",
+            "message": "Unknown field is not allowed"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "long nested path is truncated",
+      "schema": {
+        "o": {
+          "type": "object",
+          "schema": {
+            "a": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "data": {
+        "o": {
+          "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn": 1
+        }
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "o.nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn…",
+            "message": "Unknown field is not allowed"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "large bound in a message",
+      "schema": {
+        "v": {
+          "type": "number",
+          "min": 1e+21
+        }
+      },
+      "data": {
+        "v": 5
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Value must be at least 1e+21"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "small bound in a message",
+      "schema": {
+        "v": {
+          "type": "number",
+          "max": 1e-7
+        }
+      },
+      "data": {
+        "v": 5
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Value must be at most 1e-7"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "integer-valued float bound",
+      "schema": {
+        "v": {
+          "type": "number",
+          "min": 100000000000000000000
+        }
+      },
+      "data": {
+        "v": 5
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Value must be at least 100000000000000000000"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "fractional bound with many digits",
+      "schema": {
+        "v": {
+          "type": "number",
+          "max": 0.30000000000000004
+        }
+      },
+      "data": {
+        "v": 5
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Value must be at most 0.30000000000000004"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "numbers in an enum message",
+      "schema": {
+        "v": {
+          "type": "number",
+          "enum": [
+            1e+21,
+            1.5e-7,
+            2.5,
+            100
+          ]
+        }
+      },
+      "data": {
+        "v": 5
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Value must be one of: [1e+21, 1.5e-7, 2.5, 100]"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "length bound written as a float",
+      "schema": {
+        "v": {
+          "type": "string",
+          "min": 3
+        }
+      },
+      "data": {
+        "v": "ab"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Length must be at least 3"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "\\d does not match fullwidth digits",
+      "schema": {
+        "v": {
+          "type": "string",
+          "pattern": "^\\d{4}$"
+        }
+      },
+      "data": {
+        "v": "１２３４"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Value does not match pattern"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "\\d matches ASCII digits",
+      "schema": {
+        "v": {
+          "type": "string",
+          "pattern": "^\\d{4}$"
+        }
+      },
+      "data": {
+        "v": "1234"
+      },
+      "expected": {
+        "valid": true,
+        "errors": [],
+        "sanitizedData": {
+          "v": "1234"
+        }
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "\\w does not match accented letters",
+      "schema": {
+        "v": {
+          "type": "string",
+          "pattern": "^\\w+$"
+        }
+      },
+      "data": {
+        "v": "café"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Value does not match pattern"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "\\s does not match U+001F",
+      "schema": {
+        "v": {
+          "type": "string",
+          "pattern": "^a\\sb$"
+        }
+      },
+      "data": {
+        "v": "a\u001fb"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Value does not match pattern"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "\\b uses ASCII word characters",
+      "schema": {
+        "v": {
+          "type": "string",
+          "pattern": "\\bé\\b"
+        }
+      },
+      "data": {
+        "v": "é"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Value does not match pattern"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url rejects deceptive \"http://\\ud800\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "http://\ud800"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid url format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url rejects deceptive \"http://a.com/\\udfff\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "http://a.com/\udfff"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid url format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url rejects deceptive \"http://a／b.com\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "http://a／b.com"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid url format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url rejects deceptive \"http://exa​mple.com\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "http://exa​mple.com"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid url format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url rejects deceptive \"http://h.com/‮\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "http://h.com/‮"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid url format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url rejects deceptive \"http://a­b.com\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "http://a­b.com"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid url format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url rejects deceptive \"http://a.com/⁠\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "http://a.com/⁠"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid url format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url rejects deceptive \"http://a.com/﻿\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "http://a.com/﻿"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid url format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url rejects deceptive \"http://a.com/‏\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "http://a.com/‏"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid url format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url rejects deceptive \"http://ａ.com\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "http://ａ.com"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid url format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url rejects deceptive \"http://a.com/⁤\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "http://a.com/⁤"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid url format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url rejects deceptive \"http://a.com/‪\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "http://a.com/‪"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid url format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "email rejects deceptive \"a\\ud800@b.co\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "email"
+        }
+      },
+      "data": {
+        "v": "a\ud800@b.co"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid email format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "email rejects deceptive \"a‮@b.co\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "email"
+        }
+      },
+      "data": {
+        "v": "a‮@b.co"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid email format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "email rejects deceptive \"a​b@c.co\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "email"
+        }
+      },
+      "data": {
+        "v": "a​b@c.co"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid email format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "email rejects deceptive \"a﻿b@c.co\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "email"
+        }
+      },
+      "data": {
+        "v": "a﻿b@c.co"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid email format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "email rejects deceptive \"a­b@c.co\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "email"
+        }
+      },
+      "data": {
+        "v": "a­b@c.co"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid email format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "email rejects deceptive \"ａ@b.co\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "email"
+        }
+      },
+      "data": {
+        "v": "ａ@b.co"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid email format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "email rejects deceptive \"a⁠@b.co\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "email"
+        }
+      },
+      "data": {
+        "v": "a⁠@b.co"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid email format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "email rejects deceptive \"\\udc00@b.co\"",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "email"
+        }
+      },
+      "data": {
+        "v": "\udc00@b.co"
+      },
+      "expected": {
+        "valid": false,
+        "errors": [
+          {
+            "field": "v",
+            "message": "Invalid email format"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "url accepts astral characters in the path",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "url"
+        }
+      },
+      "data": {
+        "v": "https://example.com/😀"
+      },
+      "expected": {
+        "valid": true,
+        "errors": [],
+        "sanitizedData": {
+          "v": "https://example.com/😀"
+        }
+      }
+    },
+    {
+      "kind": "schema",
+      "name": "email accepts astral characters in the local part",
+      "schema": {
+        "v": {
+          "type": "string",
+          "format": "email"
+        }
+      },
+      "data": {
+        "v": "😀@example.com"
+      },
+      "expected": {
+        "valid": true,
+        "errors": [],
+        "sanitizedData": {
+          "v": "😀@example.com"
+        }
       }
     }
   ]

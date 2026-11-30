@@ -13,8 +13,13 @@ import re
 from typing import Callable, Dict
 
 # Boşluk ve kontrol karakterleri açıkça sayılır: `\s` JS ve Python'da farklı kümelerdir.
+# Görünmez / yön değiştiren / tam genişlikli karakterler de yasaktır: adresin göründüğünden farklı
+# okunmasına yol açarlar (sıfır genişlik U+200B–200F, çift yönlü denetimler U+202A–202E,
+# U+2060–2064, yumuşak tire U+00AD, tam genişlikli biçimler U+FF00–FFEF). Eşi olmayan vekil
+# kod noktaları (U+D800–DFFF) geçerli metin değildir.
 _WHITESPACE_AND_CONTROL = (
-    "\\u0000-\\u0020\\u007f-\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff"
+    "\\u0000-\\u0020\\u007f-\\u00a0\\u00ad\\u1680\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u2064\\u3000"
+    "\\ud800-\\udfff\\ufeff\\uff00-\\uffef"
 )
 
 _EMAIL_FORBIDDEN_LOCAL = re.compile(f'[{_WHITESPACE_AND_CONTROL}@"(),:;<>\\[\\]\\\\]')

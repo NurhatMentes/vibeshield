@@ -9,8 +9,13 @@
 export type FormatName = 'email' | 'uuid' | 'url' | 'ipv4' | 'ipv6' | 'date' | 'phone';
 
 // Boşluk ve kontrol karakterleri açıkça sayılır: `\s` JS ve Python'da farklı kümelerdir.
+// Görünmez / yön değiştiren / tam genişlikli karakterler de yasaktır: adresin göründüğünden farklı
+// okunmasına yol açarlar (sıfır genişlik U+200B–200F, çift yönlü denetimler U+202A–202E,
+// U+2060–2064, yumuşak tire U+00AD, tam genişlikli biçimler U+FF00–FFEF, ör. `／`).
 const WHITESPACE_AND_CONTROL =
-  '\\u0000-\\u0020\\u007f-\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff';
+  '\\u0000-\\u0020\\u007f-\\u00a0\\u00ad\\u1680\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u2064\\u3000\\ufeff\\uff00-\\uffef';
+// `u` bayrağıyla yalnızca EŞİ OLMAYAN vekil kod birimleri eşleşir (geçerli çiftler eşleşmez).
+const LONE_SURROGATE = /[\ud800-\udfff]/u;
 
 const EMAIL_FORBIDDEN_LOCAL = new RegExp(`[${WHITESPACE_AND_CONTROL}@"(),:;<>\\[\\]\\\\]`);
 const DNS_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
@@ -25,7 +30,7 @@ const DATE =
 const URL_SCHEME = /^https?:\/\//i;
 const URL_FORBIDDEN = new RegExp(`[${WHITESPACE_AND_CONTROL}"<>\\\\^\`{|}]`);
 const URL_BAD_PERCENT = /%(?![0-9a-fA-F]{2})/;
-const URL_HOST_LABEL = /^[A-Za-z0-9¡-￿](?:[A-Za-z0-9¡-￿-]*[A-Za-z0-9¡-￿])?$/;
+const URL_HOST_LABEL = /^[A-Za-z0-9\u00a1-\uffff](?:[A-Za-z0-9\u00a1-\uffff-]*[A-Za-z0-9\u00a1-\uffff])?$/;
 const PORT = /^[0-9]{1,5}$/;
 
 const HIGH_SURROGATE = /[\ud800-\udbff]/;
@@ -51,7 +56,7 @@ function isHostname(host: string, labelPattern: RegExp): boolean {
 
 /** Tek `@`, noktayla başlamayan/bitmeyen yerel kısım, en az iki etiketli ASCII alan adı. */
 export function isEmail(value: string): boolean {
-  if (codePointLength(value) > MAX_EMAIL_LENGTH) return false;
+  if (codePointLength(value) > MAX_EMAIL_LENGTH || LONE_SURROGATE.test(value)) return false;
   const at = value.lastIndexOf('@');
   if (at < 1) return false;
   const local = value.slice(0, at);
@@ -130,7 +135,7 @@ export function isDate(value: string): boolean {
  */
 export function isUrl(value: string): boolean {
   if (codePointLength(value) > MAX_URL_LENGTH || !URL_SCHEME.test(value)) return false;
-  if (URL_FORBIDDEN.test(value) || URL_BAD_PERCENT.test(value)) return false;
+  if (URL_FORBIDDEN.test(value) || URL_BAD_PERCENT.test(value) || LONE_SURROGATE.test(value)) return false;
 
   const rest = value.slice(value.indexOf('//') + 2);
   const authorityEnd = rest.search(/[/?#]/);

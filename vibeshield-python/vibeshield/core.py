@@ -7,36 +7,48 @@ doğrulama, şifreleme ve önbellek kararları `request_pipeline.py` içinde ort
 Uygulama ham gövdeye (imza doğrulaması için) şuradan ulaşır:
 - ASGI: `request.scope["vibeshield.raw_body"]`
 - WSGI: `request.environ["vibeshield.raw_body"]`
-Anahtar yalnızca ara katmanın belleğe aldığı gövdeler (JSON, form, düz metin) için vardır;
-multipart ve ikili gövdeler zaten değiştirilmeden akar.
+Anahtar yalnızca ara katmanın belleğe aldığı gövdeler (JSON, form, `{` / `[` ile başlayan
+gövdeler) için vardır; multipart ve ikili gövdeler zaten değiştirilmeden akar.
+
+Yanıtlar akış halinde iletilir. Yalnızca gerektiğinde biriktirilir: şifreli alanların çözülmesi
+için JSON yanıtlar, önbellek için GET yanıtları.
 """
 
 import io
 import sys
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional
 
 from .cache import CachedResponse
 from .request_pipeline import (
+    BUFFER,
     DEFAULT_MAX_BODY_BYTES,
+    PEEK,
     RAW_BODY_KEY,
     AuditLog,
     MiddlewareOptions,
     RequestRejected,
+    body_strategy,
     cache_key_for,
     check_unbuffered_body,
     decode_query_string,
+    decode_wsgi_text,
     decrypt_json_response,
     default_key_generator,
+    encode_wsgi_text,
     global_cache,
-    is_buffered_content_type,
+    headers_as,
+    is_cacheable_content_type,
     json_bytes,
+    looks_like_json,
     masked_error_body,
     parse_content_length,
     process_body,
     process_query,
+    reject_ambiguous_framing,
     rejection_for,
     with_content_length,
 )
+from .request_validation import is_json_content_type
 from .sanitizer import sanitize
 
 __all__ = [
@@ -81,6 +93,12 @@ class _VibeShieldMiddleware:
             query_schema=query_schema,
             max_body_bytes=max_body_bytes,
         )
+
+
+def _store_in_cache(options: MiddlewareOptions, cache_key: Optional[str], status: int, headers: List[Any], body: bytes) -> None:
+    """Yalnızca eksiksiz üretilmiş 200 yanıtları saklanır."""
+    if cache_key and status == 200:
+        global_cache.set(cache_key, CachedResponse(200, headers, body), options.cache_ttl)
 
 
 # ---------------------------------------------------------------------------
@@ -146,17 +164,19 @@ async def _next_request_message(receive) -> Dict[str, Any]:
             return message
 
 
-async def _read_asgi_body(receive, options: MiddlewareOptions) -> bytes:
-    chunks: List[bytes] = []
-    size = 0
-    while True:
+async def _read_asgi_body(receive, options: MiddlewareOptions, prefix: bytes = b"", more_body: bool = True) -> bytes:
+    """Gövdenin kalanını boyut sınırı altında okur (`prefix`: daha önce okunan baytlar)."""
+    chunks: List[bytes] = [prefix]
+    size = len(prefix)
+    options.check_body_size(size)
+    while more_body:
         message = await _next_request_message(receive)
         chunk = message.get("body", b"")
         size += len(chunk)
         options.check_body_size(size)
         chunks.append(chunk)
-        if not message.get("more_body", False):
-            return b"".join(chunks)
+        more_body = message.get("more_body", False)
+    return b"".join(chunks)
 
 
 def _asgi_header(headers: List[Any], name: bytes) -> Optional[str]:
@@ -188,6 +208,86 @@ class _AsgiResponder:
         await self.respond(status, headers, body)
 
 
+class _AsgiResponseRelay:
+    """
+    Uygulamanın yanıt iletilerini istemciye aktarır.
+
+    - Varsayılan: her ileti hemen iletilir (akış yanıtları, SSE, arka plan görevleri etkilenmez).
+    - Şifreleme açıkken JSON yanıtlar son gövde iletisine kadar biriktirilir, alanları çözülür ve
+      o anda gönderilir (uygulamanın dönmesi beklenmez).
+    - Önbellek için gövde ayrıca kopyalanır; yalnızca son ileti (`more_body=False`) görülürse saklanır.
+    """
+
+    def __init__(self, responder: _AsgiResponder, options: MiddlewareOptions, cache_key: Optional[str], audit: AuditLog):
+        self._responder = responder
+        self._options = options
+        self._cache_key = cache_key
+        self._audit = audit
+        self._start: Optional[Dict[str, Any]] = None
+        self._chunks: List[bytes] = []
+        self._buffering = False
+        self._capturing = False
+        self.complete = False
+
+    async def __call__(self, message):
+        kind = message["type"]
+        if kind == "http.response.start":
+            await self._on_start(message)
+        elif kind == "http.response.body":
+            await self._on_body(message)
+        else:
+            # Bilinmeyen ileti (ör. `http.response.pathsend`): gövde elimizde değildir. Tutulanlar
+            # olduğu gibi gönderilir ve yanıtın kalanı dokunulmadan akar.
+            await self.release()
+            self._capturing = False
+            await self._responder.send(message)
+
+    async def _on_start(self, message) -> None:
+        self._start = {**message, "headers": list(message.get("headers", []))}
+        content_type = _asgi_header(self._start["headers"], b"content-type")
+        self._buffering = self._options.crypto_active and is_json_content_type(content_type)
+        self._capturing = self._cache_key is not None and is_cacheable_content_type(content_type)
+        if not self._buffering:
+            await self._responder.send(message)
+
+    async def _on_body(self, message) -> None:
+        final = not message.get("more_body", False)
+        if self._buffering or self._capturing:
+            self._chunks.append(message.get("body", b""))
+        if not self._buffering:
+            await self._responder.send(message)
+            if final:
+                self._finish(self._start["headers"] if self._start else [], b"".join(self._chunks))
+            return
+        if final:
+            body = b"".join(self._chunks)
+            headers = self._start["headers"]
+            decrypted = decrypt_json_response(body, _asgi_header(headers, b"content-type"), self._options)
+            if decrypted is not None:
+                body = decrypted
+                headers = with_content_length(headers, len(body))
+            self._buffering = False
+            await self._responder.respond(self._start.get("status", 200), headers, body)
+            self._finish(headers, body)
+
+    def _finish(self, headers: List[Any], body: bytes) -> None:
+        self.complete = True
+        status = self._start.get("status", 200) if self._start else 200
+        if self._capturing:
+            _store_in_cache(self._options, self._cache_key, status, headers, body)
+        self._audit.record(status)
+
+    async def release(self) -> None:
+        """Biriktirilen (henüz gönderilmemiş) başlangıç ve gövdeyi çözmeden iletir; biriktirmeyi bırakır."""
+        if not self._buffering:
+            return
+        self._buffering = False
+        await self._responder.send(self._start)
+        if self._chunks:
+            await self._responder.send({"type": "http.response.body", "body": b"".join(self._chunks), "more_body": True})
+            self._chunks = []
+
+
 class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
     """
     ASGI Middleware for FastAPI / Starlette.
@@ -211,7 +311,7 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
         scope = _PathParamSanitizingScope(scope)
 
         try:
-            # 1. Sorgu: temizle (+ query_schema)
+            # 1. Sorgu: temizle (+ query_schema). Önbellekten ÖNCE: geçersiz sorgu önbellekten yanıtlanmaz.
             query_string = process_query(decode_query_string(scope.get("query_string", b"")), options)
             scope["query_string"] = query_string.encode("utf-8")
 
@@ -220,7 +320,7 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
             cached = global_cache.get(cache_key) if cache_key else None
             if cached:
                 audit.record(cached.status, check_threshold=False)
-                await responder.respond(cached.status, cached.headers, cached.body)
+                await responder.respond(cached.status, headers_as(cached.headers, as_bytes=True), cached.body)
                 return
 
             # 3. Gövde: her metotta, gövde taşıyan her istek
@@ -231,38 +331,15 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
             await self._respond_error(responder, audit, error)
             return
 
-        # 4. Uygulama: şifreleme ya da önbellek gerekiyorsa yanıt biriktirilir
-        buffering = options.crypto_active
-        capture = buffering or cache_key is not None
-        response: Dict[str, Any] = {"status": 200, "headers": []}
-        body_chunks: List[bytes] = []
-
-        async def app_send(message):
-            if message["type"] == "http.response.start":
-                response["status"] = message.get("status", 200)
-                response["headers"] = list(message.get("headers", []))
-            elif message["type"] == "http.response.body" and capture:
-                body_chunks.append(message.get("body", b""))
-            if not buffering:
-                await responder.send(message)
-
+        # 4. Uygulama
+        relay = _AsgiResponseRelay(responder, options, cache_key, audit)
         try:
-            await self.app(scope, receive, app_send)
+            await self.app(scope, receive, relay)
+            # Uygulama yanıtı tamamlamadan döndüyse elde tutulan kısım olduğu gibi bırakılır;
+            # hiç başlangıç iletisi yoksa hiçbir şey uydurulmaz.
+            await relay.release()
         except Exception as error:
             await self._respond_error(responder, audit, error)
-            return
-
-        full_body = b"".join(body_chunks)
-        if buffering:
-            decrypted = decrypt_json_response(full_body, _asgi_header(response["headers"], b"content-type"), options)
-            if decrypted is not None:
-                full_body = decrypted
-                response["headers"] = with_content_length(response["headers"], len(full_body))
-            await responder.respond(response["status"], response["headers"], full_body)
-
-        if cache_key and response["status"] == 200:
-            global_cache.set(cache_key, CachedResponse(200, response["headers"], full_body), options.cache_ttl)
-        audit.record(response["status"])
 
     async def _prepare_body(self, scope, receive, method: str):
         """Gövdeyi işler ve uygulamaya verilecek `receive` çağrısını döner."""
@@ -270,19 +347,34 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
         headers = scope.get("headers") or []
         content_type = _asgi_header(headers, b"content-type")
         content_length = parse_content_length(_asgi_header(headers, b"content-length"))
+        reject_ambiguous_framing(content_length, _asgi_header(headers, b"transfer-encoding"))
+        strategy = body_strategy(content_type, options)
 
-        if not is_buffered_content_type(content_type):
-            # multipart / ikili veri: okunmaz, değiştirilmez. Yalnızca şema varken ilk iletiye bakılır.
-            if options.validation_schema is None:
-                return receive
-            first = await _next_request_message(receive)
-            has_body = bool(first.get("body")) or bool(first.get("more_body", False))
-            check_unbuffered_body(method, content_type, has_body, options)
-            return _ReplayReceive([first], receive)
+        prefix = b""
+        more_body = True
+        if strategy != BUFFER:
+            if strategy != PEEK and options.validation_schema is None:
+                return receive  # multipart: okunmaz, değiştirilmez
+            # İlk anlamlı bayta kadar okunur; okunan iletiler gerekirse aynen geri verilir.
+            pending: List[Dict[str, Any]] = []
+            verdict: Optional[bool] = None
+            while verdict is None and more_body:
+                message = await _next_request_message(receive)
+                pending.append(message)
+                prefix += message.get("body", b"")
+                more_body = message.get("more_body", False)
+                verdict = looks_like_json(prefix) if strategy == PEEK else False
+                if verdict is not False:
+                    # Sınır yalnızca belleğe alınan (JSON olabilecek) gövdeye uygulanır.
+                    options.check_body_size(len(prefix))
+            if strategy != PEEK:
+                check_unbuffered_body(method, content_type, bool(prefix) or more_body, options)
+            if verdict is not True:
+                return _ReplayReceive(pending, receive)
 
         if content_length is not None:
             options.check_body_size(content_length)
-        raw = await _read_asgi_body(receive, options)
+        raw = await _read_asgi_body(receive, options, prefix, more_body)
         processed = process_body(raw, content_type, method, options)
 
         scope[RAW_BODY_KEY] = raw
@@ -294,9 +386,10 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
         rejection = rejection_for(error)
         status = rejection.status if rejection else 500
         body = json_bytes(rejection.payload) if rejection else masked_error_body(error)
-        audit.record(status, check_threshold=rejection is None)
-        # Yanıt başladıysa ikinci bir `http.response.start` gönderilemez; bağlantıyı sunucu kapatır.
+        # Yanıt başladıysa (ya da tamamlandıysa: arka plan görevi hatası) ikinci bir
+        # `http.response.start` gönderilemez; hata yalnızca loglanır.
         if not responder.started:
+            audit.record(status, check_threshold=rejection is None)
             await responder.respond_json(status, body)
 
 
@@ -304,20 +397,55 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
 # WSGI
 # ---------------------------------------------------------------------------
 
+class _PrefixedStream:
+    """Bakmak için okunan baytları asıl akışın önüne geri koyar; gövde belleğe alınmadan akar."""
+
+    def __init__(self, prefix: bytes, stream):
+        self._prefix = io.BytesIO(prefix)
+        self._stream = stream
+
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            return self._prefix.read() + self._stream.read()
+        data = self._prefix.read(size)
+        return data if data else self._stream.read(size)
+
+    def readline(self, size: int = -1) -> bytes:
+        limited = size is not None and size >= 0
+        line = self._prefix.readline(size if limited else -1)
+        if line.endswith(b"\n") or (limited and len(line) >= size):
+            return line
+        if limited:
+            return line + self._stream.readline(size - len(line))
+        return line + self._stream.readline()
+
+    def readlines(self, hint: int = -1) -> List[bytes]:
+        return list(self)
+
+    def __iter__(self) -> Iterator[bytes]:
+        while True:
+            line = self.readline()
+            if not line:
+                return
+            yield line
+
+
 def _wsgi_has_unknown_length_body(environ) -> bool:
     """Parçalı (chunked) gövde: uzunluk bilinmez, sunucu akışın sonunu kendisi işaretler."""
     return bool(environ.get("wsgi.input_terminated")) or "chunked" in environ.get("HTTP_TRANSFER_ENCODING", "").lower()
 
 
-def _read_wsgi_body(environ, content_length: Optional[int], options: MiddlewareOptions) -> bytes:
+def _read_wsgi_body(environ, content_length: Optional[int], options: MiddlewareOptions, prefix: bytes = b"") -> bytes:
+    """Gövdenin kalanını boyut sınırı altında okur (`prefix`: bakmak için daha önce okunan baytlar)."""
     stream = environ["wsgi.input"]
     if content_length is not None:
         options.check_body_size(content_length)
-        return stream.read(content_length) if content_length > 0 else b""
+        remaining = content_length - len(prefix)
+        return prefix + (stream.read(remaining) if remaining > 0 else b"")
     if not _wsgi_has_unknown_length_body(environ):
-        return b""
-    chunks: List[bytes] = []
-    size = 0
+        return prefix
+    chunks: List[bytes] = [prefix]
+    size = len(prefix)
     while True:
         chunk = stream.read(_WSGI_READ_CHUNK)
         if not chunk:
@@ -325,6 +453,24 @@ def _read_wsgi_body(environ, content_length: Optional[int], options: MiddlewareO
         size += len(chunk)
         options.check_body_size(size)
         chunks.append(chunk)
+
+
+def _peek_wsgi_body(environ, content_length: Optional[int], options: MiddlewareOptions) -> "tuple":
+    """İlk anlamlı bayta kadar okur; `(okunan baytlar, JSON gibi mi)` döner."""
+    stream = environ["wsgi.input"]
+    if content_length is None and not _wsgi_has_unknown_length_body(environ):
+        return b"", False
+    prefix = b""
+    while True:
+        want = _WSGI_READ_CHUNK if content_length is None else min(_WSGI_READ_CHUNK, content_length - len(prefix))
+        chunk = stream.read(want) if want > 0 else b""
+        prefix += chunk
+        verdict = looks_like_json(prefix)
+        if verdict is not False:
+            # Sınır yalnızca belleğe alınan (JSON olabilecek) gövdeye uygulanır.
+            options.check_body_size(len(prefix))
+        if verdict is not None or not chunk:
+            return prefix, bool(verdict)
 
 
 def _status_line(status: int) -> str:
@@ -338,6 +484,10 @@ def _status_code(status_line: Optional[str]) -> int:
         return 200
 
 
+def _wsgi_header(headers: List[Any], name: str) -> Optional[str]:
+    return next((value for key, value in headers if key.lower() == name), None)
+
+
 class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
     """
     WSGI Middleware for Flask.
@@ -347,13 +497,13 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
     sanitize Flask route parameters (`view_args`), which a WSGI middleware cannot see.
     """
 
-    def __call__(self, environ, start_response):
+    def __call__(self, environ, start_response) -> Iterable[bytes]:
         options = self.options
         method = environ.get("REQUEST_METHOD", "GET")
         path = environ.get("PATH_INFO", "")
         audit = AuditLog(options, method, path)
 
-        def respond_error(error: BaseException, exc_info=None):
+        def respond_error(error: BaseException, exc_info=None) -> List[bytes]:
             rejection = rejection_for(error)
             status = rejection.status if rejection else 500
             body = json_bytes(rejection.payload) if rejection else masked_error_body(error)
@@ -364,16 +514,16 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
             return [body]
 
         try:
-            # 1. Sorgu: temizle (+ query_schema)
-            query_string = process_query(environ.get("QUERY_STRING", ""), options)
-            environ["QUERY_STRING"] = query_string
+            # 1. Sorgu: temizle (+ query_schema). Önbellekten ÖNCE: geçersiz sorgu önbellekten yanıtlanmaz.
+            query_string = process_query(decode_wsgi_text(environ.get("QUERY_STRING", "")), options)
+            environ["QUERY_STRING"] = encode_wsgi_text(query_string)
 
             # 2. Önbellek (yalnızca GET)
             cache_key = cache_key_for(options, method, path, query_string)
             cached = global_cache.get(cache_key) if cache_key else None
             if cached:
                 audit.record(cached.status, check_threshold=False)
-                start_response(f"{cached.status} OK", cached.headers)
+                start_response(_status_line(cached.status), headers_as(cached.headers, as_bytes=False))
                 return [cached.body]
 
             # 3. Gövde: her metotta, gövde taşıyan her istek
@@ -381,56 +531,96 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
         except Exception as error:
             return respond_error(error)
 
-        # 4. Uygulama: şifreleme açıksa başlıklar çözme bitene kadar bekletilir
-        buffering = options.crypto_active
-        captured: Dict[str, Any] = {"status": None, "headers": [], "forwarded": False}
+        # 4. Uygulama. Yanıt akış halinde iletilir; yalnızca şifreli JSON yanıtlar (çözmek için)
+        #    biriktirilir, önbellek için gövde ayrıca kopyalanır.
+        state: Dict[str, Any] = {
+            "status": None, "headers": [], "forwarded": False, "buffering": False, "capturing": False, "written": [],
+        }
 
         def app_start_response(status, response_headers, exc_info=None):
-            captured["status"] = status
-            captured["headers"] = list(response_headers)
-            if buffering:
-                return lambda _data: None
-            captured["forwarded"] = True
+            state["status"] = status
+            state["headers"] = list(response_headers)
+            content_type = _wsgi_header(state["headers"], "content-type")
+            state["buffering"] = options.crypto_active and is_json_content_type(content_type)
+            state["capturing"] = cache_key is not None and is_cacheable_content_type(content_type)
+            if state["buffering"]:
+                # `write()` ile yazılan veri de gövdenin parçasıdır; atılmaz, biriktirilir.
+                return state["written"].append
+            state["forwarded"] = True
             return start_response(status, response_headers, exc_info)
 
         try:
             response_iterable = self.app(environ, app_start_response)
-            try:
-                full_body = b"".join(response_iterable)
-            finally:
-                close = getattr(response_iterable, "close", None)
-                if close:
-                    close()
         except Exception as error:
-            return respond_error(error, sys.exc_info() if captured["forwarded"] else None)
+            return respond_error(error, sys.exc_info() if state["forwarded"] else None)
 
-        if buffering:
-            content_type = next((value for name, value in captured["headers"] if name.lower() == "content-type"), None)
-            decrypted = decrypt_json_response(full_body, content_type, options)
-            if decrypted is not None:
-                full_body = decrypted
-                captured["headers"] = with_content_length(captured["headers"], len(full_body))
-            start_response(captured["status"], captured["headers"])
+        return self._relay(response_iterable, state, start_response, respond_error, cache_key, audit)
 
-        status_code = _status_code(captured["status"])
-        if cache_key and status_code == 200:
-            global_cache.set(cache_key, CachedResponse(200, captured["headers"], full_body), options.cache_ttl)
-        audit.record(status_code)
-        return [full_body]
+    def _relay(self, response_iterable, state, start_response, respond_error, cache_key, audit) -> Iterator[bytes]:
+        """Uygulamanın yanıtını parça parça iletir (SSE ve sonsuz üreteçler tek blokta toplanmaz)."""
+        options = self.options
+        captured: List[bytes] = []
+        sent_any = False
+        try:
+            for chunk in response_iterable:
+                if state["buffering"] or state["capturing"]:
+                    captured.append(chunk)
+                if not state["buffering"]:
+                    sent_any = sent_any or bool(chunk)
+                    yield chunk
+
+            headers = state["headers"]
+            body = b"".join(captured)
+            if state["buffering"]:
+                body = b"".join(state["written"]) + body
+                decrypted = decrypt_json_response(body, _wsgi_header(headers, "content-type"), options)
+                if decrypted is not None:
+                    body = decrypted
+                    headers = with_content_length(headers, len(body))
+                start_response(state["status"], headers)
+                sent_any = True
+                yield body
+
+            status_code = _status_code(state["status"])
+            if state["capturing"]:
+                _store_in_cache(options, cache_key, status_code, headers, body)
+            audit.record(status_code)
+        except GeneratorExit:
+            raise  # sunucu yanıtı yarıda kesti (istemci koptu): önbelleğe yazılmaz
+        except Exception as error:
+            if sent_any:
+                # Gövdenin bir kısmı gitti: durum kodu değiştirilemez, hata yalnızca loglanır.
+                masked_error_body(error)
+                audit.record(_status_code(state["status"]))
+            else:
+                yield from respond_error(error, sys.exc_info() if state["forwarded"] else None)
+        finally:
+            close = getattr(response_iterable, "close", None)
+            if close:
+                close()
 
     def _prepare_body(self, environ, method: str) -> None:
         """Gövdeyi işler ve `wsgi.input` akışını uygulamanın okuyacağı baytlarla değiştirir."""
         options = self.options
         content_type = environ.get("CONTENT_TYPE", "")
         content_length = parse_content_length(environ.get("CONTENT_LENGTH"))
+        reject_ambiguous_framing(content_length, environ.get("HTTP_TRANSFER_ENCODING"))
+        strategy = body_strategy(content_type, options)
 
-        if not is_buffered_content_type(content_type):
-            # multipart / ikili veri: okunmaz, değiştirilmez.
+        prefix = b""
+        if strategy == PEEK:
+            prefix, is_json = _peek_wsgi_body(environ, content_length, options)
+            if not is_json:
+                if prefix:
+                    environ["wsgi.input"] = _PrefixedStream(prefix, environ["wsgi.input"])
+                return
+        elif strategy != BUFFER:
+            # multipart / şema varken JSON olmayan gövde: okunmaz, değiştirilmez.
             has_body = bool(content_length) or (content_length is None and _wsgi_has_unknown_length_body(environ))
             check_unbuffered_body(method, content_type, has_body, options)
             return
 
-        raw = _read_wsgi_body(environ, content_length, options)
+        raw = _read_wsgi_body(environ, content_length, options, prefix)
         processed = process_body(raw, content_type, method, options)
 
         environ[RAW_BODY_KEY] = raw

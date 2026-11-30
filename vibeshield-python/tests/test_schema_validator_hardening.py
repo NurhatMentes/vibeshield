@@ -311,9 +311,11 @@ def test_format_decisions():
 
 
 def test_is_json_content_type():
-    for value in ("application/json", "Application/JSON", " application/json ;charset=UTF-8", "application/vnd.api+json", "application/problem+JSON"):
+    for value in ("application/json", "Application/JSON", " application/json ;charset=UTF-8", "application/vnd.api+json", "application/problem+JSON",
+                  # FastAPI'nin JSON saydığı her alt tip (gevşek kural, bulgu P5)
+                  "application/a+b+json", "application/*+json", "application/x y+json", "application/+json"):
         assert is_json_content_type(value) is True
-    for value in ("", None, "text/json", "application/jsonp", "application/json-seq", "text/plain; application/json", "application/+json"):
+    for value in ("", None, "text/json", "application/jsonp", "application/json-seq", "text/plain; application/json", "text/x+json", "application/json+xml", "application/"):
         assert is_json_content_type(value) is False
 
 

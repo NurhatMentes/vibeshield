@@ -8,12 +8,12 @@ import {
   JsonBody,
   pairsToRecord,
   readJsonBody,
-  SourceInputs,
   SourceSchemas,
   validateSources,
   validationErrorResponse,
   INVALID_JSON_BODY,
 } from './request-validation.js';
+import { SchemaDefinition } from './schema-validator.js';
 import { startAuditTimer, endAuditTimer, logAudit, logPerformanceWarning } from './logging.js';
 
 /**
@@ -112,6 +112,10 @@ function createSanitizedNextUrl(nextUrl: any, safeUrl: string): any {
       if (prop === 'search') return search();
       if (prop === 'href') return href();
       if (prop === 'toString' || prop === 'toJSON') return href;
+      // Kopya da aynı temizlenmiş sorguyu görmeli; aksi halde `nextUrl.clone().searchParams` ham veridir.
+      if (prop === 'clone' && typeof target.clone === 'function') {
+        return () => createSanitizedNextUrl(target.clone(), safeUrl);
+      }
       const value = Reflect.get(target, prop, target);
       return typeof value === 'function' ? value.bind(target) : value;
     },
@@ -149,7 +153,8 @@ function createSanitizedRequest(target: Request, options: VibeShieldOptions | un
         return data;
       })();
     }
-    return state.json;
+    // Her çağrı kendi kopyasını alır: bir okuyucunun değişikliği diğerini (ya da `clone()`'u) etkilemez.
+    return state.json.then((data) => structuredClone(data));
   };
 
   const readFormData = (): Promise<FormData> => {
@@ -192,17 +197,25 @@ const defaultKeyGenerator = (req: Request): string => {
   return `${req.method}:${url.pathname}${sortedParams ? '?' + sortedParams : ''}`;
 };
 
+/** Next.js'in dinamik işleme / istemci tarafına geçiş için fırlattığı, `NEXT_` ile başlamayan özetler. */
+const CONTROL_FLOW_DIGESTS: ReadonlySet<string> = new Set(['DYNAMIC_SERVER_USAGE', 'BAILOUT_TO_CLIENT_SIDE_RENDERING']);
+
 /**
- * Çatıların denetim akışı için fırlattığı hatalar (Next.js `redirect()`, `notFound()` ...)
- * bir `NEXT_` özeti taşır; bunlar hata değildir ve çatıya geri fırlatılmalıdır.
+ * Çatıların denetim akışı için fırlattığı hatalar (Next.js `redirect()`, `notFound()`, dinamik
+ * sunucu kullanımı ...) bir özet (`digest`) taşır; bunlar hata değildir ve çatıya geri fırlatılmalıdır.
  */
 function isFrameworkControlFlowError(error: unknown): boolean {
   if (error === null || typeof error !== 'object') return false;
   const digest = (error as { digest?: unknown }).digest;
-  return typeof digest === 'string' && digest.startsWith('NEXT_');
+  return typeof digest === 'string' && (digest.startsWith('NEXT_') || CONTROL_FLOW_DIGESTS.has(digest));
 }
 
-async function readBodyForValidation(req: Request, state: RequestState, securityOpts?: SecurityOptions): Promise<JsonBody> {
+async function readBodyForValidation(
+  req: Request,
+  state: RequestState,
+  schema: SchemaDefinition,
+  securityOpts?: SecurityOptions
+): Promise<JsonBody> {
   let rawText: string;
   try {
     rawText = await readRawText(state);
@@ -210,7 +223,7 @@ async function readBodyForValidation(req: Request, state: RequestState, security
     // Gövde daha önce tüketilmiş: doğrulanamayan istek işleyiciye verilmez.
     return { kind: 'invalid', message: INVALID_JSON_BODY };
   }
-  const body = readJsonBody(req.method, req.headers.get('content-type'), rawText);
+  const body = readJsonBody(req.method, req.headers.get('content-type'), rawText, schema);
   if (body.kind === 'json' && securityOpts?.sanitizeBody !== false) {
     // Önce temizle, sonra doğrula: şema, işleyicinin göreceği veriye uygulanır.
     return { kind: 'json', data: sanitize(body.data, securityOpts) };
@@ -218,11 +231,20 @@ async function readBodyForValidation(req: Request, state: RequestState, security
   return body;
 }
 
+/** Şifrelenecek alan listesi anahtarsız verilirse alanlar sessizce düz metin kalırdı; kurulumda reddedilir. */
+function assertUsableCryptoOptions(crypto: VibeShieldOptions['crypto']): void {
+  if (!crypto?.encryptFields || crypto.encryptFields.length === 0) return;
+  if (typeof crypto.secretKey !== 'string' || crypto.secretKey.length === 0) {
+    throw new TypeError('[VibeShield] crypto.encryptFields is set but crypto.secretKey is not a non-empty string');
+  }
+}
+
 /**
  * VibeShield: Zero-configuration interceptor wrapper for Next.js App Router API Routes.
  *
- * Throws `VibeShieldSchemaError` immediately when `validationSchema` / `querySchema` cannot be
- * enforced as written (unknown type or format, misplaced rule).
+ * Throws at setup when the options cannot be enforced as written: `VibeShieldSchemaError` for
+ * `validationSchema` / `querySchema` (unknown type or format, misplaced rule) and `TypeError`
+ * for `crypto.encryptFields` without a usable `crypto.secretKey`.
  */
 export function vibeShield(
   handler: (req: Request, context?: any) => Promise<Response> | Response,
@@ -230,6 +252,7 @@ export function vibeShield(
 ): (req: Request, context?: any) => Promise<Response> {
   const schemas: SourceSchemas = { body: options?.validationSchema, query: options?.querySchema };
   assertValidSourceSchemas(schemas);
+  assertUsableCryptoOptions(options?.crypto);
   const securityOpts = options?.security;
 
   return async (req: Request, context?: any): Promise<Response> => {
@@ -252,21 +275,32 @@ export function vibeShield(
     const isGet = req.method.toUpperCase() === 'GET';
     let cacheKey = '';
 
-    // 1. In-Memory Cache Lookup (Only for GET routes)
-    if (cacheEnabled && isGet) {
-      try {
-        const generator = options?.cache?.keyGenerator || defaultKeyGenerator;
-        cacheKey = generator(req);
-        const cachedResponse = globalCache.get(cacheKey);
-        if (cachedResponse) {
-          return cachedResponse;
-        }
-      } catch (e) {
-        // Fallback silently if cache lookup or key generation fails
-      }
-    }
-
     try {
+      const state: RequestState = { source: req };
+
+      // 0. Sorgu doğrulaması önbellekten ÖNCE gelir: özel bir `keyGenerator` sorguyu anahtara
+      //    katmıyorsa geçersiz sorgu önbellekteki yanıtla yanıtlanırdı.
+      if (schemas.query) {
+        const query = pairsToRecord(searchParamsOf(effectiveUrl(state, securityOpts)).entries());
+        const { errors, validated } = validateSources({ query: schemas.query }, { query });
+        if (errors.length > 0) return finish(validationErrorResponse(errors));
+        if (validated.query) state.url = replaceQuery(effectiveUrl(state, securityOpts), validated.query);
+      }
+
+      // 1. In-Memory Cache Lookup (Only for GET routes)
+      if (cacheEnabled && isGet) {
+        try {
+          const generator = options?.cache?.keyGenerator || defaultKeyGenerator;
+          cacheKey = generator(req);
+          const cachedResponse = globalCache.get(cacheKey);
+          if (cachedResponse) {
+            return cachedResponse;
+          }
+        } catch (e) {
+          // Fallback silently if cache lookup or key generation fails
+        }
+      }
+
       // 2. Route Params Sanitization (Next.js 13/14 object vs Next.js 15 Promise resolution)
       let sanitizedContext = context;
       if (context && typeof context === 'object') {
@@ -289,20 +323,14 @@ export function vibeShield(
       }
 
       // 3. Request Interception using Proxy
-      const state: RequestState = { source: req };
       const sanitizedReq = createSanitizedRequest(req, options, state);
 
-      // 3b. Validation: sorgu her metotta, gövde gövde taşıyan her istekte doğrulanır.
-      if (schemas.body || schemas.query) {
-        const inputs: SourceInputs = {};
-        if (schemas.query) inputs.query = pairsToRecord(searchParamsOf(effectiveUrl(state, securityOpts)).entries());
-        if (schemas.body) inputs.body = await readBodyForValidation(req, state, securityOpts);
-
-        const { errors, validated } = validateSources(schemas, inputs);
+      // 3b. Gövde doğrulaması: gövde taşıyan her istekte, metottan bağımsız.
+      if (schemas.body) {
+        const body = await readBodyForValidation(req, state, schemas.body, securityOpts);
+        const { errors, validated } = validateSources({ body: schemas.body }, { body });
         if (errors.length > 0) return finish(validationErrorResponse(errors));
-
-        if (inputs.body?.kind === 'json') state.validatedBody = { data: validated.body };
-        if (validated.query) state.url = replaceQuery(effectiveUrl(state, securityOpts), validated.query);
+        if (body.kind === 'json') state.validatedBody = { data: validated.body };
       }
 
       // 4. Handler Execution

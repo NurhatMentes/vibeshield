@@ -303,7 +303,7 @@ describe('Schema Validator Module', () => {
       }, schema);
       expect(result.valid).toBe(false);
       expect(result.errors[0].field).toBe('user.age');
-      expect(result.errors[0].message).toBe('Unknown field "age" is not allowed');
+      expect(result.errors[0].message).toBe('Unknown field is not allowed');
     });
 
     it('35. should recursively validate array elements with elementSchema', () => {
@@ -345,7 +345,7 @@ describe('Schema Validator Module', () => {
       const result = validateSchema({ name: 'Alice', unknownField: 'hello' }, schema);
       expect(result.valid).toBe(false);
       expect(result.errors[0].field).toBe('unknownField');
-      expect(result.errors[0].message).toBe('Unknown field "unknownField" is not allowed');
+      expect(result.errors[0].message).toBe('Unknown field is not allowed');
     });
   });
 
@@ -359,6 +359,8 @@ describe('Schema Validator Module', () => {
       it('37. should pass Express validation and set sanitized body', () => {
         const middleware = validateRequest(schema);
         const req = {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
           params: {},
           query: {},
           body: { id: 123, name: 'Express User' }
@@ -380,6 +382,8 @@ describe('Schema Validator Module', () => {
       it('38. should block Express requests with validation error and return status 400', () => {
         const middleware = validateRequest(schema);
         const req = {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
           params: {},
           query: {},
           body: { id: 'invalid-id', name: 'Express User' }

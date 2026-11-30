@@ -121,7 +121,7 @@ describe('validateRequest — sources are validated separately (A14)', () => {
     expect(shadow.status).toBe(400);
     expect((await shadow.json()).errors).toEqual([
       { source: 'query', field: 'token', message: 'Field is required' },
-      { source: 'body', field: 'token', message: 'Unknown field "token" is not allowed' },
+      { source: 'body', field: 'token', message: 'Unknown field is not allowed' },
     ]);
   });
 
@@ -143,7 +143,7 @@ describe('validateRequest — sources are validated separately (A14)', () => {
   });
 
   it('Express: params, query and body stay separate', () => {
-    const req: any = { method: 'POST', params: { id: '42' }, query: { token: 't', utm_source: 'news' }, body: { id: '1', title: ' x ' } };
+    const req: any = { method: 'POST', headers: { 'content-type': 'application/json' }, params: { id: '42' }, query: { token: 't', utm_source: 'news' }, body: { id: '1', title: ' x ' } };
     const res = mockRes();
     const next = vi.fn();
     validateRequest(schemas)(req, res, next);
@@ -157,7 +157,7 @@ describe('validateRequest — sources are validated separately (A14)', () => {
   });
 
   it('Express: required query value present only in the body is rejected', () => {
-    const req: any = { method: 'POST', params: { id: '42' }, query: {}, body: { token: 't', title: 'x' } };
+    const req: any = { method: 'POST', headers: { 'content-type': 'application/json' }, params: { id: '42' }, query: {}, body: { token: 't', title: 'x' } };
     const res = mockRes();
     const next = vi.fn();
     validateRequest(schemas)(req, res, next);
@@ -167,7 +167,7 @@ describe('validateRequest — sources are validated separately (A14)', () => {
   });
 
   it('plain validateRequest(schema) validates the body only and ignores params and query', () => {
-    const req: any = { method: 'POST', params: { id: '42' }, query: { id: '7', anything: 'x' }, body: { id: 1 } };
+    const req: any = { method: 'POST', headers: { 'content-type': 'application/json' }, params: { id: '42' }, query: { id: '7', anything: 'x' }, body: { id: 1 } };
     const res = mockRes();
     const next = vi.fn();
     validateRequest({ id: { type: 'number' as const, required: true } })(req, res, next);
@@ -250,10 +250,12 @@ describe('validateRequest — robustness (A32)', () => {
 
 describe('request-validation helpers', () => {
   it('isJsonContentType is case-insensitive and accepts +json', () => {
-    for (const value of ['application/json', 'Application/JSON', ' application/json ;charset=UTF-8', 'application/vnd.api+json', 'application/problem+JSON']) {
+    for (const value of ['application/json', 'Application/JSON', ' application/json ;charset=UTF-8', 'application/vnd.api+json', 'application/problem+JSON',
+      // çatıların JSON saydığı her alt tip (gevşek kural)
+      'application/a+b+json', 'application/*+json', 'application/x y+json', 'application/+json']) {
       expect(isJsonContentType(value)).toBe(true);
     }
-    for (const value of ['', null, undefined, 'text/json', 'application/jsonp', 'application/json-seq', 'text/plain; application/json', 'application/x-www-form-urlencoded', 'application/+json']) {
+    for (const value of ['', null, undefined, 'text/json', 'application/jsonp', 'application/json-seq', 'text/plain; application/json', 'application/x-www-form-urlencoded', 'text/x+json', 'application/json+xml', 'application/']) {
       expect(isJsonContentType(value as any)).toBe(false);
     }
   });

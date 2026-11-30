@@ -243,8 +243,12 @@ def test_malformed_json_is_rejected(make, body):
     assert harness.calls == 0
 
 
-def test_encryption_failure_is_a_masked_500_and_never_forwards_plaintext(make):
-    harness = make(crypto_secret=object(), crypto_fields=["ssn"])
+def test_encryption_failure_is_a_masked_500_and_never_forwards_plaintext(make, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("key service unavailable")
+
+    monkeypatch.setattr("vibeshield.request_pipeline.process_crypto_fields", broken)
+    harness = make(crypto_secret="a-test-secret-key-of-32-bytes!!!", crypto_fields=["ssn"])
     status, data = post_json(harness, {"ssn": "123-45-6789"})
     assert status == 500
     assert data["message"] == "Internal Server Error"
@@ -367,7 +371,7 @@ def test_unknown_fields_are_rejected_and_validated_data_is_forwarded(make):
     harness = make(validation_schema=SCHEMA)
     status, data = post_json(harness, {"name": "ok", "isAdmin": True})
     assert status == 400
-    assert data["errors"] == [{"source": "body", "field": "isAdmin", "message": 'Unknown field "isAdmin" is not allowed'}]
+    assert data["errors"] == [{"source": "body", "field": "isAdmin", "message": "Unknown field is not allowed"}]
 
     status, data = post_json(harness, {"name": "  <b>Ada</b>  ", "code": "42"})
     assert status == 200
@@ -887,7 +891,7 @@ def test_wsgi_error_after_start_response_replaces_headers_with_exc_info():
         start_response("200 OK", [("Content-Type", "text/plain")])
 
         def generate():
-            yield b"partial"
+            yield b""  # henüz istemciye hiçbir bayt gitmedi: başlıklar hâlâ değiştirilebilir
             raise RuntimeError("secret detail")
 
         return generate()
@@ -896,7 +900,24 @@ def test_wsgi_error_after_start_response_replaces_headers_with_exc_info():
     body = b"".join(VibeShieldWSGIMiddleware(app)(create_environ("/x"), start_response))
     assert [status for status, _ in calls] == ["200 OK", "500 Internal Server Error"]
     assert calls[1][1] is not None and calls[1][1][0] is RuntimeError
-    assert b"secret detail" not in body and b"partial" not in body
+    assert b"secret detail" not in body and json.loads(body)["message"] == "Internal Server Error"
+
+
+def test_wsgi_error_after_body_bytes_were_sent_cannot_change_the_status():
+    """Yanıt akış halinde iletildiği için gönderilmiş gövdenin ardından durum kodu değiştirilemez."""
+    def app(environ, start_response):
+        start_response("200 OK", [("Content-Type", "text/plain")])
+
+        def generate():
+            yield b"partial"
+            raise RuntimeError("secret detail")
+
+        return generate()
+
+    calls, start_response = _record_start_response()
+    body = b"".join(VibeShieldWSGIMiddleware(app)(create_environ("/x"), start_response))
+    assert [status for status, _ in calls] == ["200 OK"]
+    assert body == b"partial"
 
 
 def test_wsgi_error_before_start_response_calls_it_once():
@@ -934,7 +955,7 @@ def test_wsgi_closes_the_application_iterable():
         return Body()
 
     calls, start_response = _record_start_response()
-    assert VibeShieldWSGIMiddleware(app)(create_environ("/x"), start_response) == [b"ok"]
+    assert list(VibeShieldWSGIMiddleware(app)(create_environ("/x"), start_response)) == [b"ok"]
     assert closed == [True]
 
 

@@ -6,7 +6,8 @@ okuma/yazma ayrıntılarını bilir.
 
 Fail-closed ilkeleri:
 - Temizlenemeyen ya da doğrulanamayan gövde uygulamaya İLETİLMEZ (400).
-- JSON ve form gövdeleri dışındaki içerik (multipart, ikili veri) bayt bayt aynen geçer.
+- multipart ve `{` / `[` ile başlamayan diğer gövdeler (ikili veri) okunmadan, bayt bayt aynen geçer;
+  JSON, form ve JSON gibi başlayan gövdeler belleğe alınıp temizlenir.
 - Şema tanımlıyken JSON olmayan gövde reddedilir.
 """
 
@@ -41,9 +42,16 @@ RAW_BODY_KEY = "vibeshield.raw_body"
 global_cache = VibeShieldCache()
 
 _FORM_MEDIA_TYPE = "application/x-www-form-urlencoded"
-# İçerik tipi yanlış bildirilmiş JSON'u da yakalamak için koklanan tipler (tarayıcının
-# ön kontrol isteği olmadan gönderebildikleri).
-_SNIFFED_MEDIA_TYPES = frozenset({"", "text/plain"})
+_EVENT_STREAM_MEDIA_TYPE = "text/event-stream"
+
+# Gövde nasıl ele alınır?
+BUFFER = "buffer"   # JSON / form: belleğe alınır ve işlenir
+PEEK = "peek"       # diğer tipler: ilk anlamlı bayta bakılır; `{` / `[` ise belleğe alınır
+STREAM = "stream"   # multipart (ve şema varken JSON olmayan her şey): okunmadan akar
+
+# JSON metninin başında anlam taşımayan baytlar: bir BOM, ardından boşluklar ve UTF-16/32 dolgu sıfırları.
+_BYTE_ORDER_MARKS = (b"\xef\xbb\xbf", b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff", b"\xff\xfe", b"\xfe\xff")
+_JSON_LEADING_BYTES = b" \t\r\n\x00"
 
 
 class RequestRejected(Exception):
@@ -90,6 +98,9 @@ class MiddlewareOptions:
         ):
             raise TypeError("max_body_bytes must be a positive integer or None (no limit)")
         assert_valid_source_schemas({"body": validation_schema, "query": query_schema})
+        if crypto_fields and not (isinstance(crypto_secret, str) and crypto_secret):
+            # Anahtarsız alan listesi alanları sessizce düz metin bırakırdı.
+            raise TypeError("crypto_fields is set but crypto_secret is not a non-empty str")
 
         self.cache_enabled = cache_enabled
         self.cache_ttl = cache_ttl
@@ -135,6 +146,48 @@ def decode_query_string(raw: bytes) -> str:
         raise _bad_request("Malformed query string") from None
 
 
+def decode_wsgi_text(value: str) -> str:
+    """
+    WSGI metinleri (PEP 3333) baytların latin-1 görünümüdür: `é` iki karakter (`Ã©`) olarak gelir.
+    Asıl UTF-8 metne çevrilir; geçerli UTF-8 değilse 400.
+    """
+    try:
+        return decode_query_string(value.encode("latin-1"))
+    except UnicodeEncodeError:
+        # latin-1 dışı karakter taşıyan değer zaten çözülmüş metindir (sınama ortamları).
+        return value
+
+
+def encode_wsgi_text(value: str) -> str:
+    """`decode_wsgi_text` işleminin tersi: metni WSGI'nin beklediği latin-1 görünümüne çevirir."""
+    return value.encode("utf-8").decode("latin-1")
+
+
+def reject_ambiguous_framing(content_length: Optional[int], transfer_encoding: Optional[str]) -> None:
+    """
+    Hem Content-Length hem `Transfer-Encoding: chunked` taşıyan istek reddedilir: hangisinin geçerli
+    olduğu katmandan katmana değişir (istek kaçakçılığı); ara katman bir uzunluğa, çatı ötekine bakarsa
+    gövde işlenmeden geçer.
+    """
+    if content_length is not None and transfer_encoding and "chunked" in transfer_encoding.lower():
+        raise _bad_request("Content-Length and Transfer-Encoding: chunked cannot be combined")
+
+
+def looks_like_json(prefix: bytes) -> Optional[bool]:
+    """
+    İlk anlamlı bayt `{` ya da `[` mi? Henüz yalnızca boşluk/BOM görüldüyse `None` döner
+    (karar için daha fazla veri gerekir).
+    """
+    for mark in _BYTE_ORDER_MARKS:
+        if prefix.startswith(mark):
+            prefix = prefix[len(mark):]
+            break
+    stripped = prefix.lstrip(_JSON_LEADING_BYTES)
+    if not stripped:
+        return None
+    return stripped[:1] in (b"{", b"[")
+
+
 def _query_pairs_of(validated: Dict[str, Any]) -> List[Tuple[str, str]]:
     pairs = []
     for key, value in validated.items():
@@ -170,20 +223,49 @@ def _bad_request_from(source: str, errors: List[Dict[str, Any]]) -> RequestRejec
     return RequestRejected(400, validation_error_body({"source": source, **error} for error in errors))
 
 
-def is_buffered_content_type(content_type: Optional[str]) -> bool:
+def body_strategy(content_type: Optional[str], options: MiddlewareOptions) -> str:
     """
-    Ara katmanın belleğe alıp işlediği gövdeler: JSON, form ve (JSON olabilecek) düz metin.
-    Diğer her şey (multipart, ikili veri) okunmadan, bayt bayt uygulamaya akar.
+    Gövdenin nasıl ele alınacağını seçer.
+
+    - JSON bildirilen gövdeler ve formlar belleğe alınır (`BUFFER`).
+    - Şema tanımlıyken başka hiçbir tip kabul edilmez; okunmadan reddedilir (`STREAM` + denetim).
+    - multipart okunmadan akar (`STREAM`).
+    - Geri kalan her tipte ilk anlamlı bayta bakılır (`PEEK`): çatılar `request.json()` /
+      `get_json(force=True)` ile içerik tipine bakmadan JSON ayrıştırabildiği için `{` ya da `[`
+      ile başlayan gövde belleğe alınıp temizlenir; diğerleri bayt bayt akmaya devam eder.
     """
+    if is_json_content_type(content_type):
+        return BUFFER
+    if options.validation_schema is not None:
+        return STREAM
     kind = media_type(content_type)
-    return kind == _FORM_MEDIA_TYPE or kind in _SNIFFED_MEDIA_TYPES or is_json_content_type(content_type)
+    if kind == _FORM_MEDIA_TYPE:
+        return BUFFER
+    if kind.startswith("multipart/"):
+        return STREAM
+    return PEEK
+
+
+def is_cacheable_content_type(content_type: Optional[str]) -> bool:
+    """Olay akışları (SSE) bitmeyen yanıtlardır; asla önbelleğe alınmaz."""
+    return media_type(content_type) != _EVENT_STREAM_MEDIA_TYPE
+
+
+def headers_as(headers: List[Tuple[Any, Any]], as_bytes: bool) -> List[Tuple[Any, Any]]:
+    """Önbellekteki başlıkları protokolün beklediği türe çevirir (ASGI bayt, WSGI metin)."""
+    def convert(value: Any) -> Any:
+        if as_bytes:
+            return value if isinstance(value, bytes) else str(value).encode("latin-1")
+        return value.decode("latin-1") if isinstance(value, bytes) else str(value)
+
+    return [(convert(name), convert(value)) for name, value in headers]
 
 
 def check_unbuffered_body(method: str, content_type: Optional[str], has_body: bool, options: MiddlewareOptions) -> None:
     """Belleğe alınmayan (JSON olmayan) gövde, şema tanımlıysa reddedilir."""
     if options.validation_schema is None:
         return
-    body = read_json_body(method, content_type, b"\x00" if has_body else b"")
+    body = read_json_body(method, content_type, b"\x00" if has_body else b"", options.validation_schema)
     if body.kind == "invalid":
         raise _bad_request_from("body", [{"field": "", "message": body.message}])
 
@@ -199,7 +281,7 @@ def _sanitize_form(raw: bytes) -> bytes:
 
 
 def _read_unvalidated_json(raw: bytes, content_type: Optional[str]) -> Optional[JsonBody]:
-    """Şema yokken: JSON içerik tipi bozuksa reddedilir; koklanan tipler JSON değilse aynen geçer."""
+    """Şema yokken: JSON içerik tipi bozuksa reddedilir; JSON bildirilmemiş gövde JSON değilse aynen geçer."""
     declared_json = is_json_content_type(content_type)
     try:
         data, duplicates = parse_json_strict(raw)
@@ -220,7 +302,7 @@ def process_body(raw: bytes, content_type: Optional[str], method: str, options: 
     """
     schema = options.validation_schema
     if schema is not None:
-        body: Optional[JsonBody] = read_json_body(method, content_type, raw)
+        body: Optional[JsonBody] = read_json_body(method, content_type, raw, schema)
         if body.kind == "absent":
             return raw
         if body.kind == "invalid":
@@ -247,15 +329,18 @@ def process_body(raw: bytes, content_type: Optional[str], method: str, options: 
         clean = validated["body"]
 
     changed = body.has_duplicate_keys or clean != body.data
-    if options.crypto_active:
-        clean = process_crypto_fields(clean, options.crypto_fields, True, options.crypto_secret)
-        changed = True
-    if not changed:
-        return raw
     try:
+        if options.crypto_active:
+            clean = process_crypto_fields(clean, options.crypto_fields, True, options.crypto_secret)
+            changed = True
+        if not changed:
+            return raw
         return json.dumps(clean, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except VibeShieldSanitizationError as error:
+        raise _bad_request(str(error)) from None
     except UnicodeEncodeError:
-        # Eşi olmayan vekil kod noktası (`"\ud800"`): UTF-8 olarak yazılamaz, geçerli metin değildir.
+        # Eşi olmayan vekil kod noktası (`"\ud800"`): UTF-8 olarak yazılamaz (ne şifrelenebilir ne de
+        # yeniden yazılabilir); geçerli metin değildir.
         raise _bad_request_from("body", [{"field": "", "message": INVALID_JSON_BODY}]) from None
 
 

@@ -15,13 +15,14 @@ from .schema_validator import assert_valid_schema, validate_schema
 
 SOURCES = ("params", "query", "body")
 
-_JSON_MEDIA_TYPE = re.compile(r"application/(?:[a-z0-9!#$&^_.-]+\+)?json")
 # JSON sayı yazımı (üs, onaltılık, boşluk yok); 15 haneyle sınırlıdır ki iki dilde de aynı değer çıksın.
 _NUMERIC = re.compile(r"-?(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,15})?")
 _BOOLEANS = {"true": True, "false": False}
 
 # Gövdesi olmadan şemayı karşılayamayacak metotlar.
 BODY_REQUIRED_METHODS = frozenset({"POST", "PUT", "PATCH"})
+# Gövde taşıması beklenmeyen metotlar: zorunlu alanı olan şema bile gövde aratmaz.
+BODYLESS_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 INVALID_JSON_BODY = "Request body must be valid JSON"
 INVALID_CONTENT_TYPE = "Content-Type must be application/json"
@@ -36,8 +37,24 @@ def media_type(content_type: Optional[str]) -> str:
 
 
 def is_json_content_type(content_type: Optional[str]) -> bool:
-    """`application/json` ve `application/*+json`; büyük/küçük harf ve parametreler önemsizdir."""
-    return bool(_JSON_MEDIA_TYPE.fullmatch(media_type(content_type)))
+    """
+    `application/json` ve alt tipi `+json` ile biten her `application/…` tipi. Kural bilerek
+    gevşektir (FastAPI'nin JSON saydığı her şeyi kapsar: `application/a+b+json`,
+    `application/*+json`); dar bir kural, çatının ayrıştıracağı gövdenin temizlenmeden
+    geçmesine yol açardı. Büyük/küçük harf ve parametreler önemsizdir.
+    """
+    kind = media_type(content_type)
+    if not kind.startswith("application/"):
+        return False
+    subtype = kind[len("application/"):]
+    return subtype == "json" or subtype.endswith("+json")
+
+
+def schema_requires_body(schema: Optional[Dict[str, Any]]) -> bool:
+    """Şemanın en az bir zorunlu üst düzey alanı var mı? (Gövdesiz istek onu karşılayamaz.)"""
+    if not isinstance(schema, dict):
+        return False
+    return any(isinstance(rule, dict) and rule.get("required") is True for rule in schema.values())
 
 
 def _reject_constant(name: str) -> Any:
@@ -137,13 +154,15 @@ class JsonBody:
         self.has_duplicate_keys = has_duplicate_keys
 
 
-def read_json_body(method: str, content_type: Optional[str], raw: bytes) -> JsonBody:
+def read_json_body(method: str, content_type: Optional[str], raw: bytes, schema: Optional[Dict[str, Any]] = None) -> JsonBody:
     """
-    Fail-closed: gövde varsa JSON içerik tipiyle gelmeli ve ayrıştırılabilmelidir;
-    POST/PUT/PATCH gövdesiz olamaz.
+    Fail-closed: gövde varsa JSON içerik tipiyle gelmeli ve ayrıştırılabilmelidir. Gövdesiz
+    istek: POST/PUT/PATCH her zaman reddedilir; şemanın zorunlu alanı varsa GET/HEAD/OPTIONS
+    dışındaki her metot (ör. DELETE) reddedilir.
     """
     if not raw:
-        if method.upper() in BODY_REQUIRED_METHODS:
+        verb = method.upper()
+        if verb in BODY_REQUIRED_METHODS or (verb not in BODYLESS_METHODS and schema_requires_body(schema)):
             return JsonBody("invalid", message=INVALID_JSON_BODY)
         return JsonBody("absent")
     if not is_json_content_type(content_type):

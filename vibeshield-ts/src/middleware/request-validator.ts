@@ -10,6 +10,8 @@ import {
   validationErrorBody,
   validationErrorResponse,
   INVALID_JSON_BODY,
+  INVALID_CONTENT_TYPE,
+  isJsonContentType,
 } from '../core/request-validation.js';
 
 export type { SourceSchemas, ValidatedSources } from '../core/request-validation.js';
@@ -42,7 +44,7 @@ function queryOf(url: unknown): Record<string, unknown> {
   }
 }
 
-async function readWebBody(req: any): Promise<JsonBody> {
+async function readWebBody(req: any, schema: SchemaDefinition): Promise<JsonBody> {
   let text: string;
   try {
     // Kopya okunur: asıl gövde işleyiciye kalır. Tüketilmiş gövde kopyalanamaz -> reddedilir.
@@ -50,12 +52,22 @@ async function readWebBody(req: any): Promise<JsonBody> {
   } catch {
     return { kind: 'invalid', message: INVALID_JSON_BODY };
   }
-  return readJsonBody(String(req.method ?? 'POST'), req.headers?.get?.('content-type'), text);
+  return readJsonBody(String(req.method ?? 'POST'), req.headers?.get?.('content-type'), text, schema);
 }
 
-/** Express gövde ayrıştırıcısı gövdeyi çoktan nesneye çevirmiştir; ayrıştırılmamış gövde "gövde yok" sayılır. */
-function expressBody(req: any): JsonBody {
-  if (req.body === undefined) return readJsonBody(String(req.method ?? 'POST'), null, '');
+function expressContentType(req: any): string | undefined {
+  const header = typeof req.get === 'function' ? req.get('content-type') : req.headers?.['content-type'];
+  return typeof header === 'string' ? header : undefined;
+}
+
+/**
+ * Express gövde ayrıştırıcısı gövdeyi çoktan nesneye çevirmiştir; ayrıştırılmamış gövde "gövde yok"
+ * sayılır. Ayrıştırılmış gövde yalnızca JSON içerik tipiyle kabul edilir: form ya da düz metin
+ * ayrıştırıcısının ürettiği nesne JSON şemasından geçirilmez (Next.js kipiyle aynı kural).
+ */
+function expressBody(req: any, schema: SchemaDefinition): JsonBody {
+  if (req.body === undefined) return readJsonBody(String(req.method ?? 'POST'), null, '', schema);
+  if (!isJsonContentType(expressContentType(req))) return { kind: 'invalid', message: INVALID_CONTENT_TYPE };
   return { kind: 'json', data: req.body };
 }
 
@@ -95,7 +107,7 @@ export function validateRequest(schema: SchemaDefinition | SourceSchemas) {
       const handler = arg1;
       return async (req: any, context?: any, ...rest: any[]) => {
         const { errors, validated } = validateSources(schemas, {
-          body: hasBodySchema ? await readWebBody(req) : undefined,
+          body: schemas.body ? await readWebBody(req, schemas.body) : undefined,
           query: schemas.query ? queryOf(req?.url) : undefined,
           // Next.js 15'te `params` bir Promise'tir.
           params: schemas.params ? await context?.params : undefined,
@@ -113,7 +125,7 @@ export function validateRequest(schema: SchemaDefinition | SourceSchemas) {
     const next = arg3;
 
     const { errors, validated } = validateSources(schemas, {
-      body: hasBodySchema ? expressBody(req) : undefined,
+      body: schemas.body ? expressBody(req, schemas.body) : undefined,
       query: req.query,
       params: req.params,
     });
@@ -122,8 +134,12 @@ export function validateRequest(schema: SchemaDefinition | SourceSchemas) {
     }
 
     exposeOnRequest(req, validated, hasBodySchema);
-    if (hasBodySchema) {
-      req.body = validated.body;
+    if (hasBodySchema && 'body' in validated) {
+      try {
+        req.body = validated.body;
+      } catch {
+        // dondurulmuş istek nesnesi: gövde zaten şemadan geçti, atama atlanır
+      }
     }
 
     if (typeof next === 'function') {

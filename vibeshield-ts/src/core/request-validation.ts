@@ -36,23 +36,37 @@ export interface RequestValidationError extends ValidationError {
 export type StringRecord = Record<string, unknown>;
 
 const SOURCES: readonly RequestSource[] = ['params', 'query', 'body'];
-const JSON_MEDIA_TYPE = /^application\/(?:[a-z0-9!#$&^_.-]+\+)?json$/;
 // JSON sayı yazımı (üs, onaltılık, boşluk yok); 15 haneyle sınırlıdır ki iki dilde de aynı değer çıksın.
 const NUMERIC = /^-?(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,15})?$/;
 const BOOLEANS: Readonly<Record<string, boolean>> = { true: true, false: false };
 
 /** Gövdesi olmadan şemayı karşılayamayacak metotlar. */
 const BODY_REQUIRED_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH']);
+/** Gövde taşıması beklenmeyen metotlar: zorunlu alanı olan şema bile gövde aratmaz. */
+const BODYLESS_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export const INVALID_JSON_BODY = 'Request body must be valid JSON';
 export const INVALID_CONTENT_TYPE = 'Content-Type must be application/json';
 
 const hasOwn = (target: object, key: string): boolean => Object.prototype.hasOwnProperty.call(target, key);
 
-/** `application/json` ve `application/*+json`; büyük/küçük harf ve parametreler (`; charset=`) önemsizdir. */
+/**
+ * `application/json` ve alt tipi `+json` ile biten her `application/…` tipi. Kural bilerek
+ * gevşektir (çatıların JSON saydığı her şeyi kapsar: `application/a+b+json`, `application/*+json`);
+ * dar bir kural, çatının ayrıştıracağı gövdenin temizlenmeden geçmesine yol açardı.
+ * Büyük/küçük harf ve parametreler (`; charset=`) önemsizdir.
+ */
 export function isJsonContentType(contentType: string | null | undefined): boolean {
   if (typeof contentType !== 'string') return false;
-  return JSON_MEDIA_TYPE.test(contentType.split(';', 1)[0].trim().toLowerCase());
+  const mediaType = contentType.split(';', 1)[0].trim().toLowerCase();
+  if (!mediaType.startsWith('application/')) return false;
+  const subtype = mediaType.slice('application/'.length);
+  return subtype === 'json' || subtype.endsWith('+json');
+}
+
+/** Şemanın en az bir zorunlu üst düzey alanı var mı? (Gövdesiz istek onu karşılayamaz.) */
+export function schemaRequiresBody(schema: SchemaDefinition | undefined): boolean {
+  return schema !== undefined && Object.keys(schema).some((key) => schema[key]?.required === true);
 }
 
 /** Tekrarlanan anahtarlar diziye dönüşür; hiçbir değer sessizce ötekinin üzerine yazılmaz. */
@@ -114,11 +128,19 @@ export type JsonBody =
 
 /**
  * Şema tanımlıyken gövdenin durumu. Fail-closed: gövde varsa JSON içerik tipiyle gelmeli ve
- * ayrıştırılabilmelidir; POST/PUT/PATCH gövdesiz olamaz.
+ * ayrıştırılabilmelidir. Gövdesiz istek: POST/PUT/PATCH her zaman reddedilir; şemanın zorunlu
+ * alanı varsa GET/HEAD/OPTIONS dışındaki her metot (ör. DELETE) reddedilir.
  */
-export function readJsonBody(method: string, contentType: string | null | undefined, rawText: string): JsonBody {
+export function readJsonBody(
+  method: string,
+  contentType: string | null | undefined,
+  rawText: string,
+  schema?: SchemaDefinition
+): JsonBody {
   if (rawText === '') {
-    return BODY_REQUIRED_METHODS.has(method.toUpperCase()) ? { kind: 'invalid', message: INVALID_JSON_BODY } : { kind: 'absent' };
+    const verb = method.toUpperCase();
+    const bodyNeeded = BODY_REQUIRED_METHODS.has(verb) || (!BODYLESS_METHODS.has(verb) && schemaRequiresBody(schema));
+    return bodyNeeded ? { kind: 'invalid', message: INVALID_JSON_BODY } : { kind: 'absent' };
   }
   if (!isJsonContentType(contentType)) return { kind: 'invalid', message: INVALID_CONTENT_TYPE };
   try {
