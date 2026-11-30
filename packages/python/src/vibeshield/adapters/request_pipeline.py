@@ -1,7 +1,7 @@
 """
 ASGI ve WSGI ara katmanlarının ortak, çatıdan bağımsız istek/yanıt adımları.
 
-Her adım burada bir kez yazılır; `core.py` içindeki sınıflar yalnızca kendi protokollerinin
+Her adım burada bir kez yazılır; `middleware.py` içindeki sınıflar yalnızca kendi protokollerinin
 okuma/yazma ayrıntılarını bilir.
 
 Fail-closed ilkeleri:
