@@ -17,7 +17,7 @@ from .core.network.cors_validator import validate_cors_config
 from .core.network.cors_security import enforce_cors_policy
 from .core.scanners.rce_detector import detect_rce_patterns
 from .core.network.ssrf_protector import validate_url
-from .core.network.ssrf_security import enforce_safe_url, VibeShieldSSRFError
+from .core.network.ssrf_security import enforce_safe_url, resolve_and_validate_url, VibeShieldSSRFError
 from .core.exec.command_sanitizer import sanitize_shell_input, validate_safe_command, VibeShieldCommandInjectionError
 from .core.exec.safe_exec import safe_exec
 from .core.exec.deserialization_protector import safe_json_parse, detect_unsafe_deserialization, VibeShieldDeserializationError
@@ -79,6 +79,7 @@ __all__ = [
     "detect_rce_patterns",
     "validate_url",
     "enforce_safe_url",
+    "resolve_and_validate_url",
     "VibeShieldSSRFError",
     "sanitize_shell_input",
     "validate_safe_command",

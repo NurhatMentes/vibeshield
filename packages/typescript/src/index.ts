@@ -10,7 +10,7 @@ export { validateCorsConfig } from './core/network/cors-validator.js';
 export { enforceCorsPolicy } from './core/network/cors-security.js';
 export { detectRcePatterns } from './core/scanners/rce-detector.js';
 export { validateUrl } from './core/network/ssrf-protector.js';
-export { enforceSafeUrl, VibeShieldSSRFError } from './core/network/ssrf-security.js';
+export { enforceSafeUrl, resolveAndValidateUrl, VibeShieldSSRFError } from './core/network/ssrf-security.js';
 export { sanitizeShellInput, validateSafeCommand, VibeShieldCommandInjectionError } from './core/exec/command-sanitizer.js';
 export { safeExec } from './core/exec/safe-exec.js';
 export * from './types/index.js';
