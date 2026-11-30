@@ -1,41 +1,56 @@
-import random
-import string
 import logging
-import traceback
+from typing import Any, Dict, Tuple
 
-from .stack_sanitizer import sanitize_traceback
+from .log_format import to_single_line
+from .stack_sanitizer import describe_throwable, redact_sensitive_text
+from .tracking_id import generate_tracking_id as _generate_tracking_id
 
-# Setup default logger
+# Kütüphane logger'ı: yalnızca bir NullHandler eklenir. Seviye ve çıktı uygulamaya aittir
+# (`logging.basicConfig()` ya da kendi handler'ı). Eskiden burada seviye ERROR'a sabitleniyor,
+# paketin diğer modüllerindeki tüm `logger.warning` çağrıları sessizce düşüyordu.
 logger = logging.getLogger("VibeShield")
-if not logger.handlers:
-    handler = logging.StreamHandler()
-    formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-    handler.setFormatter(formatter)
-    logger.addHandler(handler)
-    logger.setLevel(logging.ERROR)
+logger.addHandler(logging.NullHandler())
+
 
 def generate_tracking_id() -> str:
     """
-    Generates a 4-character alphanumeric uppercase tracking ID, prefixed with 'VS-'.
+    Generates a tracking ID: ``VS-`` followed by eight upper-case base32 characters from a CSPRNG.
     """
-    chars = string.ascii_uppercase + string.digits
-    return "VS-" + "".join(random.choices(chars, k=4))
+    return _generate_tracking_id("VS-")
 
-def handle_exception(e: Exception) -> tuple[dict, str]:
+
+def _message_of(error: Any) -> str:
+    try:
+        return error if isinstance(error, str) else str(error)
+    except Exception:
+        return f"[unprintable {type(error).__name__}]"
+
+
+def handle_exception(e: Any, mask_errors: bool = True, log_errors: bool = True) -> Tuple[Dict[str, str], str]:
     """
-    Logs the sanitized exception stack trace and returns a safe client response payload
-    with a tracking ID. Sensitive file paths, IP addresses, and database info are redacted
-    from the server-side log output.
+    Logs the sanitized exception and returns the safe client payload with its tracking ID.
+
+    The server log gets one line: tracking ID, sanitized traceback and cause chain (credentials,
+    paths, IPs and SQL redacted; line breaks escaped so entries cannot be forged). The client gets
+    ``{"error": "Internal Server Error", "message": "An unexpected error occurred. Reference: VS-XXXXXXXX",
+    "trackingId": "VS-XXXXXXXX"}`` - the same shape as the TypeScript package. With
+    ``mask_errors=False`` the message is the error text, still passed through the same sanitizer.
     """
     tracking_id = generate_tracking_id()
-    
-    # Sanitize the traceback before logging
-    sanitized_tb = sanitize_traceback(e)
-    logger.error(f"[{tracking_id}] Unhandled Exception Captured:\n{sanitized_tb}")
-    
+
+    # Yalnızca açıkça `False` verilirse kapatılır; hatalı türde bir değer korumayı devre dışı bırakmaz.
+    if log_errors is not False:
+        sanitized = to_single_line(redact_sensitive_text(describe_throwable(e)))
+        logger.error("[VibeShield] [%s] Unhandled exception captured: %s", tracking_id, sanitized)
+
+    if mask_errors is not False:
+        message = f"An unexpected error occurred. Reference: {tracking_id}"
+    else:
+        message = redact_sensitive_text(_message_of(e))
+
     masked_payload = {
-        "success": False,
-        "message": "Internal Server Error",
-        "tracking_id": tracking_id
+        "error": "Internal Server Error",
+        "message": message,
+        "trackingId": tracking_id,
     }
     return masked_payload, tracking_id

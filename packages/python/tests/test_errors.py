@@ -122,7 +122,7 @@ class TestStackSanitizer:
 class TestErrorHandler:
     def test_generate_tracking_id_format(self):
         tid = generate_tracking_id()
-        assert re.match(r"^VS-[A-Z0-9]{4}$", tid)
+        assert re.match(r"^VS-[A-Z2-7]{8}$", tid)
 
     def test_handle_exception_masks_sensitive_data(self):
         try:
@@ -130,11 +130,11 @@ class TestErrorHandler:
         except Exception as e:
             payload, tracking_id = handle_exception(e)
 
-            assert re.match(r"^VS-[A-Z0-9]{4}$", tracking_id)
-            assert payload["tracking_id"] == tracking_id
-            assert payload["success"] is False
+            assert re.match(r"^VS-[A-Z2-7]{8}$", tracking_id)
+            assert payload["trackingId"] == tracking_id
+            assert payload["error"] == "Internal Server Error"
             assert "Sensitive database connection" not in payload["message"]
-            assert payload["message"] == "Internal Server Error"
+            assert payload["message"] == f"An unexpected error occurred. Reference: {tracking_id}"
 
     def test_handle_exception_logs_sanitized_trace(self, caplog):
         try:
@@ -144,6 +144,6 @@ class TestErrorHandler:
                 handle_exception(e)
             
             log_output = caplog.text
-            assert "Unhandled Exception Captured" in log_output
+            assert "Unhandled exception captured" in log_output
             assert "/home/user/secret" not in log_output
             assert "192.168.1.100" not in log_output

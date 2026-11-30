@@ -1,23 +1,34 @@
 import time
 
-def start_audit_timer() -> float:
-    """Returns the precise high-resolution start time."""
-    return time.perf_counter()
+from .log_format import format_milliseconds, to_single_line
 
-def end_audit_timer(start_time: float) -> float:
-    """Returns the duration in milliseconds."""
-    end_time = time.perf_counter()
-    return (end_time - start_time) * 1000.0
+
+def start_audit_timer() -> int:
+    """Starts a monotonic timer (`time.perf_counter_ns()`, nanoseconds)."""
+    return time.perf_counter_ns()
+
+
+def end_audit_timer(start_time: int) -> float:
+    """Elapsed time since `start_time` in milliseconds."""
+    return (time.perf_counter_ns() - start_time) / 1_000_000
+
+
+def _request_label(method: str, path: str) -> str:
+    # Yöntem ve yol istemciden gelir; satır sonu içerirlerse sahte log satırı üretemesinler.
+    return f"{to_single_line(str(method))} {to_single_line(str(path))}"
+
 
 def log_audit(method: str, path: str, status: int, duration_ms: float) -> None:
-    """Logs standard audit requests."""
-    print(f"[VIBESHIELD AUDIT] {method} {path} - Status: {status} - Duration: {duration_ms:.3f}ms")
+    """`[VIBESHIELD AUDIT] GET /api/users - Status: 200 - Duration: 12.345ms`"""
+    print(
+        f"[VIBESHIELD AUDIT] {_request_label(method, path)} - Status: {int(status)} - "
+        f"Duration: {format_milliseconds(duration_ms)}ms"
+    )
+
 
 def log_performance_warning(method: str, path: str, duration_ms: float, threshold: float) -> None:
-    """Logs a prominent warning when the performance threshold is breached."""
+    """`[VIBESHIELD PERFORMANCE WARNING] POST /api/checkout - Duration: 600.000ms - Threshold: 500.000ms`"""
     print(
-        f"\n⚠️ [VIBESHIELD PERFORMANCE WARNING] ⚠️\n"
-        f"Route: {method} {path}\n"
-        f"Execution Time: {duration_ms:.3f}ms (exceeds threshold of {threshold}ms)\n"
-        f"Action Recommended: Optimize database queries or enable VibeShield caching.\n"
+        f"[VIBESHIELD PERFORMANCE WARNING] {_request_label(method, path)} - "
+        f"Duration: {format_milliseconds(duration_ms)}ms - Threshold: {format_milliseconds(threshold)}ms"
     )

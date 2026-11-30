@@ -75,13 +75,14 @@ export interface CacheOptions {
 
 export interface ErrorOptions {
   /**
-   * Mask runtime exceptions with a safe error message and custom tracking code (VS-XXXX).
+   * Mask runtime exceptions with a safe error message and a tracking ID (`VS-XXXXXXXX`).
+   * With `false` the client receives the error message, still passed through the stack-trace sanitizer.
    * @default true
    */
   maskErrors?: boolean;
 
   /**
-   * Log full error stack traces with tracking IDs to the server console.
+   * Log the sanitized stack trace and `cause` chain (one line, with the tracking ID) to the server console.
    * @default true
    */
   logErrors?: boolean;
