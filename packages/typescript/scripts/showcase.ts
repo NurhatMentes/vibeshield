@@ -1,5 +1,7 @@
-import { vibeShield, vibeFetch } from '../src/index.js';
-import { globalBudgetTracker } from '../src/core/ai/budget.js';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { vibeShield, vibeFetch, VibeShieldBudgetError } from '../src/index.js';
+import type { VibeFetchOptions } from '../src/index.js';
 import { performance } from 'perf_hooks';
 
 // ==========================================
@@ -302,20 +304,22 @@ async function runVibeBudgeterShowcase() {
   console.log('💸 VIBESHIELD VIBEBUDGETER (FINANCIAL SHIELD) SHOWCASE');
   console.log('=============================================================\n');
 
-  // Reset the global state to ensure clean showcase
-  globalBudgetTracker.resetForTest();
+  // A real loopback server stands in for the paid API, so every "Success" below is a real HTTP round trip
+  // and every "Blocked" is a budget decision. Loopback is reachable only because it is allow-listed.
+  const upstream = createServer((_req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ usage: { total_tokens: 12 } }));
+  });
+  await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const endpoint = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1/chat`;
 
-  // Mock global.fetch just for the showcase simulation
-  const originalFetch = global.fetch;
-  global.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    return new Response(JSON.stringify({ mock: 'data' }));
-  };
-
-  const budgetOptions = {
+  // One options object, reused for every call: the budget is tracked per options object.
+  const fetchOptions: VibeFetchOptions = {
     budget: {
       enabled: true,
       maxDailyRequests: 5 // Hard cutoff at 5 external API calls
-    }
+    },
+    ssrf: { allowHosts: ['127.0.0.1'] }
   };
 
   console.log('Simulating a rapid loop of 10 external AI API calls...');
@@ -323,22 +327,35 @@ async function runVibeBudgeterShowcase() {
 
   let successfulCalls = 0;
   let blockedCalls = 0;
+  let failedCalls = 0;
 
   for (let i = 1; i <= 10; i++) {
     try {
-      await vibeFetch('https://api.openai.com/v1/chat', undefined, budgetOptions);
+      const response = await vibeFetch(endpoint, undefined, fetchOptions);
+      await response.text();
       successfulCalls++;
-      console.log(`[Call ${i}] ✅ Success (Under Budget)`);
+      console.log(`[Call ${i}] ✅ Success (HTTP ${response.status}, under budget)`);
     } catch (e: any) {
-      blockedCalls++;
-      console.log(`[Call ${i}] ❌ Blocked: ${e.message}`);
+      if (e instanceof VibeShieldBudgetError) {
+        blockedCalls++;
+        console.log(`[Call ${i}] ❌ Blocked: ${e.message}`);
+      } else {
+        failedCalls++;
+        console.log(`[Call ${i}] ⚠️ Failed (not a budget block): ${e.message}`);
+      }
     }
   }
 
-  console.log(`\nSummary: ${successfulCalls} calls succeeded, ${blockedCalls} calls blocked.`);
-  
-  // Restore original fetch
-  global.fetch = originalFetch;
+  console.log(`\nSummary: ${successfulCalls} calls succeeded, ${blockedCalls} calls blocked by the budget, ${failedCalls} failed.`);
+
+  // Without the allow-list the same loopback URL never leaves the process.
+  try {
+    await vibeFetch(endpoint);
+  } catch (e: any) {
+    console.log(`SSRF check (default policy): ${e.message}`);
+  }
+
+  await new Promise(resolve => upstream.close(resolve));
   console.log();
 }
 

@@ -9,7 +9,8 @@ from .core.sanitization.sanitizer import (
 )
 from .core.cache.cache import VibeShieldCache, CachedResponse
 from .core.errors.errors import handle_exception
-from .core.network.fetch import vibe_fetch
+from .core.network.fetch import vibe_fetch, VibeShieldFetchError
+from .core.ai.budget import BudgetTracker, create_budget_tracker, global_budget_tracker, VibeShieldBudgetError
 from .core.errors.stack_sanitizer import sanitize_traceback
 from .core.auth.jwt_validator import validate_jwt_secret
 from .core.auth.jwt_security import enforce_jwt_security
@@ -71,6 +72,11 @@ __all__ = [
     "CachedResponse",
     "handle_exception",
     "vibe_fetch",
+    "VibeShieldFetchError",
+    "BudgetTracker",
+    "create_budget_tracker",
+    "global_budget_tracker",
+    "VibeShieldBudgetError",
     "sanitize_traceback",
     "validate_jwt_secret",
     "enforce_jwt_security",
