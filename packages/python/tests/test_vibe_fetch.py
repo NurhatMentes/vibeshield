@@ -160,6 +160,7 @@ class TestSsrfCheck:
     @pytest.mark.parametrize("options", [
         {"budgets": {}}, {"timeoutMs": 5}, {"timeout": 0}, {"timeout": -1}, {"timeout": float("nan")}, {"timeout": float("inf")},
         {"timeout": "5"}, {"timeout": True}, {"ssrf": {"allowHosts": ["127.0.0.1"]}}, {"ssrf": {"allow_hosts": "127.0.0.1"}}, "x", [],
+        {"max_response_bytes": 0}, {"maxResponseBytes": 10}, {"forwardHeadersOnRedirect": ["x"]},
     ])
     async def test_invalid_options_raise(self, first, options):
         with pytest.raises(TypeError):
@@ -244,19 +245,74 @@ class TestRedirects:
         assert first.requests[1]["headers"]["cookie"] == "a=1"
 
     @pytest.mark.asyncio
-    async def test_credentials_are_dropped_when_the_origin_changes(self, first, second):
+    async def test_l2_only_safe_headers_cross_origins(self, first, second):
         first.handler = lambda request: request.reply(307, headers=[("Location", f"{second.origin}/landing")])
+        secrets = {
+            "Authorization": "Bearer t", "Cookie": "a=1", "Proxy-Authorization": "Basic x", "X-Api-Key": "K", "X-Auth-Token": "T",
+            "x-goog-api-key": "G", "api-key": "A", "X-Trace": "internal-id",
+        }
         status, _headers, _body = await vibe_fetch(
             f"{first.origin}/start", LOOPBACK, method="POST", data=b"payload",
-            headers={"Authorization": "Bearer t", "Cookie": "a=1", "Proxy-Authorization": "Basic x", "X-Trace": "keep"},
+            headers={**secrets, "Accept": "application/json", "Accept-Language": "tr", "User-Agent": "demo/1", "Content-Type": "text/plain"},
         )
         assert status == 200
+        # Aynı origin'e giden ilk istek her başlığı taşır.
+        assert first.requests[0]["headers"]["x-api-key"] == "K"
         landed = second.requests[0]
         assert landed["method"] == "POST" and landed["body"] == b"payload"
-        assert "authorization" not in landed["headers"]
-        assert "cookie" not in landed["headers"]
-        assert "proxy-authorization" not in landed["headers"]
-        assert landed["headers"]["x-trace"] == "keep"
+        for name in secrets:
+            assert name.lower() not in landed["headers"], name
+        assert landed["headers"]["accept"] == "application/json"
+        assert landed["headers"]["accept-language"] == "tr"
+        assert landed["headers"]["user-agent"] == "demo/1"
+        assert landed["headers"]["content-type"] == "text/plain"  # gövde yeniden gönderildiği için
+
+    @pytest.mark.asyncio
+    async def test_l2_forward_headers_on_redirect_lets_listed_headers_through(self, first, second):
+        first.handler = lambda request: request.reply(302, headers=[("Location", f"{second.origin}/landing")])
+        options = {"ssrf": {"allow_hosts": ["127.0.0.1"]}, "forward_headers_on_redirect": ["X-Trace", "x-tenant"]}
+        await vibe_fetch(
+            f"{first.origin}/start", options, method="POST", data=b"x",
+            headers={"X-Trace": "t-1", "X-Tenant": "acme", "X-Api-Key": "K", "Content-Type": "text/plain"},
+        )
+        landed = second.requests[0]
+        assert landed["headers"]["x-trace"] == "t-1" and landed["headers"]["x-tenant"] == "acme"
+        assert "x-api-key" not in landed["headers"]
+        # POST 302 ile GET olur; gövde gitmediği için Content-Type da gitmez.
+        assert landed["method"] == "GET" and "content-type" not in landed["headers"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", ["X-Trace", [1], ["bad name"], ["x:y"], [""], 5])
+    async def test_invalid_forward_headers_option_raises(self, first, value):
+        with pytest.raises(TypeError):
+            await vibe_fetch(f"{first.origin}/", {"ssrf": {"allow_hosts": ["127.0.0.1"]}, "forward_headers_on_redirect": value})
+
+    @pytest.mark.asyncio
+    async def test_l5_location_with_spaces_and_non_ascii_is_followed_encoded(self, first):
+        def handler(request):
+            if request.path == "/start":
+                request.send_response(302)
+                # http.server başlıkları latin-1 yazar; UTF-8 baytlarını olduğu gibi geçirmek için elle kodlanır.
+                request.send_header("Location", "/final?q=a b&n=\u00e9".encode("utf-8").decode("latin-1"))
+                request.send_header("Content-Length", "0")
+                request.end_headers()
+            else:
+                request.reply(200, body=b"done")
+
+        first.handler = handler
+        status, _headers, body = await vibe_fetch(f"{first.origin}/start", LOOPBACK)
+        assert (status, body) == (200, b"done")
+        # http.client başlığı latin-1 olarak çözer; her bayt ayrı ayrı yüzde kodlanır.
+        assert first.requests[1]["path"] in ("/final?q=a%20b&n=%C3%A9", "/final?q=a%20b&n=%C3%83%C2%A9")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("location,code", [("/a\tb", "control_characters"), ("/a\\b", "backslash"), ("http://127.0.0.1\\@evil.example/", "backslash")])
+    async def test_l5_control_characters_and_backslashes_in_location_stay_rejected(self, first, location, code):
+        first.handler = lambda request: request.reply(302, headers=[("Location", location)])
+        with pytest.raises(VibeShieldSSRFError) as exc_info:
+            await vibe_fetch(f"{first.origin}/start", LOOPBACK)
+        assert exc_info.value.code == code
+        assert len(first.requests) == 1
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("location", [
@@ -366,31 +422,159 @@ class TestTimeout:
         assert time.monotonic() - started < 3
 
     @pytest.mark.asyncio
-    async def test_worker_thread_ends_with_the_deadline(self, first, monkeypatch):
+    async def test_worker_thread_ends_with_the_deadline(self, first):
         # P-42: eskiden iptal edilen çağrının iş parçacığı asılı sunucuda süresiz bekliyordu.
         release = threading.Event()
         first.handler = lambda request: release.wait(5)
-        finished = threading.Event()
-        real_exchange = fetch_module._exchange
-
-        def tracked(*args, **kwargs):
-            try:
-                return real_exchange(*args, **kwargs)
-            finally:
-                finished.set()
-
-        monkeypatch.setattr(fetch_module, "_exchange", tracked)
         with pytest.raises(VibeShieldFetchError):
             await vibe_fetch(f"{first.origin}/hang", LOOPBACK, timeout=0.2)
-        ended = await asyncio.to_thread(finished.wait, 2)
+        await asyncio.sleep(0.3)
         release.set()
-        assert ended is True
+        assert fetch_module.active_request_count() == 0
+
+    @pytest.mark.asyncio
+    async def test_h1_slow_drip_headers_cannot_exhaust_the_worker_pool(self, first):
+        # Durum satırından sonra 0,3 saniyede bir tek başlık baytı gönderen sunucu: her recv "başarılı",
+        # yanıt ise hiç bitmez.
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(128)
+        open_connections = []
+        stop = threading.Event()
+
+        def drip(connection):
+            open_connections.append(connection)
+            try:
+                connection.recv(4096)
+                connection.sendall(b"HTTP/1.1 200 OK\r\nX-A: ")
+                while not stop.wait(0.3):
+                    connection.sendall(b"a")
+            except OSError:
+                pass
+            finally:
+                open_connections.remove(connection)
+                connection.close()
+
+        def accept():
+            while True:
+                try:
+                    connection, _address = listener.accept()
+                except OSError:
+                    return
+                threading.Thread(target=drip, args=(connection,), daemon=True).start()
+
+        threading.Thread(target=accept, daemon=True).start()
+        slow_url = f"http://127.0.0.1:{listener.getsockname()[1]}/"
+        try:
+            started = time.monotonic()
+            results = await asyncio.gather(*(vibe_fetch(slow_url, LOOPBACK, timeout=1) for _ in range(40)), return_exceptions=True)
+            assert all(isinstance(result, VibeShieldFetchError) and result.code == "timeout" for result in results)
+            assert time.monotonic() - started < 4
+            # Süre dolduktan kısa süre sonra hiçbir iş parçacığı meşgul değil ve bağlantılar kapanmış.
+            await asyncio.sleep(1.0)
+            assert fetch_module.active_request_count() == 0
+            assert open_connections == []
+            # Sağlıklı sunucuya çağrı hemen çalışır.
+            status, _headers, body = await vibe_fetch(f"{first.origin}/ok", LOOPBACK, timeout=3)
+            assert (status, body) == (200, b"ok")
+            # Uygulamanın varsayılan yürütücüsü hiç kullanılmadı; kütüphanenin havuzu sınırlı.
+            names = [thread.name for thread in threading.enumerate()]
+            assert not any(name.startswith("asyncio_") for name in names)
+            assert len([name for name in names if name.startswith("vibeshield-fetch")]) <= fetch_module.MAX_WORKERS
+        finally:
+            stop.set()
+            listener.close()
+
+    def test_h1_event_loop_shutdown_does_not_wait_for_a_stuck_upstream(self, first):
+        release = threading.Event()
+        first.handler = lambda request: release.wait(10)
+
+        async def call():
+            with pytest.raises(VibeShieldFetchError):
+                await vibe_fetch(f"{first.origin}/hang", LOOPBACK, timeout=0.3)
+
+        started = time.monotonic()
+        asyncio.run(call())
+        release.set()
+        assert time.monotonic() - started < 3
 
     def test_default_timeout_is_thirty_seconds(self):
         assert fetch_module.DEFAULT_TIMEOUT == 30.0
-        assert fetch_module._parse_options(None, None)[2] == 30.0
-        assert fetch_module._parse_options({"timeout": 5}, None)[2] == 5.0
-        assert fetch_module._parse_options({"timeout": 5}, 2)[2] == 2.0
+        assert fetch_module._Plan(None, None, None).timeout == 30.0
+        assert fetch_module._Plan({"timeout": 5}, None, None).timeout == 5.0
+        assert fetch_module._Plan({"timeout": 5}, 2, None).timeout == 2.0
+
+
+class TestResponseSize:
+    """L8: the body is buffered, so its size is capped."""
+
+    @pytest.mark.asyncio
+    async def test_body_over_the_limit_with_content_length_is_refused_before_reading(self, first):
+        first.handler = lambda request: request.reply(200, body=b"x" * 5000)
+        with pytest.raises(VibeShieldFetchError) as exc_info:
+            await vibe_fetch(f"{first.origin}/big", LOOPBACK, max_response_bytes=4999)
+        assert exc_info.value.code == "response_too_large"
+        status, _headers, body = await vibe_fetch(f"{first.origin}/big", LOOPBACK, max_response_bytes=5000)
+        assert status == 200 and len(body) == 5000
+
+    @pytest.mark.asyncio
+    async def test_body_without_content_length_stops_at_the_limit(self, first):
+        sent = []
+
+        def endless(request):
+            request.send_response(200)
+            request.send_header("Connection", "close")
+            request.end_headers()
+            try:
+                for _ in range(2000):
+                    request.wfile.write(b"x" * 65536)
+                    sent.append(65536)
+            except OSError:
+                pass
+
+        first.handler = endless
+        with pytest.raises(VibeShieldFetchError) as exc_info:
+            await vibe_fetch(f"{first.origin}/endless", {"ssrf": {"allow_hosts": ["127.0.0.1"]}, "max_response_bytes": 1024 * 1024})
+        assert exc_info.value.code == "response_too_large"
+        await asyncio.sleep(0.2)
+        # Sunucu 130 MB göndermeye hazırdı; bağlantı sınırın hemen ardından kapatıldı.
+        assert sum(sent) < 16 * 1024 * 1024
+
+    def test_default_and_validation(self):
+        assert fetch_module.DEFAULT_MAX_RESPONSE_BYTES == 50 * 1024 * 1024
+        assert fetch_module._Plan(None, None, None).max_response_bytes == 50 * 1024 * 1024
+        for value in (0, -1, 1.5, "10", True):
+            with pytest.raises(TypeError):
+                fetch_module._Plan({"max_response_bytes": value}, None, None)
+
+
+class TestRequestCounting:
+    """L4: what counts as a request for the budget."""
+
+    @pytest.mark.asyncio
+    async def test_connection_refused_does_not_use_the_request_limit(self, first):
+        from vibeshield.core.ai.budget import create_budget_tracker
+
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        closed_port = probe.getsockname()[1]
+        probe.close()
+        budget = {"enabled": True, "max_daily_requests": 2}
+        tracker = create_budget_tracker(budget)
+        options = {"ssrf": {"allow_hosts": ["127.0.0.1"]}, "budget": {**budget, "tracker": tracker}}
+        for _ in range(5):
+            with pytest.raises(VibeShieldFetchError) as exc_info:
+                await vibe_fetch(f"http://127.0.0.1:{closed_port}/", options)
+            assert exc_info.value.code == "request_failed"
+        assert tracker.get_requests() == 0
+        # Bağlantı kurulduktan sonra başarısız olan çağrı (sunucu yanıt vermeden kapatır) sayılır.
+        first.handler = lambda request: request.connection.close()
+        with pytest.raises(VibeShieldFetchError):
+            await vibe_fetch(f"{first.origin}/reset", options)
+        assert tracker.get_requests() == 1
+        first.handler = lambda request: request.reply(500, body=b"boom")
+        await vibe_fetch(f"{first.origin}/error", options)
+        assert tracker.get_requests() == 2
 
 
 def _self_signed(hostname, directory):

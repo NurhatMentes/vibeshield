@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { vibeShield, vibeFetch, VibeShieldBudgetError } from '../src/index.js';
+import { vibeShield, vibeFetch, createBudgetTracker, VibeShieldBudgetError } from '../src/index.js';
 import type { VibeFetchOptions } from '../src/index.js';
 import { performance } from 'perf_hooks';
 
@@ -310,12 +310,11 @@ async function runVibeBudgeterShowcase() {
   await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
   const endpoint = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1/chat`;
 
-  // One options object, reused for every call: the budget is tracked per options object.
+  // The showcase gets its own tracker so that running it again starts from zero. Without `tracker`,
+  // budgets are found by `name` (or by their limit values) and keep counting for the whole process.
+  const budget = { enabled: true, maxDailyRequests: 5 }; // Hard cutoff at 5 external API calls
   const fetchOptions: VibeFetchOptions = {
-    budget: {
-      enabled: true,
-      maxDailyRequests: 5 // Hard cutoff at 5 external API calls
-    },
+    budget: { ...budget, tracker: createBudgetTracker(budget) },
     ssrf: { allowHosts: ['127.0.0.1'] }
   };
 

@@ -19,6 +19,7 @@ from vibeshield.core.ai.budget import (
     create_budget_tracker,
     extract_token_usage,
     global_budget_tracker,
+    reset_budget_registry,
     tracker_for_options,
     validate_budget_options,
 )
@@ -31,6 +32,9 @@ class Upstream:
 
     def __init__(self):
         self.calls = 0
+        self.in_flight = 0
+        self.max_in_flight = 0
+        self.status = 200
         self.delay = 0.0
         self.respond = lambda: ("application/json", b'{"ok": true}')
         self._lock = threading.Lock()
@@ -40,10 +44,17 @@ class Upstream:
             def do_GET(self):
                 with owner._lock:
                     owner.calls += 1
-                if owner.delay:
-                    threading.Event().wait(owner.delay)
-                content_type, body = owner.respond()
-                self.send_response(200)
+                    owner.in_flight += 1
+                    owner.max_in_flight = max(owner.max_in_flight, owner.in_flight)
+                try:
+                    if owner.delay:
+                        threading.Event().wait(owner.delay)
+                    content_type, body = owner.respond()
+                    status = owner.status
+                finally:
+                    with owner._lock:
+                        owner.in_flight -= 1
+                self.send_response(status)
                 if content_type:
                     self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
@@ -78,8 +89,10 @@ def upstream():
 @pytest.fixture(autouse=True)
 def reset_budget_state():
     global_budget_tracker.reset()
+    reset_budget_registry()
     yield
     global_budget_tracker.reset()
+    reset_budget_registry()
 
 
 def with_budget(budget):
@@ -330,20 +343,219 @@ async def test_different_option_dicts_never_consume_each_others_quota(upstream):
     assert global_budget_tracker.get_requests() == 0
 
 
-def test_implicit_tracker_is_bound_to_the_dict_identity_and_the_registry_is_bounded(monkeypatch):
-    first = {"enabled": True, "max_daily_requests": 1}
-    equal_but_distinct = {"enabled": True, "max_daily_requests": 1}
-    assert tracker_for_options(first) is tracker_for_options(first)
-    assert tracker_for_options(first) is not tracker_for_options(equal_but_distinct)
-    explicit = create_budget_tracker(first)
-    assert tracker_for_options({**first, "tracker": explicit}) is explicit
+def test_m3_implicit_tracker_is_found_by_name_or_limit_values():
+    limits = {"enabled": True, "max_daily_requests": 1}
+    assert tracker_for_options(limits) is tracker_for_options({"enabled": True, "max_daily_requests": 1})
+    assert tracker_for_options(limits) is tracker_for_options({"enabled": True, "maxDailyRequests": 1.0})
+    assert tracker_for_options(limits) is not tracker_for_options({"enabled": True, "max_daily_requests": 2})
+    assert tracker_for_options(limits) is not tracker_for_options({"enabled": True, "max_daily_requests": 1, "daily_dollar_limit": 1, "estimated_cost_per_token": 1})
+    # Aynı limitler, farklı adlar: ayrı bütçeler. Aynı ad: limit yazımı ne olursa olsun tek bütçe.
+    search = tracker_for_options({**limits, "name": "search"})
+    assert search is not tracker_for_options({**limits, "name": "chat"})
+    assert search is not tracker_for_options(limits)
+    assert search is tracker_for_options({"enabled": True, "name": "search", "max_daily_requests": 50})
+    explicit = create_budget_tracker(limits)
+    assert tracker_for_options({**limits, "tracker": explicit}) is explicit
+    for name in ("", "x" * 201, 5, ["a"]):
+        with pytest.raises(ValueError):
+            tracker_for_options({**limits, "name": name})
 
-    monkeypatch.setattr(budget_module, "MAX_IMPLICIT_TRACKERS", 8)
-    kept = tracker_for_options(first)
-    for _ in range(50):
-        tracker_for_options({"enabled": True})
-        assert tracker_for_options(first) is kept  # kullanılan sözlük listeden düşmez
-    assert len(budget_module._implicit_trackers) <= 8
+
+@pytest.mark.asyncio
+async def test_m3_inline_budget_literal_is_enforced_across_calls(upstream):
+    for _ in range(20):
+        try:
+            # Her çağrıda yeni bir sözlük: en doğal yazım.
+            await vibe_fetch(upstream.url, {"budget": {"enabled": True, "max_daily_requests": 2}, "ssrf": {"allow_hosts": ["127.0.0.1"]}})
+        except VibeShieldBudgetError:
+            pass
+    assert upstream.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_m3_other_budgets_never_reset_a_live_one_and_the_registry_is_capped(upstream):
+    live = lambda: with_budget({"enabled": True, "max_daily_requests": 3, "name": "live"})
+    for _ in range(3):
+        await vibe_fetch(upstream.url, live())
+    with pytest.raises(VibeShieldBudgetError):
+        await vibe_fetch(upstream.url, live())
+    for index in range(budget_module.MAX_IMPLICIT_BUDGETS - 1):
+        tracker_for_options({"enabled": True, "name": f"other-{index}"})
+    # 1.024 başka bütçe: canlı bütçe sıfırlanmadı.
+    with pytest.raises(VibeShieldBudgetError):
+        await vibe_fetch(upstream.url, live())
+    assert upstream.calls == 3
+    # Sınırın ötesinde yeni bütçe sessizce birini düşürmez; açık bir hata verir.
+    with pytest.raises(ValueError, match="distinct budgets"):
+        tracker_for_options({"enabled": True, "name": "one-too-many"})
+    with pytest.raises(ValueError, match="distinct budgets"):
+        await vibe_fetch(upstream.url, with_budget({"enabled": True, "max_daily_requests": 77}))
+    assert tracker_for_options({"enabled": True, "name": "live"}).get_requests() == 3
+    # Açık izleyici kayıt defterine girmez.
+    tracker_for_options({"enabled": True, "name": "explicit", "tracker": create_budget_tracker({"enabled": True})})
+
+
+def test_m4_out_of_range_numbers_are_unusable_not_a_crash():
+    huge = 10 ** 400
+    assert extract_token_usage({"usage": {"total_tokens": huge}}) is None
+    assert extract_token_usage({"usage": {"input_tokens": huge, "output_tokens": 1}}) == 1
+    assert extract_token_usage({"usageMetadata": {"totalTokenCount": huge}}) is None
+    assert extract_token_usage({"usage": {"input_tokens": 1.7e308, "output_tokens": 1.7e308}}) is None
+    tracker = create_budget_tracker({"enabled": True, "daily_dollar_limit": 10, "estimated_cost_per_token": 1})
+    for tokens in (huge, 1.7e308 * 10, 10 ** 308 * 10):
+        with pytest.raises(ValueError):
+            tracker.record_usage(tokens)
+    with pytest.raises(ValueError):
+        create_budget_tracker({"enabled": True, "daily_dollar_limit": 1, "estimated_cost_per_token": 1e300}).record_usage(1e300)
+    assert tracker.get_cost() == 0
+    for options in (
+        {"enabled": True, "max_daily_requests": huge},
+        {"enabled": True, "daily_dollar_limit": huge, "estimated_cost_per_token": 1},
+        {"enabled": True, "daily_dollar_limit": 1, "estimated_cost_per_token": huge},
+    ):
+        with pytest.raises(ValueError):
+            validate_budget_options(options)
+        with pytest.raises(ValueError):
+            BudgetTracker(options)
+
+
+@pytest.mark.asyncio
+async def test_m4_a_response_with_a_401_digit_token_count_is_returned_and_ignored(upstream):
+    body = b'{"usage":{"total_tokens":1' + b"0" * 400 + b"}}"
+    upstream.respond = lambda: ("application/json", body)
+    budget = {"enabled": True, "daily_dollar_limit": 100, "estimated_cost_per_token": 0.001}
+    tracker = create_budget_tracker(budget)
+    status, _headers, received = await vibe_fetch(upstream.url, with_budget({**budget, "tracker": tracker}))
+    assert status == 200 and received == body
+    assert tracker.get_cost() == 0
+    # Python'un tamsayı metni sınırını (4300 hane) aşan gövde de aynı şekilde yok sayılır.
+    upstream.respond = lambda: ("application/json", b'{"usage":{"total_tokens":1' + b"0" * 5000 + b"}}")
+    status, _headers, _received = await vibe_fetch(upstream.url, with_budget({**budget, "tracker": tracker}))
+    assert status == 200 and tracker.get_cost() == 0
+
+
+def _dollar_budget(limit, **extra):
+    budget = {"enabled": True, "daily_dollar_limit": limit, "estimated_cost_per_token": 0.001, **extra}
+    tracker = create_budget_tracker(budget)
+    return tracker, with_budget({**budget, "tracker": tracker})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_call", ["error-500", "no-usage", "non-json", "refused"])
+async def test_h2_a_call_with_unknown_usage_does_not_open_the_dollar_gate(upstream, first_call):
+    tracker, options = _dollar_budget(1)
+    if first_call == "refused":
+        import socket
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        with pytest.raises(Exception):
+            await vibe_fetch(f"http://127.0.0.1:{port}/", options)
+    else:
+        upstream.status = 500 if first_call == "error-500" else 200
+        upstream.respond = {
+            "error-500": lambda: ("text/plain", b"boom"),
+            "no-usage": lambda: ("application/json", b'{"ok": true}'),
+            "non-json": lambda: ("text/event-stream", b"data: {}\n\n"),
+        }[first_call]
+        await vibe_fetch(upstream.url, options)
+    upstream.calls = 0
+    upstream.status = 200
+    upstream.delay = 0.01
+    upstream.json({"usage": {"total_tokens": 1000}})  # 1 $ per call
+    results = await asyncio.gather(*(vibe_fetch(upstream.url, options) for _ in range(60)), return_exceptions=True)
+    assert len([result for result in results if not isinstance(result, Exception)]) == 1
+    assert upstream.calls == 1
+    assert upstream.max_in_flight == 1
+    assert tracker.get_cost() == pytest.approx(1)
+
+
+@pytest.mark.asyncio
+async def test_h2_calls_run_one_at_a_time_until_a_call_with_real_usage_has_settled(upstream):
+    tracker, options = _dollar_budget(100)
+    upstream.delay = 0.02
+    upstream.respond = lambda: ("text/plain", b"no usage here")
+    await asyncio.gather(*(vibe_fetch(upstream.url, options) for _ in range(6)))
+    assert upstream.max_in_flight == 1
+    # Gerçek kullanım görüldükten sonra eşzamanlılık açılır.
+    upstream.json({"usage": {"total_tokens": 1000}})
+    await vibe_fetch(upstream.url, options)
+    upstream.max_in_flight = 0
+    await asyncio.gather(*(vibe_fetch(upstream.url, options) for _ in range(10)))
+    assert upstream.max_in_flight > 1
+    assert tracker.get_cost() == pytest.approx(11)
+
+
+@pytest.mark.asyncio
+async def test_h2_in_flight_calls_never_exceed_remaining_budget_over_highest_cost_seen(upstream):
+    # Limit 10 $, çağrı başına 2 $: en fazla ceil(kalan / 2) çağrı aynı anda uçuşta olabilir.
+    tracker, options = _dollar_budget(10)
+    upstream.delay = 0.03
+    upstream.json({"usage": {"total_tokens": 2000}})
+    await vibe_fetch(upstream.url, options)  # maliyet öğrenildi: 2 $, kalan 8 $
+    upstream.max_in_flight = 0
+    results = await asyncio.gather(*(vibe_fetch(upstream.url, options) for _ in range(50)), return_exceptions=True)
+    assert upstream.max_in_flight <= 4
+    assert len([result for result in results if not isinstance(result, Exception)]) == 4
+    assert upstream.calls == 5
+    assert tracker.get_cost() == pytest.approx(10)
+
+
+@pytest.mark.asyncio
+async def test_h2_a_cheap_first_call_bounds_later_calls_by_the_highest_cost_seen(upstream):
+    # İlk çağrı 0,001 $; sonrakiler 1 $. Tahmin görülen en yüksek maliyettir ve yükseldikçe kapı daralır:
+    # README'deki sınır "uçuştaki çağrı sayısı <= ceil(kalan / görülen en yüksek maliyet)".
+    tracker, options = _dollar_budget(3)
+    upstream.json({"usage": {"total_tokens": 1}})
+    await vibe_fetch(upstream.url, options)
+    upstream.json({"usage": {"total_tokens": 1000}})
+    await vibe_fetch(upstream.url, options)  # artık görülen en yüksek maliyet 1 $
+    upstream.calls = 0
+    upstream.max_in_flight = 0
+    upstream.delay = 0.03
+    results = await asyncio.gather(*(vibe_fetch(upstream.url, options) for _ in range(40)), return_exceptions=True)
+    assert upstream.max_in_flight <= 2
+    assert upstream.calls == 2
+    assert len([result for result in results if isinstance(result, VibeShieldBudgetError)]) == 38
+    assert tracker.get_cost() == pytest.approx(3.001)
+
+
+@pytest.mark.asyncio
+async def test_l3_estimate_is_capped_at_the_limit_and_cleared_on_day_rollover(upstream):
+    clock = {"now": datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)}
+    budget = {"enabled": True, "daily_dollar_limit": 1, "estimated_cost_per_token": 0.001}
+    tracker = create_budget_tracker(budget, now=lambda: clock["now"])
+    options = with_budget({**budget, "tracker": tracker})
+    upstream.json({"usage": {"total_tokens": 2000}})  # 2 $: limitin iki katı
+    await vibe_fetch(upstream.url, options)
+    assert tracker._cost_estimate == 1  # limitle sınırlı
+    with pytest.raises(VibeShieldBudgetError):
+        await vibe_fetch(upstream.url, options)
+
+    # Ertesi gün: dünün pahalı çağrısı bugünü tek sıraya mahkûm etmez.
+    clock["now"] = datetime(2026, 1, 2, 0, 0, 1, tzinfo=timezone.utc)
+    assert tracker.get_cost() == 0
+    assert tracker._cost_estimate is None
+    upstream.json({"usage": {"total_tokens": 10}})  # 0,01 $
+    await vibe_fetch(upstream.url, options)
+    upstream.delay = 0.03
+    upstream.max_in_flight = 0
+    results = await asyncio.gather(*(vibe_fetch(upstream.url, options, timeout=5) for _ in range(20)), return_exceptions=True)
+    assert all(not isinstance(result, Exception) for result in results)
+    assert upstream.max_in_flight > 1
+
+
+def test_a_free_price_never_makes_calls_wait():
+    async def scenario():
+        tracker = create_budget_tracker({"enabled": True, "daily_dollar_limit": 1, "estimated_cost_per_token": 0})
+        first = await tracker.acquire()
+        second = await asyncio.wait_for(tracker.acquire(), 1)
+        first.settle(5)
+        second.settle()
+        assert tracker.get_cost() == 0
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.asyncio
@@ -464,7 +676,7 @@ async def test_record_usage_covers_streaming_responses(upstream):
     options = with_budget({**budget, "tracker": tracker})
     upstream.respond = lambda: ("text/event-stream", b"data: {}\n\n")
     await vibe_fetch(upstream.url, options)
-    tracker.record_usage(2)  # akış bittiğinde çağıranın bildirdiği kullanım
+    tracker.record_usage(2)  # usage reported by the caller once the stream has ended
     with pytest.raises(VibeShieldBudgetError):
         await vibe_fetch(upstream.url, options)
     assert upstream.calls == 1

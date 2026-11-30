@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
-  BudgetTracker, createBudgetTracker, extractTokenUsage, globalBudgetTracker, validateBudgetOptions, VibeShieldBudgetError,
+  BudgetTracker, createBudgetTracker, extractTokenUsage, globalBudgetTracker, MAX_IMPLICIT_BUDGETS, resetBudgetRegistry, trackerForOptions,
+  validateBudgetOptions, VibeShieldBudgetError,
 } from '../src/core/ai/budget.js';
 import { vibeFetch, MAX_USAGE_BODY_BYTES } from '../src/core/network/fetch.js';
 import type { BudgetOptions, VibeFetchOptions } from '../src/types/index.js';
@@ -28,6 +29,7 @@ describe('VibeBudgeter (Financial Circuit Breaker)', () => {
     vi.stubGlobal('fetch', fetchMock);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     globalBudgetTracker.reset();
+    resetBudgetRegistry();
   });
 
   afterEach(() => {
@@ -142,6 +144,9 @@ describe('VibeBudgeter (Financial Circuit Breaker)', () => {
       ['unknown key', { enabled: true, maxDailyRequest: 5 }],
       ['snake_case key', { enabled: true, max_daily_requests: 5 }],
       ['wrong tracker', { enabled: true, tracker: {} }],
+      ['empty name', { enabled: true, name: '' }],
+      ['over-long name', { enabled: true, name: 'x'.repeat(201) }],
+      ['non-string name', { enabled: true, name: 5 }],
       ['not an object', 'budget'],
       ['null', null],
     ])('rejects %s', async (_name, budget) => {
@@ -180,6 +185,10 @@ describe('VibeBudgeter (Financial Circuit Breaker)', () => {
       ['null body', null, null],
     ])('%s', (_name, body, expected) => {
       expect(extractTokenUsage(body)).toBe(expected);
+    });
+
+    it('ignores a sum that overflows', () => {
+      expect(extractTokenUsage({ usage: { input_tokens: 1.7e308, output_tokens: 1.7e308 } })).toBeNull();
     });
 
     it('ignores non-finite numbers', () => {
@@ -235,6 +244,45 @@ describe('VibeBudgeter (Financial Circuit Breaker)', () => {
       expect(fetchMock).toHaveBeenCalledTimes(9);
       // Süreç geneli izleyici, açıkça verilmedikçe kullanılmaz.
       expect(globalBudgetTracker.getRequests()).toBe(0);
+    });
+
+    it('M3: an inline budget literal is enforced across calls', async () => {
+      for (let i = 0; i < 20; i++) {
+        // Her çağrıda yeni bir nesne: en doğal yazım.
+        await vibeFetch('https://api.test/', undefined, { budget: { enabled: true, maxDailyRequests: 2 }, ssrf: { lookup: async () => ['93.184.216.34'] } }).catch(error => {
+          expect(error).toBeInstanceOf(VibeShieldBudgetError);
+        });
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('M3: the implicit tracker is found by name, otherwise by limit values', () => {
+      const limits = { enabled: true, maxDailyRequests: 1 };
+      expect(trackerForOptions(limits)).toBe(trackerForOptions({ enabled: true, maxDailyRequests: 1 }));
+      expect(trackerForOptions(limits)).not.toBe(trackerForOptions({ enabled: true, maxDailyRequests: 2 }));
+      expect(trackerForOptions(limits)).not.toBe(trackerForOptions({ enabled: true, maxDailyRequests: 1, dailyDollarLimit: 1, estimatedCostPerToken: 1 }));
+      // Aynı limitler, farklı adlar: ayrı bütçeler. Aynı ad: tek bütçe.
+      const search = trackerForOptions({ ...limits, name: 'search' });
+      expect(search).not.toBe(trackerForOptions({ ...limits, name: 'chat' }));
+      expect(search).not.toBe(trackerForOptions(limits));
+      expect(search).toBe(trackerForOptions({ enabled: true, name: 'search', maxDailyRequests: 50 }));
+      const explicit = createBudgetTracker(limits);
+      expect(trackerForOptions({ ...limits, tracker: explicit })).toBe(explicit);
+    });
+
+    it('M3: other budgets never reset a live one and the registry is capped', async () => {
+      const live = (): VibeFetchOptions => withBudget({ enabled: true, maxDailyRequests: 3, name: 'live' });
+      for (let i = 0; i < 3; i++) await vibeFetch('https://api.test/', undefined, live());
+      await expect(vibeFetch('https://api.test/', undefined, live())).rejects.toBeInstanceOf(VibeShieldBudgetError);
+      for (let i = 0; i < MAX_IMPLICIT_BUDGETS - 1; i++) trackerForOptions({ enabled: true, name: `other-${i}` });
+      // 1.024 başka bütçe: canlı bütçe sıfırlanmadı.
+      await expect(vibeFetch('https://api.test/', undefined, live())).rejects.toBeInstanceOf(VibeShieldBudgetError);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      // Sınırın ötesinde yeni bütçe sessizce birini düşürmez; açık bir hata verir.
+      expect(() => trackerForOptions({ enabled: true, name: 'one-too-many' })).toThrow(RangeError);
+      await expect(vibeFetch('https://api.test/', undefined, withBudget({ enabled: true, maxDailyRequests: 77 }))).rejects.toThrow(/distinct budgets/);
+      // Açık izleyici kayıt defterine girmez.
+      expect(() => trackerForOptions({ enabled: true, name: 'explicit', tracker: createBudgetTracker({ enabled: true }) })).not.toThrow();
     });
 
     it('the same options object keeps its budget; a shared tracker spans objects', async () => {
@@ -309,6 +357,127 @@ describe('VibeBudgeter (Financial Circuit Breaker)', () => {
       gates[2].resolve(jsonResponse({ usage: { total_tokens: 1 } }));
       await Promise.all([second, third]);
       expect(tracker.getCost()).toBe(3);
+    });
+
+    describe('dollar gate (H2, L3)', () => {
+      /** Upstream that records how many calls are in flight; `respond` builds each response. */
+      const upstream = (respond: () => Response, delayMs = 5) => {
+        const state = { calls: 0, inFlight: 0, maxInFlight: 0, respond };
+        fetchMock.mockImplementation(async () => {
+          state.calls++;
+          state.inFlight++;
+          state.maxInFlight = Math.max(state.maxInFlight, state.inFlight);
+          await new Promise(resolve => setTimeout(resolve, delayMs));
+          state.inFlight--;
+          return state.respond();
+        });
+        return state;
+      };
+      const dollars = (limit: number, now?: () => number) => {
+        const budget = { enabled: true, dailyDollarLimit: limit, estimatedCostPerToken: 0.001 };
+        const tracker = now ? new BudgetTracker({ options: budget, now }) : createBudgetTracker(budget);
+        return { tracker, options: withBudget({ ...budget, tracker }) };
+      };
+      const usage = (tokens: number) => (): Response => jsonResponse({ usage: { total_tokens: tokens } });
+      const fulfilled = (results: PromiseSettledResult<unknown>[]): number => results.filter(result => result.status === 'fulfilled').length;
+
+      it.each<[string, () => Response | never]>([
+        ['an error response', () => new Response('boom', { status: 500, headers: { 'content-type': 'text/plain' } })],
+        ['a JSON body without usage', () => jsonResponse({ ok: true })],
+        ['a stream', () => new Response('data: {}\n\n', { headers: { 'content-type': 'text/event-stream' } })],
+        ['a connection reset', () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); }],
+        ['a refused connection', () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); }],
+      ])('a call with unknown usage (%s) does not open the gate', async (_name, first) => {
+        const { tracker, options } = dollars(1);
+        const state = upstream(first, 1);
+        await vibeFetch('https://api.test/', undefined, options).catch(() => undefined);
+        state.calls = 0;
+        state.maxInFlight = 0;
+        state.respond = usage(1000); // 1 $ per call
+        const results = await Promise.allSettled(Array.from({ length: 200 }, () => vibeFetch('https://api.test/', undefined, options)));
+        expect(fulfilled(results)).toBe(1);
+        expect(state.calls).toBe(1);
+        expect(state.maxInFlight).toBe(1);
+        expect(tracker.getCost()).toBeCloseTo(1, 9);
+      });
+
+      it('runs one call at a time until a call with real usage has settled', async () => {
+        const { tracker, options } = dollars(100);
+        const state = upstream(() => new Response('no usage here'), 3);
+        await Promise.all(Array.from({ length: 6 }, () => vibeFetch('https://api.test/', undefined, options)));
+        expect(state.maxInFlight).toBe(1);
+        state.respond = usage(1000);
+        await vibeFetch('https://api.test/', undefined, options);
+        state.maxInFlight = 0;
+        await Promise.all(Array.from({ length: 10 }, () => vibeFetch('https://api.test/', undefined, options)));
+        expect(state.maxInFlight).toBeGreaterThan(1);
+        expect(tracker.getCost()).toBeCloseTo(11, 9);
+      });
+
+      it('keeps the calls in flight within ceil(remaining / highest cost seen)', async () => {
+        // Limit 10 $, çağrı başına 2 $: maliyet öğrenildikten sonra kalan 8 $ ile en fazla 4 çağrı uçuşta olabilir.
+        const { tracker, options } = dollars(10);
+        const state = upstream(usage(2000), 10);
+        await vibeFetch('https://api.test/', undefined, options);
+        state.maxInFlight = 0;
+        const results = await Promise.allSettled(Array.from({ length: 50 }, () => vibeFetch('https://api.test/', undefined, options)));
+        expect(state.maxInFlight).toBeLessThanOrEqual(4);
+        expect(fulfilled(results)).toBe(4);
+        expect(state.calls).toBe(5);
+        expect(tracker.getCost()).toBeCloseTo(10, 9);
+      });
+
+      it('a cheap first call bounds later calls by the highest cost seen', async () => {
+        const { tracker, options } = dollars(3);
+        const state = upstream(usage(1), 1);
+        await vibeFetch('https://api.test/', undefined, options);
+        state.respond = usage(1000);
+        await vibeFetch('https://api.test/', undefined, options); // görülen en yüksek maliyet artık 1 $
+        state.calls = 0;
+        state.maxInFlight = 0;
+        const results = await Promise.allSettled(Array.from({ length: 40 }, () => vibeFetch('https://api.test/', undefined, options)));
+        expect(state.maxInFlight).toBeLessThanOrEqual(2);
+        expect(state.calls).toBe(2);
+        expect(fulfilled(results)).toBe(2);
+        expect(tracker.getCost()).toBeCloseTo(3.001, 9);
+      });
+
+      it('L3: the estimate is capped at the limit and cleared on day rollover', async () => {
+        let now = Date.UTC(2026, 0, 1, 12);
+        const { tracker, options } = dollars(1, () => now);
+        const state = upstream(usage(2000), 1); // 2 $: limitin iki katı
+        await vibeFetch('https://api.test/', undefined, options);
+        expect((tracker as unknown as { costEstimate: number }).costEstimate).toBe(1);
+        await expect(vibeFetch('https://api.test/', undefined, options)).rejects.toBeInstanceOf(VibeShieldBudgetError);
+
+        // Ertesi gün: dünün pahalı çağrısı bugünü tek sıraya mahkûm etmez.
+        now = Date.UTC(2026, 0, 2, 0, 0, 1);
+        expect(tracker.getCost()).toBe(0);
+        expect((tracker as unknown as { costEstimate?: number }).costEstimate).toBeUndefined();
+        state.respond = usage(10);
+        await vibeFetch('https://api.test/', undefined, options);
+        state.maxInFlight = 0;
+        const results = await Promise.allSettled(Array.from({ length: 20 }, () => vibeFetch('https://api.test/', undefined, options)));
+        expect(fulfilled(results)).toBe(20);
+        expect(state.maxInFlight).toBeGreaterThan(1);
+      });
+
+      it('a free price never makes calls wait', async () => {
+        const tracker = createBudgetTracker({ enabled: true, dailyDollarLimit: 1, estimatedCostPerToken: 0 });
+        const first = await tracker.acquire();
+        const second = await tracker.acquire();
+        first.settle(5);
+        second.settle();
+        expect(tracker.getCost()).toBe(0);
+      });
+
+      it('a cost that overflows is ignored instead of poisoning the spend', async () => {
+        const tracker = createBudgetTracker({ enabled: true, dailyDollarLimit: 10, estimatedCostPerToken: 1e300 });
+        expect(() => tracker.recordUsage(1e300)).toThrow(TypeError);
+        const reservation = await tracker.acquire();
+        reservation.settle(1e300);
+        expect(tracker.getCost()).toBe(0);
+      });
     });
 
     it('counts Anthropic, OpenAI and Gemini usage shapes (FETCH-1, B-03)', async () => {
@@ -406,8 +575,14 @@ describe('VibeBudgeter (Financial Circuit Breaker)', () => {
       const failingDns = { budget: { ...budget, tracker }, ssrf: { lookup: async () => { throw new Error('ENOTFOUND'); } } };
       await expect(vibeFetch('https://api.test/', undefined, failingDns)).rejects.toThrow('SSRF');
       expect(tracker.getRequests()).toBe(0);
-      // Üst servise giden ama hata veren çağrı sayılır.
-      fetchMock.mockImplementationOnce(async () => { throw new TypeError('fetch failed'); });
+      // L4: bağlantı kurulamadıysa hiçbir şey gönderilmedi; çağrı sayılmaz.
+      for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']) {
+        fetchMock.mockImplementationOnce(async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code } }); });
+        await expect(vibeFetch('https://api.test/', undefined, withBudget({ ...budget, tracker }))).rejects.toThrow('fetch failed');
+      }
+      expect(tracker.getRequests()).toBe(0);
+      // Bağlantı kurulduktan sonra kopan ya da nedeni bilinmeyen hata sayılır.
+      fetchMock.mockImplementationOnce(async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); });
       await expect(vibeFetch('https://api.test/', undefined, withBudget({ ...budget, tracker }))).rejects.toThrow('fetch failed');
       expect(tracker.getRequests()).toBe(1);
     });
