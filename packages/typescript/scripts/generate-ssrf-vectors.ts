@@ -174,6 +174,14 @@ expectUrls(null, [
   'http://xn--pple-43d.com/',
   'http://\u{0261}oogle.com/',
   'http://stra\u{00df}e.de/',
+  // IDNA contextual characters in the positions real names use.
+  'http://paral\u{00b7}lel.cat/',
+  'http://PARAL\u{00b7}LEL.cat/',
+  'http://para\u{0140}lel.cat/',
+  'http://xn--parallel-koa.cat/',
+  'http://\u{0646}\u{0627}\u{0645}\u{0647}\u{200c}\u{0627}\u{06cc}.com/',
+  'http://\u{0915}\u{094d}\u{200d}\u{0937}.example/',
+  'http://\u{0915}\u{094d}\u{200c}\u{0937}.example/',
   'http://\u{ff45}\u{ff58}\u{ff41}\u{ff4d}\u{ff50}\u{ff4c}\u{ff45}.com/',
   'http://EXAMPLE\u{ff0e}COM/',
   'http://example\u{2024}com/',
@@ -294,6 +302,17 @@ expectUrls('invalid_host', [
   'http://[invalid-ipv6-bracket',
   // Unicode that a UTS #46 mapper would delete or that is not a letter, mark or digit.
   'http://loc\u{00ad}alhost/',
+  // Contextual characters outside their permitted context.
+  'http://a\u{00b7}b.example/',
+  'http://\u{00b7}ll.example/',
+  'http://l\u{00b7}.example/',
+  'http://l\u{00b7}\u{00b7}l.example/',
+  'http://local\u{200c}host/',
+  'http://local\u{200d}host/',
+  'http://\u{0646}\u{200c}.example/',
+  'http://\u{200c}\u{0646}.example/',
+  'http://\u{0646}\u{200d}\u{0627}.example/',
+  'http://a\u{200c}\u{0646}b.example/',
   'http://local\u{200b}host/',
   'http://localhost\u{200d}.example.com/',
   'http://exam\u{2060}ple.com/',
@@ -431,7 +450,7 @@ const IPV4_BLOCKED: Array<[string, string[]]> = [
   ['private', ['10.0.0.1', '10.255.255.255', '172.16.0.1', '172.31.255.255', '192.168.0.1', '192.168.255.255']],
   ['cgnat', ['100.64.0.1', '100.127.255.255']],
   ['link_local', ['169.254.0.1', '169.254.255.255']],
-  ['metadata', ['169.254.169.254', '169.254.170.2', '100.100.100.200', '192.0.0.192']],
+  ['metadata', ['169.254.169.254', '169.254.170.2', '169.254.170.23', '169.254.0.23', '168.63.129.16', '100.100.100.200', '192.0.0.192']],
   ['reserved', ['192.0.0.8', '192.0.0.1', '192.88.99.1', '240.0.0.1', '255.255.255.255', '255.255.255.254']],
   ['documentation', ['192.0.2.1', '198.51.100.7', '203.0.113.5']],
   ['benchmarking', ['198.18.0.1', '198.19.255.255']],
@@ -470,7 +489,9 @@ expectUrls('unspecified', ['http://[::]', 'http://[::]/', 'http://[0:0:0:0:0:0:0
 expectUrls('link_local', ['http://[fe80::1]', 'http://[fe80::1ff:fe23:4567:890a]/', 'http://[febf:ffff::1]/', 'http://[FE80::1]/']);
 expectUrls('site_local', ['http://[fec0::1]/', 'http://[feff::1]/']);
 expectUrls('unique_local', ['http://[fc00::1]', 'http://[fd00::1]/', 'http://[fd12:3456:789a::1]/', 'http://[fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]/']);
-expectUrls('metadata', ['http://[fd00:ec2::254]/', 'http://[fd00:0ec2:0:0:0:0:0:254]/latest/meta-data/']);
+expectUrls('metadata', ['http://[fd00:ec2::254]/', 'http://[fd00:0ec2:0:0:0:0:0:254]/latest/meta-data/', 'http://[fd00:ec2::23]/', 'http://[fd20:ce::254]/', 'http://[FD20:CE::254]/computeMetadata/v1/']);
+expectUrls('unique_local', ['http://[fd00:ec2::24]/', 'http://[fd20:ce::253]/', 'http://[fd20:ce:1::254]/']);
+expectUrls(null, ['http://168.63.129.15/', 'http://168.63.129.17/']);
 expectUrls('multicast', ['http://[ff02::1]', 'http://[ff00::]/', 'http://[ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]/']);
 expectUrls('discard', ['http://[100::1]/', 'http://[100::ffff:ffff:ffff:ffff]/']);
 expectUrls('documentation', ['http://[2001:db8::1]/', 'http://[2001:DB8:ffff::1]/', 'http://[3fff::1]/', 'http://[3fff:fff::1]/']);
@@ -527,7 +548,10 @@ const PRIVATE_OK = [
 ];
 expectUrls(null, PRIVATE_OK, { allowPrivateNetworks: true });
 // allowPrivateNetworks never opens metadata endpoints or non-routable special ranges.
-expectUrls('metadata', ['http://169.254.169.254/', 'http://169.254.170.2/', 'http://100.100.100.200/', 'http://[fd00:ec2::254]/', 'http://[::ffff:169.254.169.254]/'], { allowPrivateNetworks: true });
+expectUrls('metadata', [
+  'http://169.254.169.254/', 'http://169.254.170.2/', 'http://169.254.170.23/', 'http://169.254.0.23/', 'http://168.63.129.16/', 'http://100.100.100.200/',
+  'http://[fd00:ec2::254]/', 'http://[fd00:ec2::23]/', 'http://[fd20:ce::254]/', 'http://[::ffff:169.254.169.254]/', 'http://[::ffff:168.63.129.16]/', 'http://2822734096/',
+], { allowPrivateNetworks: true });
 expectUrls('metadata_hostname', ['http://metadata.google.internal/', 'http://metadata/', 'http://instance-data/'], { allowPrivateNetworks: true });
 expectUrls('unspecified', ['http://0.0.0.0/', 'http://[::]/'], { allowPrivateNetworks: true });
 expectUrls('multicast', ['http://224.0.0.1/', 'http://[ff02::1]/'], { allowPrivateNetworks: true });
@@ -577,7 +601,7 @@ const ADDRESS_INPUTS = [
   '224.0.0.251', '255.255.255.255', '192.0.2.1', '198.18.0.1', '192.0.0.8', '1.1.1.1', '2130706433', '0x7f.0.0.1', '127.1',
   '010.0.0.1', '1.2.3', '', 'not-an-ip', '::1', '::', 'fe80::1', 'fe80::1%eth0', '[::1]', 'fc00::1', 'fec0::1', 'ff02::1',
   '2001:db8::1', '100::1', '2606:4700:4700::1111', '::ffff:10.0.0.1', '::ffff:8.8.8.8', '64:ff9b::7f00:1', '2002:a9fe:a9fe::1',
-  '2001:0:7f00:1::', 'fd00:ec2::254', '2001:4860:4860::8888',
+  '2001:0:7f00:1::', 'fd00:ec2::254', '2001:4860:4860::8888', 'fd00:ec2::23', 'fd20:ce::254', '168.63.129.16', '169.254.170.23', '169.254.0.23',
 ];
 
 const output = {

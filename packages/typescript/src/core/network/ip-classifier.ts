@@ -213,7 +213,10 @@ export function formatIpv6(groups: readonly number[]): string {
 
 const METADATA_IPV4: ReadonlySet<number> = new Set([
   0xa9fea9fe, // 169.254.169.254  AWS, GCP, Azure, DigitalOcean, OpenStack
-  0xa9feaa02, // 169.254.170.2    AWS ECS task metadata
+  0xa9feaa02, // 169.254.170.2    AWS ECS task metadata and credentials
+  0xa9feaa17, // 169.254.170.23   AWS EKS Pod Identity
+  0xa9fe0017, // 169.254.0.23     Tencent Cloud
+  0xa83f8110, // 168.63.129.16    Azure WireServer (a public-range address)
   0x646464c8, // 100.100.100.200  Alibaba Cloud
   0xc00000c0, // 192.0.0.192      Oracle Cloud
 ]);
@@ -270,8 +273,9 @@ export function classifyIpv6(groups: readonly number[]): AddressCategory | null 
     if (g4 === 0 && g5 === 0xffff) return classifyEmbedded(tail); // ::ffff:a.b.c.d  IPv4-mapped
     if (g4 === 0xffff && g5 === 0) return classifyEmbedded(tail); // ::ffff:0:a.b.c.d  IPv4-translated
   }
-  if (g0 === 0xfd00 && g1 === 0x0ec2 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && g6 === 0 && g7 === 0x254) {
-    return 'metadata'; // fd00:ec2::254  AWS IMDS over IPv6
+  if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && g6 === 0) {
+    if (g0 === 0xfd00 && g1 === 0x0ec2 && (g7 === 0x254 || g7 === 0x23)) return 'metadata'; // fd00:ec2::254 AWS IMDS, fd00:ec2::23 EKS Pod Identity
+    if (g0 === 0xfd20 && g1 === 0x00ce && g7 === 0x254) return 'metadata'; // fd20:ce::254  GCP metadata over IPv6
   }
   if (g0 === 0x64 && g1 === 0xff9b) {
     if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return classifyEmbedded(tail); // 64:ff9b::/96  NAT64

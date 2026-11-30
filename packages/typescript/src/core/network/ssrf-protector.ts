@@ -88,6 +88,23 @@ const DEFAULT_IGNORABLE: ReadonlyArray<readonly [number, number]> = [
   [0xffa0, 0xffa0], [0xfff0, 0xfff8], [0x1bca0, 0x1bca3], [0x1d173, 0x1d17a], [0xe0000, 0xe0fff],
 ];
 
+// IDNA contextual rules (RFC 5892, appendix A). These characters are valid only next to specific neighbours.
+const MIDDLE_DOT = 0x00b7; // between two "l": Catalan "paral·lel"
+const ZERO_WIDTH_NON_JOINER = 0x200c;
+const ZERO_WIDTH_JOINER = 0x200d;
+// Canonical_Combining_Class=Virama. Listed explicitly: the JavaScript runtime has no API for it.
+const VIRAMAS: ReadonlySet<number> = new Set([
+  0x094d, 0x09cd, 0x0a4d, 0x0acd, 0x0b4d, 0x0bcd, 0x0c4d, 0x0ccd, 0x0d3b, 0x0d3c, 0x0d4d, 0x0dca, 0x0e3a, 0x0eba,
+  0x0f84, 0x1039, 0x103a, 0x1714, 0x1715, 0x1734, 0x17d2, 0x1a60, 0x1b44, 0x1baa, 0x1bab, 0x1bf2, 0x1bf3, 0x2d7f,
+  0xa806, 0xa82c, 0xa8c4, 0xa953, 0xa9c0, 0xaaf6, 0xabed, 0x10a3f, 0x11046, 0x11070, 0x1107f, 0x110b9, 0x11133,
+  0x11134, 0x111c0, 0x11235, 0x112ea, 0x1134d, 0x11442, 0x114c2, 0x115bf, 0x1163f, 0x116b6, 0x1172b, 0x11839, 0x1193d,
+  0x1193e, 0x119e0, 0x11a34, 0x11a47, 0x11a99, 0x11c3f, 0x11d44, 0x11d45, 0x11d97, 0x11f41, 0x11f42,
+]);
+// Arabic-script letters (the joining context ZWNJ is used in, e.g. Persian). Deliberately a plain range list.
+const ARABIC_LETTERS: ReadonlyArray<readonly [number, number]> = [
+  [0x0620, 0x064a], [0x066e, 0x06d3], [0x06fa, 0x06ff], [0x0750, 0x077f], [0x08a0, 0x08c9],
+];
+
 const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set([
   'localhost', 'localhost.localdomain', 'localhost6', 'localhost6.localdomain6', 'ip6-localhost', 'ip6-loopback',
 ]);
@@ -213,12 +230,31 @@ function mapUnicode(text: string): string {
   return lowered.normalize('NFKC');
 }
 
+const isArabicLetter = (point: number | undefined): boolean =>
+  point !== undefined && ARABIC_LETTERS.some(([start, end]) => point >= start && point <= end);
+
+/**
+ * True when a contextual character sits in a position IDNA permits: the middle dot between two "l",
+ * a zero-width joiner or non-joiner after a virama, or a non-joiner between two Arabic-script letters.
+ */
+function isAllowedInContext(point: number, previous: number | undefined, next: number | undefined): boolean {
+  if (point === MIDDLE_DOT) return previous === 0x6c && next === 0x6c;
+  if (point === ZERO_WIDTH_JOINER) return previous !== undefined && VIRAMAS.has(previous);
+  if (point === ZERO_WIDTH_NON_JOINER) {
+    return (previous !== undefined && VIRAMAS.has(previous)) || (isArabicLetter(previous) && isArabicLetter(next));
+  }
+  return false;
+}
+
 function isAllowedUnicodeLabel(label: string): boolean {
-  for (const char of label) {
-    const point = char.codePointAt(0) as number;
+  const points = Array.from(label, char => char.codePointAt(0) as number);
+  for (let index = 0; index < points.length; index++) {
+    const point = points[index];
     if (point < 128) {
-      if (!ASCII_LABEL.test(char)) return false;
-    } else if (!UNICODE_HOST_CHAR.test(char) || isDefaultIgnorable(point)) {
+      if (!ASCII_LABEL.test(String.fromCharCode(point))) return false;
+    } else if (point === MIDDLE_DOT || point === ZERO_WIDTH_NON_JOINER || point === ZERO_WIDTH_JOINER) {
+      if (!isAllowedInContext(point, points[index - 1], points[index + 1])) return false;
+    } else if (!UNICODE_HOST_CHAR.test(String.fromCodePoint(point)) || isDefaultIgnorable(point)) {
       return false;
     }
   }

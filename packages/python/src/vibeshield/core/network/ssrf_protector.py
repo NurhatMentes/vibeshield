@@ -73,6 +73,21 @@ DEFAULT_IGNORABLE = (
     (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
 )
 
+# IDNA contextual rules (RFC 5892, appendix A). These characters are valid only next to specific neighbours.
+MIDDLE_DOT = 0x00B7  # between two "l": Catalan "paral·lel"
+ZERO_WIDTH_NON_JOINER = 0x200C
+ZERO_WIDTH_JOINER = 0x200D
+# Canonical_Combining_Class=Virama. Listed explicitly so the table is the same as in TypeScript.
+VIRAMAS = frozenset({
+    0x094d, 0x09cd, 0x0a4d, 0x0acd, 0x0b4d, 0x0bcd, 0x0c4d, 0x0ccd, 0x0d3b, 0x0d3c, 0x0d4d, 0x0dca, 0x0e3a, 0x0eba,
+    0x0f84, 0x1039, 0x103a, 0x1714, 0x1715, 0x1734, 0x17d2, 0x1a60, 0x1b44, 0x1baa, 0x1bab, 0x1bf2, 0x1bf3, 0x2d7f,
+    0xa806, 0xa82c, 0xa8c4, 0xa953, 0xa9c0, 0xaaf6, 0xabed, 0x10a3f, 0x11046, 0x11070, 0x1107f, 0x110b9, 0x11133,
+    0x11134, 0x111c0, 0x11235, 0x112ea, 0x1134d, 0x11442, 0x114c2, 0x115bf, 0x1163f, 0x116b6, 0x1172b, 0x11839,
+    0x1193d, 0x1193e, 0x119e0, 0x11a34, 0x11a47, 0x11a99, 0x11c3f, 0x11d44, 0x11d45, 0x11d97, 0x11f41, 0x11f42,
+})
+# Arabic-script letters (the joining context ZWNJ is used in, e.g. Persian). Deliberately a plain range list.
+ARABIC_LETTERS = ((0x0620, 0x064A), (0x066E, 0x06D3), (0x06FA, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08C9))
+
 LOOPBACK_HOSTNAMES = frozenset({
     "localhost", "localhost.localdomain", "localhost6", "localhost6.localdomain6", "ip6-localhost", "ip6-loopback",
 })
@@ -255,13 +270,36 @@ def _map_unicode(text: str) -> str:
     return unicodedata.normalize("NFKC", lowered)
 
 
+def _is_arabic_letter(point: Optional[int]) -> bool:
+    return point is not None and any(start <= point <= end for start, end in ARABIC_LETTERS)
+
+
+def _is_allowed_in_context(point: int, previous: Optional[int], following: Optional[int]) -> bool:
+    """
+    True when a contextual character sits in a position IDNA permits: the middle dot between two "l",
+    a zero-width joiner or non-joiner after a virama, or a non-joiner between two Arabic-script letters.
+    """
+    if point == MIDDLE_DOT:
+        return previous == 0x6C and following == 0x6C
+    if point == ZERO_WIDTH_JOINER:
+        return previous in VIRAMAS
+    if point == ZERO_WIDTH_NON_JOINER:
+        return previous in VIRAMAS or (_is_arabic_letter(previous) and _is_arabic_letter(following))
+    return False
+
+
 def _is_allowed_unicode_label(label: str) -> bool:
-    for char in label:
-        point = ord(char)
+    points = [ord(char) for char in label]
+    for index, point in enumerate(points):
         if point < 128:
-            if not ASCII_LABEL.fullmatch(char):
+            if not ASCII_LABEL.fullmatch(chr(point)):
                 return False
-        elif unicodedata.category(char) not in ALLOWED_UNICODE_CATEGORIES or _is_default_ignorable(point):
+        elif point in (MIDDLE_DOT, ZERO_WIDTH_NON_JOINER, ZERO_WIDTH_JOINER):
+            previous = points[index - 1] if index > 0 else None
+            following = points[index + 1] if index + 1 < len(points) else None
+            if not _is_allowed_in_context(point, previous, following):
+                return False
+        elif unicodedata.category(chr(point)) not in ALLOWED_UNICODE_CATEGORIES or _is_default_ignorable(point):
             return False
     return True
 

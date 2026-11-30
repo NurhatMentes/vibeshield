@@ -330,6 +330,34 @@
       "safe": true
     },
     {
+      "url": "http://paral\u00b7lel.cat/",
+      "safe": true
+    },
+    {
+      "url": "http://PARAL\u00b7LEL.cat/",
+      "safe": true
+    },
+    {
+      "url": "http://para\u0140lel.cat/",
+      "safe": true
+    },
+    {
+      "url": "http://xn--parallel-koa.cat/",
+      "safe": true
+    },
+    {
+      "url": "http://\u0646\u0627\u0645\u0647\u200c\u0627\u06cc.com/",
+      "safe": true
+    },
+    {
+      "url": "http://\u0915\u094d\u200d\u0937.example/",
+      "safe": true
+    },
+    {
+      "url": "http://\u0915\u094d\u200c\u0937.example/",
+      "safe": true
+    },
+    {
       "url": "http://\uff45\uff58\uff41\uff4d\uff50\uff4c\uff45.com/",
       "safe": true
     },
@@ -969,6 +997,66 @@
     },
     {
       "url": "http://loc\u00adalhost/",
+      "safe": false,
+      "code": "invalid_host",
+      "reason": "Missing or invalid hostname"
+    },
+    {
+      "url": "http://a\u00b7b.example/",
+      "safe": false,
+      "code": "invalid_host",
+      "reason": "Missing or invalid hostname"
+    },
+    {
+      "url": "http://\u00b7ll.example/",
+      "safe": false,
+      "code": "invalid_host",
+      "reason": "Missing or invalid hostname"
+    },
+    {
+      "url": "http://l\u00b7.example/",
+      "safe": false,
+      "code": "invalid_host",
+      "reason": "Missing or invalid hostname"
+    },
+    {
+      "url": "http://l\u00b7\u00b7l.example/",
+      "safe": false,
+      "code": "invalid_host",
+      "reason": "Missing or invalid hostname"
+    },
+    {
+      "url": "http://local\u200chost/",
+      "safe": false,
+      "code": "invalid_host",
+      "reason": "Missing or invalid hostname"
+    },
+    {
+      "url": "http://local\u200dhost/",
+      "safe": false,
+      "code": "invalid_host",
+      "reason": "Missing or invalid hostname"
+    },
+    {
+      "url": "http://\u0646\u200c.example/",
+      "safe": false,
+      "code": "invalid_host",
+      "reason": "Missing or invalid hostname"
+    },
+    {
+      "url": "http://\u200c\u0646.example/",
+      "safe": false,
+      "code": "invalid_host",
+      "reason": "Missing or invalid hostname"
+    },
+    {
+      "url": "http://\u0646\u200d\u0627.example/",
+      "safe": false,
+      "code": "invalid_host",
+      "reason": "Missing or invalid hostname"
+    },
+    {
+      "url": "http://a\u200c\u0646b.example/",
       "safe": false,
       "code": "invalid_host",
       "reason": "Missing or invalid hostname"
@@ -4022,6 +4110,312 @@
       "reason": "Cloud metadata IP address blocked"
     },
     {
+      "url": "http://169.254.170.23/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169.254.170.23./",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://2852039191/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0xa9feaa17/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0XA9FEAA17/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://025177525027/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0xa9.0xfe.0xaa.0x17/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0251.0376.0252.027/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169.254.43543/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169.16689687/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0xa9.254.0252.23/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://\uff11\uff16\uff19.\uff12\uff15\uff14.\uff11\uff17\uff10.\uff12\uff13/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169\u3002254\u3002170\u300223/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169\uff0e254\uff0e170\uff0e23/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169\uff61254\uff61170\uff6123/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://%31%36%39%2e%32%35%34%2e%31%37%30%2e%32%33/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169.254.170.2%33/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169.254.0.23/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169.254.0.23./",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://2851995671/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0xa9fe0017/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0XA9FE0017/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://025177400027/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0xa9.0xfe.0x00.0x17/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0251.0376.00.027/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169.254.23/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169.16646167/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0xa9.254.00.23/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://\uff11\uff16\uff19.\uff12\uff15\uff14.\uff10.\uff12\uff13/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169\u3002254\u30020\u300223/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169\uff0e254\uff0e0\uff0e23/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169\uff61254\uff610\uff6123/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://%31%36%39%2e%32%35%34%2e%30%2e%32%33/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169.254.0.2%33/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://168.63.129.16/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://168.63.129.16./",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://2822734096/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0xa83f8110/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0XA83F8110/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://025017700420/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0xa8.0x3f.0x81.0x10/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0250.077.0201.020/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://168.63.33040/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://168.4161808/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://0xa8.63.0201.16/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://\uff11\uff16\uff18.\uff16\uff13.\uff11\uff12\uff19.\uff11\uff16/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://168\u300263\u3002129\u300216/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://168\uff0e63\uff0e129\uff0e16/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://168\uff6163\uff61129\uff6116/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://%31%36%38%2e%36%33%2e%31%32%39%2e%31%36/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://168.63.129.1%36/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
       "url": "http://100.100.100.200/",
       "safe": false,
       "code": "metadata",
@@ -6248,6 +6642,50 @@
       "reason": "Cloud metadata IP address blocked"
     },
     {
+      "url": "http://[fd00:ec2::23]/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://[fd20:ce::254]/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://[FD20:CE::254]/computeMetadata/v1/",
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://[fd00:ec2::24]/",
+      "safe": false,
+      "code": "unique_local",
+      "reason": "Unique local IP address blocked"
+    },
+    {
+      "url": "http://[fd20:ce::253]/",
+      "safe": false,
+      "code": "unique_local",
+      "reason": "Unique local IP address blocked"
+    },
+    {
+      "url": "http://[fd20:ce:1::254]/",
+      "safe": false,
+      "code": "unique_local",
+      "reason": "Unique local IP address blocked"
+    },
+    {
+      "url": "http://168.63.129.15/",
+      "safe": true
+    },
+    {
+      "url": "http://168.63.129.17/",
+      "safe": true
+    },
+    {
       "url": "http://[ff02::1]",
       "safe": false,
       "code": "multicast",
@@ -6719,6 +7157,33 @@
       "reason": "Cloud metadata IP address blocked"
     },
     {
+      "url": "http://169.254.170.23/",
+      "options": {
+        "allowPrivateNetworks": true
+      },
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://169.254.0.23/",
+      "options": {
+        "allowPrivateNetworks": true
+      },
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://168.63.129.16/",
+      "options": {
+        "allowPrivateNetworks": true
+      },
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
       "url": "http://100.100.100.200/",
       "options": {
         "allowPrivateNetworks": true
@@ -6737,7 +7202,43 @@
       "reason": "Cloud metadata IP address blocked"
     },
     {
+      "url": "http://[fd00:ec2::23]/",
+      "options": {
+        "allowPrivateNetworks": true
+      },
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://[fd20:ce::254]/",
+      "options": {
+        "allowPrivateNetworks": true
+      },
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
       "url": "http://[::ffff:169.254.169.254]/",
+      "options": {
+        "allowPrivateNetworks": true
+      },
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://[::ffff:168.63.129.16]/",
+      "options": {
+        "allowPrivateNetworks": true
+      },
+      "safe": false,
+      "code": "metadata",
+      "reason": "Cloud metadata IP address blocked"
+    },
+    {
+      "url": "http://2822734096/",
       "options": {
         "allowPrivateNetworks": true
       },
@@ -7734,6 +8235,26 @@
     {
       "address": "2001:4860:4860::8888",
       "category": null
+    },
+    {
+      "address": "fd00:ec2::23",
+      "category": "metadata"
+    },
+    {
+      "address": "fd20:ce::254",
+      "category": "metadata"
+    },
+    {
+      "address": "168.63.129.16",
+      "category": "metadata"
+    },
+    {
+      "address": "169.254.170.23",
+      "category": "metadata"
+    },
+    {
+      "address": "169.254.0.23",
+      "category": "metadata"
     }
   ]
 }
