@@ -188,7 +188,20 @@ app.add_middleware(
 )
 ```
 
-Body and query sanitization and error masking are always on in the Python middleware. Flask apps use `VibeShieldWSGIMiddleware` with the same arguments.
+Body and query sanitization and error masking are always on in the Python middleware. Flask apps use `VibeShieldWSGIMiddleware` with the same arguments, or `protect_flask_app(app, ...)`, which also sanitizes route parameters (`view_args`).
+
+What the Python middleware does with a request body:
+
+| Body | Handling |
+|------|----------|
+| `application/json`, `application/*+json` (any letter case), any method | Parsed strictly (`NaN`, `Infinity`, overflowing numbers and malformed JSON → `400`), sanitized, validated, encrypted. Forwarded byte-for-byte when nothing changed. |
+| `application/x-www-form-urlencoded` | Keys and values sanitized. |
+| `text/plain` or no content type | Sanitized if it parses as a JSON object/array, otherwise untouched. |
+| Everything else (`multipart/form-data`, images, binary) | Streamed through untouched, never buffered. |
+
+- A body that cannot be sanitized or validated is **never forwarded**: the client gets `400`.
+- Buffered bodies are limited by `max_body_bytes` (default 10 MiB) → `413`.
+- The original bytes stay available for webhook signature checks: `request.scope["vibeshield.raw_body"]` (ASGI) / `request.environ["vibeshield.raw_body"]` (WSGI).
 
 ---
 
@@ -313,31 +326,85 @@ Prevents the deadliest deserialization vulnerabilities:
 #### ✅ Strict Schema Validator
 Zero-dependency recursive validation engine with **whitelist-only** property retention.
 
-- 🎯 Strict type checking (no coercion: `"123"` ≠ `123`)
-- 🎯 Format matchers: `email`, `uuid`, `url`, `ipv4`, `ipv6`, `date`, `phone`
+- 🎯 Strict type checking (no coercion: `"123"` ≠ `123`; `NaN` / `Infinity` are not numbers)
+- 🎯 Format matchers: `email`, `uuid`, `url`, `ipv4`, `ipv6`, `date`, `phone` — linear-time, identical in TypeScript and Python
+- 🎯 `pattern`, `enum` (strict equality), `min` / `max`, `trim`, `allowNull`, nested `schema`, `elementSchema`
 - 🎯 Recursive nested object & array validation
-- 🎯 Unknown field rejection (strict mode)
-- 🎯 Path-based error reporting: `user.profile.email`
+- 🎯 Unknown field rejection (strict mode) — only the object's own fields count, never `constructor` / `toString`
+- 🎯 Path-based error reporting: `user.profile.email` — errors carry the field path and a message, **never the submitted value**
+- 🎯 Fail-closed schemas: an unknown `type`, `format` or rule name throws `VibeShieldSchemaError` at startup instead of silently checking nothing
+
+This is the **one** validation engine: `validateSchema()` / `validate_schema()`, the `validationSchema` / `querySchema` options and `validateRequest` all run it. Both implementations are held to the same results and messages by `test-vectors/schema-validator.json`.
+
+Format rules: `email` needs exactly one `@`, a local part of up to 64 characters without whitespace, control characters, `"(),:;<>[]\` or leading/trailing/double dots (apostrophes and non-ASCII letters are fine), and an ASCII domain of at least two labels whose last label starts with a letter; `uuid` accepts any version (including nil and v7); `ipv6` accepts compressed forms; `ipv4` rejects leading zeros; `date` is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS[.fff]][Z|±HH:MM]` and must exist in the calendar (`2023-02-30` is rejected); `url` is http/https only, without whitespace, control characters, quotes or credentials; `phone` is 7–15 digits with an optional `+`; string lengths are counted in Unicode code points. `pattern` is searched like a JavaScript `RegExp.test()` (anchor it with `^…$`); in Python `$` never matches before a trailing newline.
 
 ### Input Validation
 
-**POST/PUT/PATCH:** Validates request body
-**GET:** Validates query parameters
+`validationSchema` validates the **JSON body** of every request that carries one. `querySchema` validates the **query string** of every request, whatever the method. The two are separate: a body field can never satisfy or shadow a query rule.
 
 ```typescript
 // GET /api/users?page=1&limit=10
 export const GET = vibeShield(async (req) => {
   const url = new URL(req.url);
-  const page = parseInt(url.searchParams.get('page') || '1');
-  const limit = parseInt(url.searchParams.get('limit') || '10');
+  // Already validated: both are numeric and in range. Parameters that are not in the schema were removed.
+  const page = Number(url.searchParams.get('page') ?? '1');
+  const limit = Number(url.searchParams.get('limit') ?? '10');
   // ...
 }, {
-  validationSchema: {
+  querySchema: {
     page: { type: 'number', min: 1 },
     limit: { type: 'number', min: 1, max: 100 }
   }
 });
+
+// POST /api/users
+export const POST = vibeShield(async (req) => {
+  const user = await req.json(); // sanitized, validated, whitelisted
+  // ...
+}, {
+  validationSchema: {
+    email: { type: 'string', format: 'email', required: true },
+    role: { type: 'string', enum: ['user', 'editor'] }
+  }
+});
 ```
+
+Query values are strings, so they are converted to the schema's `number` / `boolean` type before checking (`"2"` → `2`, `"true"` → `true`; anything else, such as `"1e3"` or `" 2"`, is a type error). A repeated key (`?a=1&a=2`) is an array and is rejected for a scalar field. Python: `query_schema=` on both middlewares.
+
+Validation fails closed. With `validationSchema` set, the handler does not run and the client gets `400` when:
+
+- the body is not valid JSON, is not a JSON object, or was already consumed,
+- the `Content-Type` is not `application/json` or `application/*+json` (matched case-insensitively),
+- a `POST` / `PUT` / `PATCH` has no body,
+- a field is unknown, missing or breaks a rule.
+
+The body is sanitized first, then validated, then encrypted. The 400 response lists `source` (`body` / `query` / `params`), `field` and `message` only:
+
+```json
+{ "status": "error", "error": "Bad Request", "message": "Schema validation failed",
+  "errors": [{ "source": "query", "field": "page", "message": "Value must be at least 1" }] }
+```
+
+#### `validateRequest` — body, query and route params side by side
+
+```typescript
+import { validateRequest } from 'vibeshield-core';
+
+export const PUT = validateRequest({
+  params: { id: { type: 'string', format: 'uuid', required: true } },
+  query:  { notify: { type: 'boolean' } },
+  body:   { title: { type: 'string', required: true, trim: true, max: 120 } }
+})(async (req, ctx) => {
+  const { params, query, body } = ctx.validated; // never merged into one object
+  // ...
+});
+```
+
+`validateRequest(schema)` with a plain schema validates the body only. In Express the results are on `req.validated` (and `req.body` is replaced by the validated body). Python: `@validate_request(schema)` or `@validate_request(body=..., query=..., params=...)`; results are on `request.state.validated` (FastAPI) / `request.validated` (Flask).
+
+#### Raw body and webhook signatures
+
+`req.text()`, `req.arrayBuffer()`, `req.blob()` and `req.body` return the request body exactly as it was sent, so signatures can be verified. Sanitization applies to parsed data: `req.json()` and `req.formData()` (field names are filtered like JSON keys; file contents are untouched). `req.clone()` returns an equally protected request.
 
 ---
 
@@ -622,7 +689,7 @@ vibeshield/
 │   │   │   ├── ssrf-protector.ts
 │   │   │   ├── command-sanitizer.ts
 │   │   │   ├── deserialization-protector.ts
-│   │   │   ├── schema-validator.ts
+│   │   │   ├── schema-validator.ts   # the one validation engine (+ formats.ts, request-validation.ts)
 │   │   │   ├── authorization-protector.ts
 │   │   │   ├── password-protector.ts
 │   │   │   └── prompt-shield.ts
@@ -651,7 +718,7 @@ vibeshield/
 
 | Option | Type | Description | Default |
 |--------|------|-------------|---------|
-| `security.sanitizeBody` | boolean | Deep-sanitize the request body | `true` |
+| `security.sanitizeBody` | boolean | Deep-sanitize the parsed request body (`req.json()`, `req.formData()`); `req.text()` is always raw | `true` |
 | `security.sanitizeQuery` | boolean | Sanitize URL query parameters | `true` |
 | `security.sanitizeParams` | boolean | Sanitize route parameters | `true` |
 | `security.xss` | `'strip'` \| `'escape'` \| `'off'` | How HTML in strings is handled | `'strip'` |
@@ -664,7 +731,8 @@ vibeshield/
 | `cache.ttl` | number | Cache TTL in seconds (max 60) | `60` |
 | `cache.limit` | number | Max cached entries (max 500) | `500` |
 | `cache.keyGenerator` | function | Custom cache key | `method:url` |
-| `validationSchema` | object | Recursive request body schema | — |
+| `validationSchema` | object | Strict schema for the JSON request body (any method with a body); unknown fields, malformed or non-JSON bodies → `400` | — |
+| `querySchema` | object | Schema for the query string (every method); values are coerced to `number` / `boolean`, unknown parameters are removed | — |
 | `crypto.secretKey` | string | Secret for AES-256-GCM field encryption | — |
 | `crypto.encryptFields` | string[] | Fields to encrypt | `[]` |
 | `logging.audit` | boolean | Log every request with its duration | `false` |
@@ -673,6 +741,8 @@ vibeshield/
 | `budget.maxDailyRequests` (`vibeFetch`) | number | Max outbound calls per UTC day | — |
 | `budget.dailyDollarLimit` (`vibeFetch`) | number | Max estimated USD per UTC day | — |
 | `budget.estimatedCostPerToken` (`vibeFetch`) | number | USD per token, for cost tracking | — |
+
+Python middlewares (`VibeShieldASGIMiddleware`, `VibeShieldWSGIMiddleware`, `protect_flask_app`) take keyword arguments: `validation_schema`, `query_schema`, `max_body_bytes` (default `10 * 1024 * 1024`; `None` disables the limit), `cache_enabled`, `cache_ttl`, `key_generator`, `crypto_secret`, `crypto_fields`, `logging` (a dict; any other type raises `TypeError` at startup).
 
 ---
 

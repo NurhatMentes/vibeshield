@@ -41,7 +41,7 @@ The second parameter of `vibeShield(handler, options)` accepts:
 ```typescript
 export interface VibeShieldOptions {
   security?: {
-    sanitizeBody?: boolean;   // Sanitize body (json, text, formData). Defaults to true.
+    sanitizeBody?: boolean;   // Sanitize parsed body (json, formData). text() is always the raw body. Defaults to true.
     sanitizeQuery?: boolean;  // Sanitize query params in URL. Defaults to true.
     sanitizeParams?: boolean; // Sanitize Next.js dynamic params. Defaults to true.
   };
@@ -55,8 +55,18 @@ export interface VibeShieldOptions {
     maskErrors?: boolean;     // Mask error output with standard JSON. Defaults to true.
     logErrors?: boolean;      // Log raw error stack to server console. Defaults to true.
   };
+  validationSchema?: SchemaDefinition; // Strict schema for the JSON body. Invalid, malformed or non-JSON bodies get 400.
+  querySchema?: SchemaDefinition;      // Schema for the query string (every method). "2" -> 2, "true" -> true before checking.
 }
 ```
+
+## Validation Rules
+
+- Use `validationSchema` for request bodies and `querySchema` for query parameters. They are separate; never put query fields in `validationSchema`.
+- A field rule is `{ type, required?, min?, max?, format?, pattern?, enum?, trim?, allowNull?, schema?, elementSchema? }` with `type` one of `string | number | boolean | object | array` and `format` one of `email | uuid | url | ipv4 | ipv6 | date | phone`. An unknown `type`, `format` or rule name throws `VibeShieldSchemaError` when the route module loads.
+- Unknown body fields are rejected. `req.json()` returns the sanitized, validated data; `req.text()` returns the raw body (use it for webhook signatures).
+- 400 responses contain `{ source, field, message }` entries and never the submitted values.
+- For body + query + route params in one place use `validateRequest({ body, query, params })(handler)` and read `ctx.validated`.
 
 ---
 
