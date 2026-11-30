@@ -49,9 +49,17 @@ def test_cache_clear():
     cache.clear()
     assert cache.size() == 0
 
-def test_cache_ttl_warning(capsys):
+def test_cache_ttl_above_60_seconds_is_honoured(capsys, monkeypatch):
+    # Önceki "TTL 60 saniyeyi aşarsa uyar ve 60'a indir" beklentisinin yerine: sabit tavanlar kaldırıldı,
+    # verilen (doğrulanmış) süre aynen uygulanır.
     cache = VibeShieldCache(max_size=3, default_ttl=5.0)
     cache.set("key1", "val1", ttl=70.0)
-    
+
+    real = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: real() + 69)
+    assert cache.get("key1") == "val1"
+    monkeypatch.setattr(time, "monotonic", lambda: real() + 71)
+    assert cache.get("key1") is None
+
     captured = capsys.readouterr()
-    assert "[VibeShield Cache] TTL 70.0s exceeds maximum 60s." in captured.err
+    assert captured.err == ""
