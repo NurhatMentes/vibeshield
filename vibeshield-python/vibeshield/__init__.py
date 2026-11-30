@@ -1,4 +1,4 @@
-from .core import VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware, global_cache
+from .core import VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware, protect_flask_app, global_cache, RAW_BODY_KEY
 from .sanitizer import (
     sanitize,
     sanitize_string,
@@ -58,6 +58,8 @@ from .middleware.prompt_shield_middleware import prompt_shield as prompt_shield_
 __all__ = [
     "VibeShieldASGIMiddleware",
     "VibeShieldWSGIMiddleware",
+    "protect_flask_app",
+    "RAW_BODY_KEY",
     "global_cache",
     "sanitize",
     "sanitize_string",
