@@ -60,7 +60,7 @@ TypeScript keeps one file per module with kebab-case names; Python uses the same
 
 1. Start the audit timer when `logging` is configured.
 2. Validate the query string against `querySchema` (fail closed: `400`).
-3. For `GET` with `cache.enabled`, build the cache key (none for requests with `Authorization` / `Cookie` unless `varyByCredentials`) and return a cached response if present. The cache belongs to this `vibeShield()` call.
+3. For `GET` with `cache.enabled`, build the cache key (none for requests with a credential header unless `varyByCredentials`, and none for conditional, `Range` or body-carrying requests) and return a cached response if present. The cache belongs to this `vibeShield()` call.
 4. Sanitize route params (`context.params`).
 5. Wrap the request in a sanitizing proxy: `url`/`nextUrl`, `json()`, `text()`, `formData()` and `clone()` all return sanitized data.
 6. Read and validate the body against `validationSchema`; encrypt configured fields (`crypto.encryptFields`).
