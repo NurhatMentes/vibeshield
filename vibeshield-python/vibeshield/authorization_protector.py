@@ -1,11 +1,41 @@
+import copy
+import math
 import re
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 class VibeShieldAuthorizationError(ValueError):
     """Exception raised when an authorization verification check fails."""
-    def __init__(self, message: str):
+    def __init__(self, message: str, status_code: int = 403):
         super().__init__(f"[VibeShield] Authorization Protection: {message}")
         self.message = message
+        # HTTP durum kodu: 401 = kimlik yok, 403 = yetki yok.
+        self.status_code = status_code
+
+
+def is_valid_identifier(value: Any) -> bool:
+    """Kimlik olarak yalnızca boş olmayan metin ve sonlu sayı kabul edilir (bool hariç)."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, str):
+        return len(value) > 0
+    if isinstance(value, int):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return False
+
+
+def parse_permission(permission: Any) -> Tuple[str, str]:
+    """
+    `resource:action` biçimindeki izni ayrıştırır. Biçim tam olarak iki dolu parça değilse
+    hata fırlatır; aksi halde `files:read:all` sessizce `files:read`e düşerdi.
+    """
+    parts = permission.split(":") if isinstance(permission, str) else []
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        raise VibeShieldAuthorizationError(
+            f"Invalid permission format: {permission!r}. Expected 'resource:action'."
+        )
+    return parts[0], parts[1]
 
 DEFAULT_PERMISSION_MATRIX = {
     "admin": {
@@ -26,15 +56,17 @@ DEFAULT_PERMISSION_MATRIX = {
 PERMISSION_MATRIX = DEFAULT_PERMISSION_MATRIX
 
 def create_permission_matrix(custom_matrix: Dict[str, Any]) -> Dict[str, Any]:
-    merged = {}
-    for role, resources in DEFAULT_PERMISSION_MATRIX.items():
-        merged[role] = dict(resources)
-    
-    for role, resources in custom_matrix.items():
-        if role not in merged:
-            merged[role] = {}
-        merged[role].update(resources)
-        
+    # Derin kopya: dönen matrisi değiştirmek varsayılan matrisi etkilememeli.
+    merged = copy.deepcopy(DEFAULT_PERMISSION_MATRIX)
+
+    for role, resources in (custom_matrix or {}).items():
+        if not isinstance(resources, dict):
+            continue
+        target = merged.setdefault(role, {})
+        for resource, actions in resources.items():
+            if isinstance(actions, (list, tuple, set, frozenset)):
+                target[resource] = list(actions)
+
     return merged
 
 def check_permission(
@@ -50,6 +82,14 @@ def check_permission(
         role = user_or_role
         user_permissions = []
 
+    # Metin halindeki izinler (ör. OAuth `scope`) yok sayılır; metinde `in` alt dizi eşleştirir
+    # ve `reposts:delete-own` değeri `posts:delete` iznini verirdi.
+    if not isinstance(user_permissions, (list, tuple, set, frozenset)):
+        user_permissions = []
+
+    if not isinstance(role, str) or not role:
+        return False
+
     if role == "admin":
         return True
 
@@ -59,22 +99,31 @@ def check_permission(
         if direct_perm in user_permissions or direct_wildcard in user_permissions or "*:*" in user_permissions:
             return True
 
-    role_matrix = matrix.get(role)
-    if role_matrix and resource in role_matrix:
+    role_matrix = matrix.get(role) if isinstance(matrix, dict) else None
+    if isinstance(role_matrix, dict) and isinstance(resource, str) and resource in role_matrix:
         allowed_actions = role_matrix[resource]
-        if action in allowed_actions or "admin" in allowed_actions:
+        if isinstance(allowed_actions, (list, tuple, set, frozenset)) and (
+            action in allowed_actions or "admin" in allowed_actions
+        ):
             return True
 
     return False
 
 def validate_resource_ownership(
-    user_id: Union[str, int],
-    resource_id: Union[str, int],
-    resource_owner_id: Union[str, int],
+    user_id: Any,
+    resource_id: Any,
+    resource_owner_id: Any,
     user_role: Optional[str] = None
 ) -> bool:
+    """
+    Kullanıcının kaynağın sahibi olup olmadığını döndürür. `resource_owner_id` her zaman
+    sunucu tarafından (veritabanı, oturum) belirlenmelidir. Kimliklerden biri eksik ya da
+    geçersizse sonuç False olur (fail-closed).
+    """
     if user_role == "admin":
         return True
+    if not is_valid_identifier(user_id) or not is_valid_identifier(resource_owner_id):
+        return False
     return str(user_id) == str(resource_owner_id)
 
 def detect_missing_auth_middleware(code: str) -> Dict[str, Any]:

@@ -89,36 +89,29 @@ scanResult.findings.forEach(f => {
 });
 console.log();
 
-console.log('--- 5. Middleware Simulation (Express & Next.js) ---');
-// Simulating an Express middleware run - IDOR Blocked (User 2 tries to access resource owned by 42)
-const reqBlocked = {
-  user: standardUser,
-  params: { id: '100' },
-  body: { ownerId: '42' }
-};
+console.log('--- 5. Middleware Simulation (Express) ---');
+// The owner is always resolved on the server (here: a fake database lookup),
+// never from the request body.
+const resourceOwners: Record<string, number> = { '100': 42, '200': 2 };
+const ownershipGuard = requireAuth({
+  roles: ['user'],
+  resourceIdParam: 'id',
+  getResourceOwnerId: async (resourceId) => resourceOwners[resourceId],
+});
 
-try {
-  const expressMiddleware = requireAuth({ roles: ['user'], resourceIdParam: 'id' });
-  expressMiddleware(reqBlocked, {}, () => {
-    console.log('✅ Express Middleware passed unexpectedly.');
-  });
-} catch (err: any) {
-  console.log(`🛡️ Express Middleware blocked unauthorized access: ${err.message}`);
+async function simulateExpress(label: string, req: unknown) {
+  const res = {
+    status(code: number) {
+      return { json: (body: { message: string }) => console.log(`🛡️ ${label}: blocked with ${code} — ${body.message}`) };
+    },
+  };
+  await ownershipGuard(req, res, () => console.log(`✅ ${label}: allowed`));
 }
 
-// Simulating an Express middleware run - Allowed (User 2 tries to access resource owned by 2)
-const reqAllowed = {
-  user: standardUser,
-  params: { id: '100' },
-  body: { ownerId: '2' }
-};
-
-try {
-  const expressMiddleware = requireAuth({ roles: ['user'], resourceIdParam: 'id' });
-  expressMiddleware(reqAllowed, {}, () => {
-    console.log('✅ Express Middleware passed for User 2 accessing own resource.');
-  });
-} catch (err: any) {
-  console.log(`❌ Express Middleware failed: ${err.message}`);
-}
+// IDOR blocked: user 2 requests resource 100 (owned by 42), even when claiming ownership in the body.
+await simulateExpress('User 2 -> resource 100', { user: standardUser, params: { id: '100' }, body: { ownerId: '2' } });
+// Allowed: user 2 requests resource 200 (owned by 2).
+await simulateExpress('User 2 -> resource 200', { user: standardUser, params: { id: '200' } });
+// Unauthenticated request.
+await simulateExpress('Anonymous -> resource 200', { params: { id: '200' } });
 
