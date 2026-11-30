@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from vibeshield.sanitizer import (
+from vibeshield.core.sanitization.sanitizer import (
     VibeShieldSanitizationError,
     escape_html,
     sanitize,

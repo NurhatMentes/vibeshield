@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,9 +7,24 @@ name = "vibeshield-core"
 version = "0.1.0"
 description = "Runtime security engine for AI-generated applications (FastAPI/Flask)"
 readme = "README.md"
-requires-python = ">=3.9"
-license = { text = "MIT" }
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "VibeShield Team" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
 keywords = ["security", "fastapi", "flask", "xss", "sqli", "ssrf", "prompt-injection", "vibe-coding"]
 # AES-256-GCM icin tek zorunlu bagimlilik; framework'ler opsiyoneldir.
 dependencies = ["cryptography>=41.0.0"]
@@ -23,14 +38,39 @@ dev = [
     "pytest-asyncio>=0.21.0",
     "httpx>=0.24.0",
     "uvicorn>=0.20.0",
+    "import-linter>=2.0",
 ]
 
 [project.urls]
 Homepage = "https://github.com/NurhatMentes/vibeshield"
 Repository = "https://github.com/NurhatMentes/vibeshield"
+Issues = "https://github.com/NurhatMentes/vibeshield/issues"
+Changelog = "https://github.com/NurhatMentes/vibeshield/blob/main/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
+where = ["src"]
 include = ["vibeshield*"]
+
+[tool.setuptools.package-data]
+vibeshield = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.importlinter]
+root_package = "vibeshield"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Adapters sit above core (core never imports adapters)"
+type = "layers"
+layers = ["vibeshield.adapters", "vibeshield.core"]
+
+[[tool.importlinter.contracts]]
+name = "Core stays framework-free"
+type = "forbidden"
+source_modules = ["vibeshield.core"]
+forbidden_modules = ["fastapi", "starlette", "flask", "werkzeug"]
+allow_indirect_imports = true

@@ -3,13 +3,13 @@ import sys
 from unittest.mock import MagicMock, patch
 import pytest
 
-from vibeshield.password_protector import (
+from vibeshield.core.auth.password_protector import (
     COMMON_PASSWORDS,
     calculate_shannon_entropy,
     validate_password,
     generate_password_policy_report,
 )
-from vibeshield.middleware.password_validator import validate_password_policy
+from vibeshield.adapters.password_validator import validate_password_policy
 
 # Helpers for mocking Starlette/FastAPI requests
 class MockFastAPIRequest:

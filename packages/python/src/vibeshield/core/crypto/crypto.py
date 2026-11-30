@@ -6,7 +6,7 @@ import base64
 from typing import Any, List, Dict, Union, Tuple
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from ..sanitizer import MAX_DEPTH_LIMIT, VibeShieldSanitizationError
+from ..sanitization.sanitizer import MAX_DEPTH_LIMIT, VibeShieldSanitizationError
 
 # --- HMAC SIGNATURES ---
 

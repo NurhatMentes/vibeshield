@@ -10,10 +10,10 @@ import os
 import sys
 
 # Allow importing from vibeshield/
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from vibeshield.cors_validator import validate_cors_config
-from vibeshield.cors_security import enforce_cors_policy
+from vibeshield.core.network.cors_validator import validate_cors_config
+from vibeshield.core.network.cors_security import enforce_cors_policy
 
 
 print("=============================================================")

@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import re
 
-from vibeshield.prompt_shield import (
+from vibeshield.core.ai.prompt_shield import (
     detect_prompt_injection,
     sanitize_for_llm,
     detect_prompt_leak,
@@ -12,7 +12,7 @@ from vibeshield.prompt_shield import (
     generate_canary_token,
     PromptShield,
 )
-from vibeshield.middleware.prompt_shield_middleware import prompt_shield as prompt_shield_middleware
+from vibeshield.adapters.prompt_shield_middleware import prompt_shield as prompt_shield_middleware
 
 
 class MockFastAPIRequest:

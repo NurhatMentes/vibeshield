@@ -1,10 +1,10 @@
 import pytest
-from vibeshield.deserialization_protector import (
+from vibeshield.core.exec.deserialization_protector import (
     safe_json_parse,
     detect_unsafe_deserialization,
     VibeShieldDeserializationError
 )
-from vibeshield.middleware.safe_parser import enforce_safe_json
+from vibeshield.core.exec.safe_parser import enforce_safe_json
 
 class TestDeserializationProtector:
     # ── safe_json_parse Depth Tests ──────────────────────────────────────────

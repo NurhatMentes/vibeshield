@@ -11,9 +11,9 @@ import os
 import sys
 
 # Allow importing from vibeshield/
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from vibeshield.rce_detector import detect_rce_patterns
+from vibeshield.core.scanners.rce_detector import detect_rce_patterns
 
 print("=============================================================")
 print("[SECURE] VIBESHIELD RCE SECURITY VALIDATION DEMO")

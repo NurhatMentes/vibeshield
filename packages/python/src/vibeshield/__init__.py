@@ -1,5 +1,5 @@
-from .core import VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware, protect_flask_app, global_cache, RAW_BODY_KEY
-from .sanitizer import (
+from .adapters.middleware import VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware, protect_flask_app, global_cache, RAW_BODY_KEY
+from .core.sanitization.sanitizer import (
     sanitize,
     sanitize_string,
     escape_html,
@@ -7,45 +7,45 @@ from .sanitizer import (
     VibeShieldSanitizationError,
     DEFAULT_SKIP_FIELDS,
 )
-from .cache import VibeShieldCache, CachedResponse
-from .errors import handle_exception
-from .fetch import vibe_fetch
-from .stack_sanitizer import sanitize_traceback
-from .jwt_validator import validate_jwt_secret
-from .jwt_security import enforce_jwt_security
-from .cors_validator import validate_cors_config
-from .cors_security import enforce_cors_policy
-from .rce_detector import detect_rce_patterns
-from .ssrf_protector import validate_url
-from .middleware.ssrf_security import enforce_safe_url, VibeShieldSSRFError
-from .command_sanitizer import sanitize_shell_input, validate_safe_command, VibeShieldCommandInjectionError
-from .middleware.safe_exec import safe_exec
-from .deserialization_protector import safe_json_parse, detect_unsafe_deserialization, VibeShieldDeserializationError
-from .middleware.safe_parser import enforce_safe_json
-from .schema_validator import validate_schema, assert_valid_schema, VibeShieldSchemaError
-from .request_validation import validate_query_pairs, is_json_content_type
-from .middleware.request_validator import validate_request
-from .authorization_protector import (
+from .core.cache.cache import VibeShieldCache, CachedResponse
+from .core.errors.errors import handle_exception
+from .core.network.fetch import vibe_fetch
+from .core.errors.stack_sanitizer import sanitize_traceback
+from .core.auth.jwt_validator import validate_jwt_secret
+from .core.auth.jwt_security import enforce_jwt_security
+from .core.network.cors_validator import validate_cors_config
+from .core.network.cors_security import enforce_cors_policy
+from .core.scanners.rce_detector import detect_rce_patterns
+from .core.network.ssrf_protector import validate_url
+from .core.network.ssrf_security import enforce_safe_url, VibeShieldSSRFError
+from .core.exec.command_sanitizer import sanitize_shell_input, validate_safe_command, VibeShieldCommandInjectionError
+from .core.exec.safe_exec import safe_exec
+from .core.exec.deserialization_protector import safe_json_parse, detect_unsafe_deserialization, VibeShieldDeserializationError
+from .core.exec.safe_parser import enforce_safe_json
+from .core.validation.schema_validator import validate_schema, assert_valid_schema, VibeShieldSchemaError
+from .core.validation.request_validation import validate_query_pairs, is_json_content_type
+from .adapters.request_validator import validate_request
+from .core.auth.authorization_protector import (
     validate_resource_ownership,
     check_permission,
     detect_missing_auth_middleware,
     VibeShieldAuthorizationError,
     create_permission_matrix,
 )
-from .middleware.authorization import (
+from .adapters.authorization import (
     require_auth,
     require_role,
     require_permission,
     require_ownership,
 )
-from .password_protector import (
+from .core.auth.password_protector import (
     validate_password,
     calculate_shannon_entropy,
     generate_password_policy_report,
     COMMON_PASSWORDS,
 )
-from .middleware.password_validator import validate_password_policy
-from .prompt_shield import (
+from .adapters.password_validator import validate_password_policy
+from .core.ai.prompt_shield import (
     detect_prompt_injection,
     sanitize_for_llm,
     detect_prompt_leak,
@@ -53,7 +53,7 @@ from .prompt_shield import (
     generate_canary_token,
     PromptShield,
 )
-from .middleware.prompt_shield_middleware import prompt_shield as prompt_shield_middleware
+from .adapters.prompt_shield_middleware import prompt_shield as prompt_shield_middleware
 
 __all__ = [
     "VibeShieldASGIMiddleware",

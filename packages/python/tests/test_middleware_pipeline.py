@@ -18,8 +18,8 @@ from flask import Flask, jsonify, request as flask_request
 from werkzeug.test import create_environ, run_wsgi_app
 
 from vibeshield import RAW_BODY_KEY, VibeShieldASGIMiddleware, VibeShieldSchemaError, VibeShieldWSGIMiddleware, protect_flask_app
-from vibeshield.core import global_cache
-from vibeshield.request_pipeline import DEFAULT_MAX_BODY_BYTES
+from vibeshield.adapters.middleware import global_cache
+from vibeshield.adapters.request_pipeline import DEFAULT_MAX_BODY_BYTES
 
 METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 JSON = {"Content-Type": "application/json"}
@@ -247,7 +247,7 @@ def test_encryption_failure_is_a_masked_500_and_never_forwards_plaintext(make, m
     def broken(*args, **kwargs):
         raise RuntimeError("key service unavailable")
 
-    monkeypatch.setattr("vibeshield.request_pipeline.process_crypto_fields", broken)
+    monkeypatch.setattr("vibeshield.adapters.request_pipeline.process_crypto_fields", broken)
     harness = make(crypto_secret="a-test-secret-key-of-32-bytes!!!", crypto_fields=["ssn"])
     status, data = post_json(harness, {"ssn": "123-45-6789"})
     assert status == 500

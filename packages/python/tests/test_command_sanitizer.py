@@ -2,12 +2,12 @@ import pytest
 from unittest.mock import patch, MagicMock
 import logging
 
-from vibeshield.command_sanitizer import (
+from vibeshield.core.exec.command_sanitizer import (
     sanitize_shell_input,
     validate_safe_command,
     VibeShieldCommandInjectionError
 )
-from vibeshield.middleware.safe_exec import safe_exec
+from vibeshield.core.exec.safe_exec import safe_exec
 
 
 class TestCommandSanitizer:

@@ -11,7 +11,7 @@ import os
 import sys
 
 # Allow importing from vibeshield/
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from vibeshield import (
     safe_json_parse,

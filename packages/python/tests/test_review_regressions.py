@@ -33,11 +33,11 @@ from vibeshield import (
     validate_query_pairs,
     validate_schema,
 )
-from vibeshield.cache import CachedResponse
-from vibeshield.core import global_cache
-from vibeshield.middleware.request_validator import validate_request
-from vibeshield.schema_validator import MAX_VALIDATION_ERRORS, _anchor_dollar
-from vibeshield.security.crypto import process_crypto_fields
+from vibeshield.core.cache.cache import CachedResponse
+from vibeshield.adapters.middleware import global_cache
+from vibeshield.adapters.request_validator import validate_request
+from vibeshield.core.validation.schema_validator import MAX_VALIDATION_ERRORS, _anchor_dollar
+from vibeshield.core.crypto.crypto import process_crypto_fields
 
 SECRET = "a-test-secret-key-of-32-bytes!!!"
 REQUIRED_SCHEMA = {"name": {"type": "string", "required": True}}
