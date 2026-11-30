@@ -13,6 +13,7 @@ yalnızca eski davranışla uyumluluk içindir; meşru veriyi değiştirir ve te
 """
 
 import re
+from collections.abc import Mapping
 from typing import Any, Dict, FrozenSet, List, Optional
 
 
@@ -29,6 +30,8 @@ DEFAULT_SKIP_FIELDS = (
 )
 
 DEFAULT_MAX_DEPTH = 64
+# `max_depth` için üst sınır: daha büyük değerler özyineleme sınırını aşabilir.
+MAX_DEPTH_LIMIT = 256
 
 # Prototip zincirine yazılmasına yol açan anahtarlar (TypeScript tarafıyla aynı liste).
 _UNSAFE_KEYS = frozenset({"__proto__", "constructor", "prototype"})
@@ -74,6 +77,8 @@ def strip_html_tags(text: str) -> str:
     # ardından gelen metinle birleşip yeni bir etiket oluşturabilirler (`<<b>script>`).
     pending_brackets = 0
     cursor = 0
+    # Bir kez '>' bulunamadıysa ileride de yoktur; her kapanmamış etiket için yeniden aranmaz.
+    has_closing_bracket_ahead = True
 
     def append(start: int, end: int) -> None:
         nonlocal pending_brackets
@@ -97,8 +102,9 @@ def strip_html_tags(text: str) -> str:
             cursor = open_at + 1
             continue
 
-        close_at = text.find(">", open_at + 1)
+        close_at = text.find(">", open_at + 1) if has_closing_bracket_ahead else -1
         if close_at == -1:
+            has_closing_bracket_ahead = False
             cursor = open_at + 1  # kapanmamış etiket: yalnızca '<' atılır
             continue
 
@@ -122,6 +128,7 @@ def strip_html_tags(text: str) -> str:
 
 
 # Harflerin arasına sekme/satır sonu/kontrol karakteri sokularak gizlenmiş şemaları da yakalar.
+# Şemadan sonra ':' zorunludur; aksi halde "JavaScript developer" gibi düz metin de eşleşirdi.
 _GAP = r"[\x00-\x20]*"
 
 
@@ -129,22 +136,26 @@ def _obfuscated(word: str) -> str:
     return _GAP.join(re.escape(char) for char in word)
 
 
+# re.ASCII: IGNORECASE'in 'ſ', 'ı', 'İ' gibi ASCII dışı harfleri eşleştirmesini önler (JS /i ile aynı sonuç).
+_SCHEME_FLAGS = re.IGNORECASE | re.ASCII
 _DANGEROUS_SCHEME = re.compile(
-    r"^[\x00-\x20]*(?:%s|%s|%s%s:%s%s)" % (
-        _obfuscated("javascript"), _obfuscated("vbscript"),
+    r"^%s(?:(?:%s|%s)%s:|(%s%s:%s%s))" % (
+        _GAP, _obfuscated("javascript"), _obfuscated("vbscript"), _GAP,
         _obfuscated("data"), _GAP, _GAP, _obfuscated("text/html"),
     ),
-    re.IGNORECASE,
+    _SCHEME_FLAGS,
 )
-_IS_DATA_SCHEME = re.compile(r"^[\x00-\x20]*d", re.IGNORECASE)
-_NUMERIC_ENTITY = re.compile(r"&#(x[0-9a-f]{1,6}|[0-9]{1,7});?", re.IGNORECASE)
-_NAMED_SCHEME_ENTITY = re.compile(r"&(colon|tab|newline);", re.IGNORECASE)
-_NAMED_ENTITY_VALUES = {"colon": ":", "tab": "\t", "newline": "\n"}
+# Tarayıcılar sayısal varlıklarda baştaki sıfırları ve sondaki ';' eksikliğini kabul eder.
+_SCHEME_ENTITY = re.compile(r"&(?:#x0*([0-9a-f]{1,6})|#0*([0-9]{1,7})|(colon|tab|newline|sol));?", _SCHEME_FLAGS)
+_NAMED_ENTITY_VALUES = {"colon": ":", "tab": "\t", "newline": "\n", "sol": "/"}
+_SAFE_SCHEME_PREFIX = "unsafe-protocol:"
 
 
-def _decode_numeric_entity(match: "re.Match") -> str:
-    code = match.group(1)
-    point = int(code[1:], 16) if code[0] in "xX" else int(code, 10)
+def _decode_scheme_entity(match: "re.Match") -> str:
+    hex_code, decimal_code, name = match.groups()
+    if name:
+        return _NAMED_ENTITY_VALUES[name.lower()]
+    point = int(hex_code, 16) if hex_code else int(decimal_code, 10)
     # Vekil (surrogate) kod noktaları tek başına geçerli bir karakter değildir.
     if 0 < point <= 0x10FFFF and not (0xD800 <= point <= 0xDFFF):
         return chr(point)
@@ -152,8 +163,8 @@ def _decode_numeric_entity(match: "re.Match") -> str:
 
 
 def _decode_scheme_entities(value: str) -> str:
-    value = _NUMERIC_ENTITY.sub(_decode_numeric_entity, value)
-    return _NAMED_SCHEME_ENTITY.sub(lambda m: _NAMED_ENTITY_VALUES[m.group(1).lower()], value)
+    """Yalnızca TESPİT için: şemayı gizleyebilecek HTML varlıklarını tek geçişte çözer."""
+    return _SCHEME_ENTITY.sub(_decode_scheme_entity, value)
 
 
 def neutralize_dangerous_scheme(text: str) -> str:
@@ -161,26 +172,33 @@ def neutralize_dangerous_scheme(text: str) -> str:
     Değer tehlikeli bir URL şemasıyla BAŞLIYORSA şemayı etkisizleştirir. Cümle içindeki
     "javascript:" ifadesi ("I love javascript: it's great") olduğu gibi kalır.
     """
-    value = text
-    match = _DANGEROUS_SCHEME.match(value)
-    if not match:
-        if "&" not in value:
-            return text
-        # `jav&#x61;script:` gibi HTML varlıklarıyla gizlenmiş şema: yalnızca saldırıysa çözülür.
-        decoded = _decode_scheme_entities(value)
-        match = _DANGEROUS_SCHEME.match(decoded) if decoded != value else None
-        if not match:
-            return text
-        value = decoded
-    rest = value[match.end():]
-    if _IS_DATA_SCHEME.match(match.group(0)):
-        return f"unsafe-protocol:text/html{rest}"
-    return f"unsafe-protocol{rest}"
+    match = _DANGEROUS_SCHEME.match(text)
+    if match:
+        rest = text[match.end():]
+        return f"{_SAFE_SCHEME_PREFIX}text/html{rest}" if match.group(1) else f"{_SAFE_SCHEME_PREFIX}{rest}"
+    # `jav&#x61;script:` gibi HTML varlıklarıyla gizlenmiş şema. Çözülmüş metin yalnızca tespit
+    # için kullanılır; çıktıya ASLA yazılmaz (aksi halde `&#60;img&#62;` canlı bir etikete dönüşürdü).
+    # Özgün metnin başına güvenli önek eklemek, değerin artık bir şemayla başlamamasını sağlar.
+    if "&" in text and _DANGEROUS_SCHEME.match(_decode_scheme_entities(text)):
+        return f"{_SAFE_SCHEME_PREFIX}{text}"
+    return text
 
 
 def _escape_sql_legacy(value: str) -> str:
     """Eski SQL kaçışı (yalnızca `sql: "escape"` ile). Meşru veriyi değiştirir."""
     return value.replace("'", "''").replace("--", "__").replace("/*", "/+").replace("*/", "+/")
+
+
+def _resolve_xss_mode(mode: Any) -> str:
+    """Tanınmayan bir mod korumayı sessizce kapatmamalı: bilinmeyen her değer "strip" sayılır."""
+    return mode if mode in ("escape", "off") else "strip"
+
+
+def _resolve_max_depth(requested: Any) -> int:
+    """Geçerli derinlik sınırı: pozitif tam sayı, en fazla MAX_DEPTH_LIMIT."""
+    if isinstance(requested, bool) or not isinstance(requested, int) or requested <= 0:
+        return DEFAULT_MAX_DEPTH
+    return min(requested, MAX_DEPTH_LIMIT)
 
 
 def sanitize_string(val: str, options: Optional[Dict[str, Any]] = None) -> str:
@@ -195,7 +213,7 @@ def sanitize_string(val: str, options: Optional[Dict[str, Any]] = None) -> str:
 
     options = options or {}
     clean = val
-    xss_mode = options.get("xss") or "strip"
+    xss_mode = _resolve_xss_mode(options.get("xss"))
 
     if xss_mode != "off":
         if xss_mode == "strip":
@@ -220,40 +238,65 @@ def is_unsafe_key(key: Any, options: Optional[Dict[str, Any]] = None) -> bool:
     return sanitize_string(key, options) != key
 
 
-def is_operator_query_key(key: str) -> bool:
-    """Sorgu anahtarı NoSQL operatörü taşıyor mu? (`$where`, `user[$ne]`)"""
-    return key.startswith("$") or "[$" in key
+def is_unsafe_query_key(key: Any, options: Optional[Dict[str, Any]] = None) -> bool:
+    """
+    Sorgu anahtarı atılmalı mı? Köşeli parantez ya da nokta ile iç içe yazılmış anahtarların
+    (`user[$ne]`, `a[__proto__][x]`, `a.$where`) her parçası ayrı ayrı denetlenir; sorgu
+    ayrıştırıcıları bunları iç içe nesnelere çevirir.
+    """
+    if not isinstance(key, str):
+        return False
+    if is_unsafe_key(key, options):
+        return True
+    return any(segment.startswith("$") or segment in _UNSAFE_KEYS for segment in re.split(r"[\[\].]", key))
 
 
-def _sanitize_value(val: Any, options: Optional[Dict[str, Any]], skip: FrozenSet[str], depth: int, max_depth: int, seen: set) -> Any:
+class _Traversal:
+    def __init__(self, options: Optional[Dict[str, Any]], skip: FrozenSet[str], max_depth: int):
+        self.options = options
+        self.skip = skip
+        self.max_depth = max_depth
+        # Şu an işlenmekte olan kaplar (döngü tespiti).
+        self.active: set = set()
+        # İşlenmesi bitmiş kapların sonucu: paylaşılan alt ağaçlar bir kez temizlenir.
+        # Girdi çağrı boyunca canlı kaldığı için id() değerleri kararlıdır.
+        self.finished: Dict[int, Any] = {}
+
+
+def _sanitize_value(val: Any, depth: int, traversal: _Traversal) -> Any:
     if isinstance(val, str):
-        return sanitize_string(val, options)
+        return sanitize_string(val, traversal.options)
 
-    # Yalnızca düz dict ve list dolaşılır; diğer nesneler düzleştirilmeden olduğu gibi döner.
-    is_list = type(val) is list
-    if not is_list and type(val) is not dict:
+    # dict/list/tuple ve alt sınıfları (OrderedDict, defaultdict ...) dolaşılır; JSON'a
+    # dönüşebildikleri için atlanmaları korumayı sessizce devre dışı bırakırdı.
+    is_sequence = isinstance(val, (list, tuple))
+    if not is_sequence and not isinstance(val, Mapping):
         return val
 
-    if depth >= max_depth:
-        raise VibeShieldSanitizationError(f"Input nesting exceeds the maximum depth of {max_depth}")
     marker = id(val)
-    if marker in seen:
+    if marker in traversal.finished:
+        return traversal.finished[marker]
+    if depth >= traversal.max_depth:
+        raise VibeShieldSanitizationError(f"Input nesting exceeds the maximum depth of {traversal.max_depth}")
+    if marker in traversal.active:
         raise VibeShieldSanitizationError("Circular reference detected in input")
-    seen.add(marker)
+    traversal.active.add(marker)
 
-    if is_list:
-        result: Any = [_sanitize_value(item, options, skip, depth + 1, max_depth, seen) for item in val]
+    if is_sequence:
+        items = [_sanitize_value(item, depth + 1, traversal) for item in val]
+        result: Any = tuple(items) if isinstance(val, tuple) else items
     else:
         result = {}
         for key, value in val.items():
-            if is_unsafe_key(key, options):
+            if is_unsafe_key(key, traversal.options):
                 continue
-            if isinstance(value, str) and key in skip:
+            if isinstance(value, str) and key in traversal.skip:
                 result[key] = value
             else:
-                result[key] = _sanitize_value(value, options, skip, depth + 1, max_depth, seen)
+                result[key] = _sanitize_value(value, depth + 1, traversal)
 
-    seen.discard(marker)
+    traversal.active.discard(marker)
+    traversal.finished[marker] = result
     return result
 
 
@@ -269,10 +312,7 @@ def sanitize(val: Any, options: Optional[Dict[str, Any]] = None) -> Any:
     options = options or {}
     skip_fields = options.get("skip_fields")
     skip = frozenset(DEFAULT_SKIP_FIELDS if skip_fields is None else skip_fields)
-    requested_depth = options.get("max_depth")
-    is_valid_depth = isinstance(requested_depth, int) and not isinstance(requested_depth, bool) and requested_depth > 0
-    max_depth = requested_depth if is_valid_depth else DEFAULT_MAX_DEPTH
-    return _sanitize_value(val, options, skip, 0, max_depth, set())
+    return _sanitize_value(val, 0, _Traversal(options, skip, _resolve_max_depth(options.get("max_depth"))))
 
 
 def sanitize_query_pairs(pairs: List[Any], options: Optional[Dict[str, Any]] = None) -> List[Any]:
@@ -283,5 +323,5 @@ def sanitize_query_pairs(pairs: List[Any], options: Optional[Dict[str, Any]] = N
     return [
         (key, sanitize_string(value, options))
         for key, value in pairs
-        if not (isinstance(key, str) and (is_operator_query_key(key) or is_unsafe_key(key, options)))
+        if not is_unsafe_query_key(key, options)
     ]

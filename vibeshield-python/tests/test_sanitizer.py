@@ -93,9 +93,21 @@ def test_non_plain_objects_pass_through():
         def __init__(self, amount):
             self.amount = amount
 
-    money, values, data = Money(5), ("<b>x</b>",), b"<b>raw</b>"
-    result = sanitize({"money": money, "values": values, "data": data})
-    assert result["money"] is money and result["values"] is values and result["data"] is data
+    money, data = Money(5), b"<b>raw</b>"
+    result = sanitize({"money": money, "data": data})
+    assert result["money"] is money and result["data"] is data
+
+
+def test_tuples_and_container_subclasses_are_sanitized():
+    from collections import OrderedDict, defaultdict
+
+    class Tags(list):
+        pass
+
+    assert sanitize({"t": ("<script>alert(1)</script>ok", {"$where": "1"})}) == {"t": ("ok", {})}
+    assert sanitize(OrderedDict({"$where": "x", "a": "<b>1</b>"})) == {"a": "1"}
+    assert sanitize(defaultdict(list, {"$ne": 1, "k": ["<i>v</i>"]})) == {"k": ["v"]}
+    assert sanitize(Tags(["<b>x</b>"])) == ["x"]
 
 
 def test_depth_limit_and_cycles():
@@ -117,15 +129,56 @@ def test_depth_limit_and_cycles():
 
 
 def test_query_pairs_drop_operator_and_markup_keys():
-    pairs = [("user[$ne]", "x"), ("$where", "1"), ("<script>k</script>", "v"), ("q", "<b>ok</b>"), ("price$", "5")]
+    pairs = [
+        ("user[$ne]", "x"), ("$where", "1"), ("<script>k</script>", "v"), ("a[__proto__][x]", "1"),
+        ("constructor[prototype][y]", "2"), ("a.$ne", "1"), ("q", "<b>ok</b>"), ("price$", "5"),
+    ]
     assert sanitize_query_pairs(pairs) == [("q", "ok"), ("price$", "5")]
 
 
+def test_scheme_detection_requires_colon_and_never_emits_decoded_markup():
+    for text in ["JavaScript developer", "Javascript", "vbscript", "java\u017fcript:alert(1)", "&newl\u0131ne; x"]:
+        assert sanitize(text) == text
+    payload = "&#106;avascript:&#60;img src=x onerror=alert(1)&#62;"
+    assert sanitize(payload) == "unsafe-protocol:" + payload
+    assert sanitize("&#00000106;avascript:alert(1)").startswith("unsafe-protocol:")
+    assert sanitize("data:text&sol;html;base64,AAAA").startswith("unsafe-protocol:")
+
+
+def test_unknown_xss_mode_falls_back_to_strip():
+    for mode in ["Strip", "", False, 0, "none"]:
+        assert sanitize("<b>x", {"xss": mode}) == "x"
+
+
+def test_max_depth_must_be_an_integer_and_is_clamped():
+    def nested(levels):
+        value = "x"
+        for _ in range(levels):
+            value = [value]
+        return value
+
+    with pytest.raises(VibeShieldSanitizationError):
+        sanitize(nested(70), {"max_depth": 2.5})
+    with pytest.raises(VibeShieldSanitizationError):
+        sanitize(nested(5000), {"max_depth": 10**9})
+    assert sanitize(nested(200), {"max_depth": 10**9}) == nested(200)
+
+
+def test_shared_structures_are_sanitized_in_linear_time():
+    shared = ["<b>x</b>"]
+    for _ in range(40):
+        shared = [shared, shared]
+    start = time.perf_counter()
+    result = sanitize(shared)
+    assert time.perf_counter() - start < 0.5
+    assert result[0][0] is result[1][1]
+
+
 def test_linear_time_on_hostile_input():
-    for payload in ["<script " * 40000, "<" * 300000, "<a" * 150000, "<script>" * 40000]:
+    for payload in ["<script " * 200000, "<" * 300000, "<a" * 500000, "<script>" * 40000, "&#106;" * 100000]:
         start = time.perf_counter()
         sanitize(payload)
-        assert time.perf_counter() - start < 1.0
+        assert time.perf_counter() - start < 1.5
 
 
 def test_output_never_contains_a_tag_start_fuzz():
