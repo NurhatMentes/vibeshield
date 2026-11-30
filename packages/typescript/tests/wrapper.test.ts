@@ -140,7 +140,7 @@ describe('VibeShield Core Wrapper (Module A)', () => {
     expect(callCount).toBe(1);
   });
 
-  it('should sort query parameters for consistent cache keys and prevent cache poisoning', async () => {
+  it('should serve the same cache entry when the same query parameters arrive in another order', async () => {
     let callCount = 0;
     const handler = () => {
       callCount++;
