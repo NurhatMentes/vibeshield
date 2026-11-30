@@ -63,6 +63,7 @@ const EXPECTED_EXPORTS = [
   'validateResourceOwnership',
   'validateSafeCommand',
   'validateSchema',
+  'resolveAndValidateUrl',
   'validateUrl',
   'vibeFetch',
   'vibeShield',

@@ -118,27 +118,112 @@ export interface LoggingOptions {
   performanceThresholdMs?: number;
 }
 
+/** A slot held by one in-flight call. Exactly one of `settle` / `release` should be called; later calls are ignored. */
+export interface BudgetReservation {
+  /** Records the tokens the call used (omit when unknown) and frees the slot. */
+  settle(tokens?: number): void;
+  /** Frees the slot and gives the request back: the call never reached the upstream service. */
+  release(): void;
+}
+
+/** The part of a budget tracker that `vibeFetch` uses. Implemented by `BudgetTracker`. */
+export interface BudgetTrackerLike {
+  acquire(options?: BudgetOptions, signal?: AbortSignal): Promise<BudgetReservation>;
+  recordUsage(tokens: number, options?: BudgetOptions): void;
+}
+
 export interface BudgetOptions {
   /**
-   * Enable the VibeBudgeter shield for external requests.
-   * @default false
+   * Enable the VibeBudgeter shield for external requests. Must be a boolean.
    */
   enabled: boolean;
 
   /**
-   * Maximum allowed external API calls per UTC day.
+   * Maximum allowed external API calls per UTC day (non-negative integer).
    */
   maxDailyRequests?: number;
 
   /**
-   * Estimated dollar cost per LLM token.
+   * Estimated dollar cost per LLM token (finite, non-negative).
+   * Required when `dailyDollarLimit` is set.
    */
   estimatedCostPerToken?: number;
 
   /**
-   * Maximum estimated dollar amount allowed per UTC day.
+   * Maximum estimated dollar amount allowed per UTC day (finite, non-negative).
    */
   dailyDollarLimit?: number;
+
+  /**
+   * Tracker that holds the counters. Share one tracker between calls that must draw from the same budget.
+   * Without it, `vibeFetch` keeps one tracker per options object (by identity), so pass the SAME object on
+   * every call: an object literal written inline in the call creates a fresh budget each time.
+   */
+  tracker?: BudgetTrackerLike;
+}
+
+/** One address returned by a DNS lookup: the address text, or an object with an `address` field. */
+export type SsrfLookupAddress = string | { address: string; family?: number };
+
+export interface SsrfOptions {
+  /**
+   * Hostnames (or IP literals) that are always allowed, compared exactly after normalisation.
+   * An allowed host is neither range-checked nor resolved.
+   */
+  allowHosts?: string[];
+
+  /**
+   * Allow loopback, private, carrier-grade NAT, link-local, unique-local and site-local addresses and
+   * `localhost` / cluster-internal names. Cloud metadata endpoints stay blocked.
+   * @default false
+   */
+  allowPrivateNetworks?: boolean;
+
+  /**
+   * Allow hostnames with non-ASCII labels (Unicode, punycode or percent-encoded spelling).
+   * Set to `false` to reject every internationalized hostname.
+   * @default true
+   */
+  allowInternationalHosts?: boolean;
+
+  /**
+   * DNS resolver used by `resolveAndValidateUrl` and `vibeFetch`: returns every address of a hostname.
+   * Defaults to `dns.promises.lookup(host, { all: true })`. Ignored by the static `validateUrl`.
+   */
+  lookup?: (hostname: string) => Promise<SsrfLookupAddress[]> | SsrfLookupAddress[];
+}
+
+export interface UrlValidationResult {
+  safe: boolean;
+  /** Fixed description of the block. Never contains the submitted URL. */
+  reason?: string;
+  /** Machine-readable form of `reason`, for example `loopback` or `forbidden_protocol`. */
+  code?: string;
+}
+
+export interface ResolvedUrlValidationResult extends UrlValidationResult {
+  /** Canonical form of the URL (ASCII host, default port removed). Only set when `safe`. */
+  url?: string;
+  /** The addresses the hostname resolved to at check time. Empty for an allow-listed host. */
+  addresses?: string[];
+}
+
+/** Third argument of `vibeFetch`. Unknown keys throw. */
+export interface VibeFetchOptions {
+  budget?: BudgetOptions;
+
+  /**
+   * SSRF policy for the request and every redirect hop. The check is on by default;
+   * `false` turns it off explicitly.
+   */
+  ssrf?: false | SsrfOptions;
+
+  /**
+   * Milliseconds allowed until the final response headers arrive (DNS, redirects and budget
+   * accounting included). Reading the returned body is not covered; pass your own `signal` for that.
+   * @default 30000
+   */
+  timeoutMs?: number;
 }
 
 export interface VibeShieldOptions {

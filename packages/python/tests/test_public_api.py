@@ -60,6 +60,7 @@ EXPECTED_PUBLIC_NAMES = [
     "validate_resource_ownership",
     "validate_safe_command",
     "validate_schema",
+    "resolve_and_validate_url",
     "validate_url",
     "vibe_fetch",
 ]
