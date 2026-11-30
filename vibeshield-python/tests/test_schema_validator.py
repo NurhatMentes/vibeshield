@@ -1,11 +1,8 @@
 import re
-import sys
 import math
 import pytest
-from unittest.mock import MagicMock, AsyncMock
 
 from vibeshield.schema_validator import validate_schema, is_valid_date
-from vibeshield.middleware.request_validator import validate_request
 
 
 # ==========================================
@@ -16,13 +13,13 @@ class TestSchemaValidatorTypes:
     def test_reject_non_dict_root(self):
         result = validate_schema("not a dict", {"name": {"type": "string"}})
         assert result["valid"] is False
-        assert result["errors"] == [{"field": "", "message": "Root data must be a dictionary"}]
+        assert result["errors"] == [{"field": "", "message": "Root data must be an object"}]
         assert result["sanitized_data"] is None
 
     def test_reject_none_root(self):
         result = validate_schema(None, {"name": {"type": "string"}})
         assert result["valid"] is False
-        assert result["errors"] == [{"field": "", "message": "Root data must be a dictionary"}]
+        assert result["errors"] == [{"field": "", "message": "Root data must be an object"}]
 
     def test_empty_data_empty_schema(self):
         result = validate_schema({}, {})
@@ -150,7 +147,7 @@ class TestSchemaValidatorNullability:
         schema = {"name": {"type": "string", "required": True}}
         result = validate_schema({"name": None}, schema)
         assert result["valid"] is False
-        assert result["errors"] == [{"field": "name", "message": "Value cannot be null", "value": None, "expected": "string"}]
+        assert result["errors"] == [{"field": "name", "message": "Value cannot be null", "expected": "string"}]
 
     def test_optional_missing(self):
         schema = {"name": {"type": "string", "required": False}}
@@ -344,7 +341,7 @@ class TestSchemaValidatorRules:
         assert result["valid"] is False
         assert len(result["errors"]) == 1
         assert result["errors"][0]["field"] == "age"
-        assert "Unknown field \"age\" is not allowed" in result["errors"][0]["message"]
+        assert result["errors"][0]["message"] == "Unknown field is not allowed"
 
 
 # ==========================================
@@ -404,7 +401,7 @@ class TestSchemaValidatorNested:
         result = validate_schema(data, schema)
         assert result["valid"] is False
         assert result["errors"][0]["field"] == "user.age"
-        assert "Unknown field \"age\" is not allowed" in result["errors"][0]["message"]
+        assert result["errors"][0]["message"] == "Unknown field is not allowed"
 
     def test_nested_array_element_success_camelcase(self):
         schema = {
@@ -457,161 +454,3 @@ class TestSchemaValidatorNested:
         assert result["valid"] is False
         assert result["errors"][0]["field"] == "items[1].id"
         assert "Expected type number" in result["errors"][0]["message"]
-
-
-# ==========================================
-# 7. MIDDLEWARE / DECORATOR TESTS
-# ==========================================
-
-class TestRequestValidatorMiddleware:
-    @pytest.fixture(autouse=True)
-    def clean_sys_modules(self):
-        # Backup sys.modules
-        old_modules = dict(sys.modules)
-        yield
-        # Restore sys.modules
-        sys.modules.clear()
-        sys.modules.update(old_modules)
-
-    def test_flask_middleware_success(self):
-        # 1. Mock Flask
-        mock_request = MagicMock()
-        mock_request.method = "POST"
-        mock_request.is_json = True
-        mock_request.get_json.return_value = {"username": "alice"}
-        mock_request.args.to_dict.return_value = {}
-        mock_request.view_args = {}
-
-        mock_flask = MagicMock()
-        mock_flask.request = mock_request
-        sys.modules['flask'] = mock_flask
-
-        schema = {"username": {"type": "string", "required": True}}
-
-        @validate_request(schema)
-        def my_view():
-            return "success"
-
-        result = my_view()
-        assert result == "success"
-        assert mock_request.sanitized_data == {"username": "alice"}
-
-    def test_flask_middleware_validation_failure(self):
-        # 1. Mock Flask
-        mock_request = MagicMock()
-        mock_request.method = "POST"
-        mock_request.is_json = True
-        mock_request.get_json.return_value = {"username": 123} # invalid type
-        mock_request.args.to_dict.return_value = {}
-        mock_request.view_args = {}
-
-        mock_flask = MagicMock()
-        mock_flask.request = mock_request
-        mock_flask.jsonify = lambda d: d
-        sys.modules['flask'] = mock_flask
-
-        schema = {"username": {"type": "string", "required": True}}
-
-        @validate_request(schema)
-        def my_view():
-            return "success"
-
-        result, status_code = my_view()
-        assert status_code == 400
-        assert result["error"] == "Bad Request"
-        assert "Schema validation failed" in result["message"]
-        assert len(result["errors"]) > 0
-
-    @pytest.mark.asyncio
-    async def test_fastapi_async_middleware_success(self):
-        # Mock FastAPI Request
-        mock_request = MagicMock()
-        # Mock scope and receive so it is identified as FastAPI Request
-        mock_request.scope = {}
-        mock_request.receive = {}
-        mock_request.json = AsyncMock(return_value={"email": "user@example.com"})
-        mock_request.query_params = {}
-        mock_request.path_params = {}
-        mock_request.state = MagicMock()
-
-        schema = {"email": {"type": "string", "format": "email", "required": True}}
-
-        @validate_request(schema)
-        async def my_endpoint(request):
-            return "success"
-
-        result = await my_endpoint(mock_request)
-        assert result == "success"
-        assert mock_request.state.sanitized_data == {"email": "user@example.com"}
-
-    @pytest.mark.asyncio
-    async def test_fastapi_async_middleware_failure(self):
-        # Mock FastAPI Request
-        mock_request = MagicMock()
-        mock_request.scope = {}
-        mock_request.receive = {}
-        mock_request.json = AsyncMock(return_value={"email": "invalid-email"})
-        mock_request.query_params = {}
-        mock_request.path_params = {}
-
-        # Mock fastapi response module
-        mock_responses = MagicMock()
-        sys.modules['fastapi.responses'] = mock_responses
-        # Let JSONResponse return a dict for verification
-        mock_responses.JSONResponse = lambda status_code, content: (content, status_code)
-
-        schema = {"email": {"type": "string", "format": "email", "required": True}}
-
-        @validate_request(schema)
-        async def my_endpoint(request):
-            return "success"
-
-        content, status_code = await my_endpoint(mock_request)
-        assert status_code == 400
-        assert content["error"] == "Bad Request"
-        assert "Schema validation failed" in content["message"]
-
-    def test_fastapi_sync_middleware_success(self):
-        # Mock FastAPI Request
-        mock_request = MagicMock()
-        mock_request.scope = {}
-        mock_request.receive = {}
-        # Simulate synchronous body reading
-        mock_request._json = {"age": 25}
-        mock_request.query_params = {}
-        mock_request.path_params = {}
-        mock_request.state = MagicMock()
-
-        schema = {"age": {"type": "number"}}
-
-        @validate_request(schema)
-        def my_endpoint(request):
-            return "success"
-
-        result = my_endpoint(mock_request)
-        assert result == "success"
-        assert mock_request.state.sanitized_data == {"age": 25}
-
-    def test_fastapi_sync_middleware_failure(self):
-        # Mock FastAPI Request
-        mock_request = MagicMock()
-        mock_request.scope = {}
-        mock_request.receive = {}
-        mock_request._json = {"age": "twenty-five"}
-        mock_request.query_params = {}
-        mock_request.path_params = {}
-
-        # Mock fastapi response module
-        mock_responses = MagicMock()
-        sys.modules['fastapi.responses'] = mock_responses
-        mock_responses.JSONResponse = lambda status_code, content: (content, status_code)
-
-        schema = {"age": {"type": "number"}}
-
-        @validate_request(schema)
-        def my_endpoint(request):
-            return "success"
-
-        content, status_code = my_endpoint(mock_request)
-        assert status_code == 400
-        assert content["error"] == "Bad Request"

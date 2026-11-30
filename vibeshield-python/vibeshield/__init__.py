@@ -1,4 +1,4 @@
-from .core import VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware, global_cache
+from .core import VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware, protect_flask_app, global_cache, RAW_BODY_KEY
 from .sanitizer import (
     sanitize,
     sanitize_string,
@@ -22,7 +22,8 @@ from .command_sanitizer import sanitize_shell_input, validate_safe_command, Vibe
 from .middleware.safe_exec import safe_exec
 from .deserialization_protector import safe_json_parse, detect_unsafe_deserialization, VibeShieldDeserializationError
 from .middleware.safe_parser import enforce_safe_json
-from .schema_validator import validate_schema
+from .schema_validator import validate_schema, assert_valid_schema, VibeShieldSchemaError
+from .request_validation import validate_query_pairs, is_json_content_type
 from .middleware.request_validator import validate_request
 from .authorization_protector import (
     validate_resource_ownership,
@@ -57,6 +58,8 @@ from .middleware.prompt_shield_middleware import prompt_shield as prompt_shield_
 __all__ = [
     "VibeShieldASGIMiddleware",
     "VibeShieldWSGIMiddleware",
+    "protect_flask_app",
+    "RAW_BODY_KEY",
     "global_cache",
     "sanitize",
     "sanitize_string",
@@ -86,6 +89,10 @@ __all__ = [
     "enforce_safe_json",
     "VibeShieldDeserializationError",
     "validate_schema",
+    "assert_valid_schema",
+    "VibeShieldSchemaError",
+    "validate_query_pairs",
+    "is_json_content_type",
     "validate_request",
     "validate_resource_ownership",
     "check_permission",
@@ -109,7 +116,3 @@ __all__ = [
     "PromptShield",
     "prompt_shield_middleware",
 ]
-
-
-
-

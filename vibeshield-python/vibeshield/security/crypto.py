@@ -6,6 +6,8 @@ import base64
 from typing import Any, List, Dict, Union, Tuple
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from ..sanitizer import MAX_DEPTH_LIMIT, VibeShieldSanitizationError
+
 # --- HMAC SIGNATURES ---
 
 def generate_hmac(data: str, secret: str) -> str:
@@ -177,18 +179,26 @@ def decrypt_aes(cipher_text: str, secret: str) -> str:
 
 # --- RECURSIVE FIELD ENGINE ---
 
-def process_crypto_fields(val: Any, fields: List[str], encrypt: bool, secret: str) -> Any:
+# Prototip anahtarları (temizleyicideki ve TypeScript tarafındaki listeyle aynı) sonuca taşınmaz.
+_UNSAFE_KEYS = frozenset({"__proto__", "constructor", "prototype"})
+
+
+def process_crypto_fields(val: Any, fields: List[str], encrypt: bool, secret: str, depth: int = 0) -> Any:
     """
     Recursively traverse an object (dict, list) and encrypt/decrypt specific fields.
     """
     if val is None or not isinstance(val, (dict, list)):
         return val
+    if depth > MAX_DEPTH_LIMIT:
+        raise VibeShieldSanitizationError(f"Input nesting exceeds the maximum depth of {MAX_DEPTH_LIMIT}")
 
     if isinstance(val, list):
-        return [process_crypto_fields(item, fields, encrypt, secret) for item in val]
+        return [process_crypto_fields(item, fields, encrypt, secret, depth + 1) for item in val]
 
     result = {}
     for k, v in val.items():
+        if k in _UNSAFE_KEYS:
+            continue
         if k in fields:
             if encrypt:
                 str_val = v if isinstance(v, str) else json.dumps(v, separators=(',', ':'))
@@ -203,7 +213,7 @@ def process_crypto_fields(val: Any, fields: List[str], encrypt: bool, secret: st
                 else:
                     result[k] = v
         elif isinstance(v, (dict, list)):
-            result[k] = process_crypto_fields(v, fields, encrypt, secret)
+            result[k] = process_crypto_fields(v, fields, encrypt, secret, depth + 1)
         else:
             result[k] = v
             

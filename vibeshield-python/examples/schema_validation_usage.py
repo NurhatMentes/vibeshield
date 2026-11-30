@@ -102,14 +102,15 @@ def run_demo():
         "unknown_root_field": "hack"             # Whitelist violation (unknown root field)
     }
     
-    # Let's adjust website to trigger format error (url match is regex ^https?://[^\s/$.?#].[^\s]*$)
+    # Not an http(s) URL -> format error
     invalid_data["profile"]["website"] = "invalid_uri"
     
     result_invalid = validate_schema(invalid_data, user_schema)
     print(f"Validation Valid: {result_invalid['valid']}")
     print("Errors Found:")
     for error in result_invalid['errors']:
-        print(f" - Field: '{error['field']}' -> {error['message']} (value: {repr(error.get('value'))})")
+        # Errors carry the field path and a message only; submitted values are never echoed.
+        print(f" - Field: '{error['field']}' -> {error['message']}")
 
 if __name__ == "__main__":
     run_demo()
