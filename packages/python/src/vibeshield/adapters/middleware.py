@@ -18,26 +18,27 @@ import io
 import sys
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional
 
-from ..core.cache.cache import CachedResponse
+from ..core.cache.cache import VibeShieldCache
+from ..core.cache.cache_policy import DEFAULT_MAX_ENTRY_BYTES, HeaderLookup, build_cache_key, header_lookup
 from .request_pipeline import (
     BUFFER,
     DEFAULT_MAX_BODY_BYTES,
     PEEK,
     RAW_BODY_KEY,
     AuditLog,
+    CacheCapture,
     MiddlewareOptions,
     RequestRejected,
     body_strategy,
     cache_key_for,
+    cached_response_for,
     check_unbuffered_body,
     decode_query_string,
     decode_wsgi_text,
     decrypt_json_response,
-    default_key_generator,
     encode_wsgi_text,
     global_cache,
     headers_as,
-    is_cacheable_content_type,
     json_bytes,
     looks_like_json,
     masked_error_body,
@@ -56,7 +57,7 @@ __all__ = [
     "VibeShieldWSGIMiddleware",
     "protect_flask_app",
     "global_cache",
-    "default_key_generator",
+    "build_cache_key",
     "RAW_BODY_KEY",
     "DEFAULT_MAX_BODY_BYTES",
 ]
@@ -72,7 +73,7 @@ class _VibeShieldMiddleware:
         self,
         app,
         cache_enabled: bool = False,
-        cache_ttl: float = 60.0,
+        cache_ttl: Optional[float] = None,
         key_generator: Optional[Callable[[Dict[str, str]], str]] = None,
         crypto_secret: Optional[str] = None,
         crypto_fields: Optional[List[str]] = None,
@@ -80,6 +81,10 @@ class _VibeShieldMiddleware:
         logging: Optional[Mapping[str, Any]] = None,
         query_schema: Optional[Dict[str, Any]] = None,
         max_body_bytes: Optional[int] = DEFAULT_MAX_BODY_BYTES,
+        cache_limit: Optional[int] = None,
+        vary_by_credentials: bool = False,
+        max_entry_bytes: int = DEFAULT_MAX_ENTRY_BYTES,
+        cache_store: Optional[VibeShieldCache] = None,
     ):
         self.app = app
         self.options = MiddlewareOptions(
@@ -92,13 +97,11 @@ class _VibeShieldMiddleware:
             logging=logging,
             query_schema=query_schema,
             max_body_bytes=max_body_bytes,
+            cache_limit=cache_limit,
+            vary_by_credentials=vary_by_credentials,
+            max_entry_bytes=max_entry_bytes,
+            cache_store=cache_store,
         )
-
-
-def _store_in_cache(options: MiddlewareOptions, cache_key: Optional[str], status: int, headers: List[Any], body: bytes) -> None:
-    """Yalnızca eksiksiz üretilmiş 200 yanıtları saklanır."""
-    if cache_key and status == 200:
-        global_cache.set(cache_key, CachedResponse(200, headers, body), options.cache_ttl)
 
 
 # ---------------------------------------------------------------------------
@@ -187,6 +190,15 @@ def _asgi_header(headers: List[Any], name: bytes) -> Optional[str]:
     return None
 
 
+def _asgi_host(scope, request_headers: HeaderLookup) -> str:
+    """Önbellek anahtarındaki sunucu adı: `Host` başlığı, yoksa sunucunun dinlediği adres."""
+    host = request_headers("host")
+    if host is not None:
+        return host
+    server = scope.get("server")
+    return f"{server[0]}:{server[1]}" if server else ""
+
+
 class _AsgiResponder:
     """`http.response.start` iletisinin en fazla bir kez gönderilmesini sağlar."""
 
@@ -215,18 +227,18 @@ class _AsgiResponseRelay:
     - Varsayılan: her ileti hemen iletilir (akış yanıtları, SSE, arka plan görevleri etkilenmez).
     - Şifreleme açıkken JSON yanıtlar son gövde iletisine kadar biriktirilir, alanları çözülür ve
       o anda gönderilir (uygulamanın dönmesi beklenmez).
-    - Önbellek için gövde ayrıca kopyalanır; yalnızca son ileti (`more_body=False`) görülürse saklanır.
+    - Önbellek için gövde ayrıca kopyalanır (`CacheCapture`: yalnızca saklanabilir yanıtlar, en çok
+      `max_entry_bytes`); yalnızca son ileti (`more_body=False`) görülürse saklanır.
     """
 
-    def __init__(self, responder: _AsgiResponder, options: MiddlewareOptions, cache_key: Optional[str], audit: AuditLog):
+    def __init__(self, responder: _AsgiResponder, options: MiddlewareOptions, capture: CacheCapture, audit: AuditLog):
         self._responder = responder
         self._options = options
-        self._cache_key = cache_key
+        self._capture = capture
         self._audit = audit
         self._start: Optional[Dict[str, Any]] = None
         self._chunks: List[bytes] = []
         self._buffering = False
-        self._capturing = False
         self.complete = False
 
     async def __call__(self, message):
@@ -239,26 +251,26 @@ class _AsgiResponseRelay:
             # Bilinmeyen ileti (ör. `http.response.pathsend`): gövde elimizde değildir. Tutulanlar
             # olduğu gibi gönderilir ve yanıtın kalanı dokunulmadan akar.
             await self.release()
-            self._capturing = False
+            self._capture.abandon()
             await self._responder.send(message)
 
     async def _on_start(self, message) -> None:
         self._start = {**message, "headers": list(message.get("headers", []))}
         content_type = _asgi_header(self._start["headers"], b"content-type")
         self._buffering = self._options.crypto_active and is_json_content_type(content_type)
-        self._capturing = self._cache_key is not None and is_cacheable_content_type(content_type)
+        self._capture.start(self._start.get("status", 200), self._start["headers"])
         if not self._buffering:
             await self._responder.send(message)
 
     async def _on_body(self, message) -> None:
         final = not message.get("more_body", False)
-        if self._buffering or self._capturing:
-            self._chunks.append(message.get("body", b""))
         if not self._buffering:
+            self._capture.add(message.get("body", b""))
             await self._responder.send(message)
             if final:
-                self._finish(self._start["headers"] if self._start else [], b"".join(self._chunks))
+                self._finish(self._start["headers"] if self._start else [])
             return
+        self._chunks.append(message.get("body", b""))
         if final:
             body = b"".join(self._chunks)
             headers = self._start["headers"]
@@ -270,11 +282,10 @@ class _AsgiResponseRelay:
             await self._responder.respond(self._start.get("status", 200), headers, body)
             self._finish(headers, body)
 
-    def _finish(self, headers: List[Any], body: bytes) -> None:
+    def _finish(self, headers: List[Any], body: Optional[bytes] = None) -> None:
         self.complete = True
         status = self._start.get("status", 200) if self._start else 200
-        if self._capturing:
-            _store_in_cache(self._options, self._cache_key, status, headers, body)
+        self._capture.commit(status, headers, body)
         self._audit.record(status)
 
     async def release(self) -> None:
@@ -294,8 +305,15 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
     Provides plug-and-play sanitization, validation, error masking, caching, and transparent field encryption.
 
     Options: `validation_schema` (JSON body), `query_schema` (query string, every method),
-    `max_body_bytes` (default 10 MiB; larger buffered bodies get 413), `cache_enabled`, `cache_ttl`,
-    `key_generator`, `crypto_secret`, `crypto_fields`, `logging`.
+    `max_body_bytes` (default 10 MiB; larger buffered bodies get 413), `crypto_secret`, `crypto_fields`,
+    `logging`, and the cache options `cache_enabled`, `cache_ttl` (seconds, default 60), `cache_limit`
+    (entries, default 500), `max_entry_bytes` (default 1 MiB), `vary_by_credentials`, `key_generator`
+    and `cache_store`.
+
+    Each middleware instance owns its cache; pass the same `VibeShieldCache` as `cache_store` to share
+    entries. Only complete `200` `GET` responses without `Set-Cookie`, `Cache-Control: no-store |
+    private | no-cache` or `Vary: *` are stored, and a request carrying `Authorization` or `Cookie`
+    bypasses the cache unless `vary_by_credentials=True`. Invalid cache options raise `TypeError`.
     """
 
     async def __call__(self, scope, receive, send):
@@ -315,11 +333,13 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
             query_string = process_query(decode_query_string(scope.get("query_string", b"")), options)
             scope["query_string"] = query_string.encode("utf-8")
 
-            # 2. Önbellek (yalnızca GET)
-            cache_key = cache_key_for(options, method, path, query_string)
-            cached = global_cache.get(cache_key) if cache_key else None
+            # 2. Önbellek (yalnızca GET). İsabet de denetim/performans kaydından geçer.
+            # Başlık dizini yalnızca önbellek açıkken kurulur.
+            request_headers = header_lookup((scope.get("headers") or []) if options.cache is not None else [])
+            cache_key = cache_key_for(options, method, _asgi_host(scope, request_headers), path, query_string, request_headers)
+            cached = cached_response_for(options, cache_key, request_headers)
             if cached:
-                audit.record(cached.status, check_threshold=False)
+                audit.record(cached.status)
                 await responder.respond(cached.status, headers_as(cached.headers, as_bytes=True), cached.body)
                 return
 
@@ -332,7 +352,8 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
             return
 
         # 4. Uygulama
-        relay = _AsgiResponseRelay(responder, options, cache_key, audit)
+        capture = CacheCapture(options, cache_key, request_headers)
+        relay = _AsgiResponseRelay(responder, options, capture, audit)
         try:
             await self.app(scope, receive, relay)
             # Uygulama yanıtı tamamlamadan döndüyse elde tutulan kısım olduğu gibi bırakılır;
@@ -340,6 +361,8 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
             await relay.release()
         except Exception as error:
             await self._respond_error(responder, audit, error)
+        finally:
+            capture.abandon()  # tamamlanmayan yanıtın kopyası ve ayrılan yeri bırakılır
 
     async def _prepare_body(self, scope, receive, method: str):
         """Gövdeyi işler ve uygulamaya verilecek `receive` çağrısını döner."""
@@ -488,6 +511,26 @@ def _wsgi_header(headers: List[Any], name: str) -> Optional[str]:
     return next((value for key, value in headers if key.lower() == name), None)
 
 
+def _wsgi_request_headers(environ) -> HeaderLookup:
+    """İstek başlıklarını `environ` içinden okur (`HTTP_*`, ayrıca `CONTENT_TYPE` / `CONTENT_LENGTH`)."""
+    def lookup(name: str) -> Optional[str]:
+        variable = name.upper().replace("-", "_")
+        if variable not in ("CONTENT_TYPE", "CONTENT_LENGTH"):
+            variable = f"HTTP_{variable}"
+        value = environ.get(variable)
+        return value if isinstance(value, str) else None
+
+    return lookup
+
+
+def _wsgi_host(environ) -> str:
+    """Önbellek anahtarındaki sunucu adı: `Host` başlığı, yoksa sunucunun adı ve kapısı (PEP 3333)."""
+    host = environ.get("HTTP_HOST")
+    if isinstance(host, str):
+        return host
+    return f"{environ.get('SERVER_NAME', '')}:{environ.get('SERVER_PORT', '')}"
+
+
 class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
     """
     WSGI Middleware for Flask.
@@ -518,11 +561,12 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
             query_string = process_query(decode_wsgi_text(environ.get("QUERY_STRING", "")), options)
             environ["QUERY_STRING"] = encode_wsgi_text(query_string)
 
-            # 2. Önbellek (yalnızca GET)
-            cache_key = cache_key_for(options, method, path, query_string)
-            cached = global_cache.get(cache_key) if cache_key else None
+            # 2. Önbellek (yalnızca GET). İsabet de denetim/performans kaydından geçer.
+            request_headers = _wsgi_request_headers(environ)
+            cache_key = cache_key_for(options, method, _wsgi_host(environ), path, query_string, request_headers)
+            cached = cached_response_for(options, cache_key, request_headers)
             if cached:
-                audit.record(cached.status, check_threshold=False)
+                audit.record(cached.status)
                 start_response(_status_line(cached.status), headers_as(cached.headers, as_bytes=False))
                 return [cached.body]
 
@@ -533,46 +577,53 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
 
         # 4. Uygulama. Yanıt akış halinde iletilir; yalnızca şifreli JSON yanıtlar (çözmek için)
         #    biriktirilir, önbellek için gövde ayrıca kopyalanır.
-        state: Dict[str, Any] = {
-            "status": None, "headers": [], "forwarded": False, "buffering": False, "capturing": False, "written": [],
-        }
+        capture = CacheCapture(options, cache_key, request_headers)
+        state: Dict[str, Any] = {"status": None, "headers": [], "forwarded": False, "buffering": False, "written": []}
 
         def app_start_response(status, response_headers, exc_info=None):
             state["status"] = status
             state["headers"] = list(response_headers)
             content_type = _wsgi_header(state["headers"], "content-type")
             state["buffering"] = options.crypto_active and is_json_content_type(content_type)
-            state["capturing"] = cache_key is not None and is_cacheable_content_type(content_type)
+            capture.start(_status_code(status), state["headers"])
             if state["buffering"]:
                 # `write()` ile yazılan veri de gövdenin parçasıdır; atılmaz, biriktirilir.
                 return state["written"].append
             state["forwarded"] = True
-            return start_response(status, response_headers, exc_info)
+            write = start_response(status, response_headers, exc_info)
+
+            def capturing_write(data: bytes):
+                # `write()` ile yazılan veri de gövdenin parçasıdır: önbellek kopyasında eksik kalmamalı.
+                capture.add(data)
+                return write(data)
+
+            return capturing_write
 
         try:
             response_iterable = self.app(environ, app_start_response)
         except Exception as error:
             return respond_error(error, sys.exc_info() if state["forwarded"] else None)
 
-        return self._relay(response_iterable, state, start_response, respond_error, cache_key, audit)
+        return self._relay(response_iterable, state, start_response, respond_error, capture, audit)
 
-    def _relay(self, response_iterable, state, start_response, respond_error, cache_key, audit) -> Iterator[bytes]:
+    def _relay(self, response_iterable, state, start_response, respond_error, capture: CacheCapture, audit) -> Iterator[bytes]:
         """Uygulamanın yanıtını parça parça iletir (SSE ve sonsuz üreteçler tek blokta toplanmaz)."""
         options = self.options
-        captured: List[bytes] = []
+        buffered: List[bytes] = []
         sent_any = False
         try:
             for chunk in response_iterable:
-                if state["buffering"] or state["capturing"]:
-                    captured.append(chunk)
-                if not state["buffering"]:
+                if state["buffering"]:
+                    buffered.append(chunk)
+                else:
+                    capture.add(chunk)
                     sent_any = sent_any or bool(chunk)
                     yield chunk
 
             headers = state["headers"]
-            body = b"".join(captured)
+            body: Optional[bytes] = None
             if state["buffering"]:
-                body = b"".join(state["written"]) + body
+                body = b"".join(state["written"]) + b"".join(buffered)
                 decrypted = decrypt_json_response(body, _wsgi_header(headers, "content-type"), options)
                 if decrypted is not None:
                     body = decrypted
@@ -582,8 +633,7 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
                 yield body
 
             status_code = _status_code(state["status"])
-            if state["capturing"]:
-                _store_in_cache(options, cache_key, status_code, headers, body)
+            capture.commit(status_code, headers, body)
             audit.record(status_code)
         except GeneratorExit:
             raise  # sunucu yanıtı yarıda kesti (istemci koptu): önbelleğe yazılmaz
@@ -595,6 +645,7 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
             else:
                 yield from respond_error(error, sys.exc_info() if state["forwarded"] else None)
         finally:
+            capture.abandon()  # tamamlanmayan yanıtın kopyası ve ayrılan yeri bırakılır
             close = getattr(response_iterable, "close", None)
             if close:
                 close()

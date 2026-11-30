@@ -15,7 +15,20 @@ import json
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import parse_qsl, urlencode
 
-from ..core.cache.cache import VibeShieldCache
+from ..core.cache.cache import CachedResponse, CacheReservation, VibeShieldCache
+from ..core.cache.cache_policy import (
+    DEFAULT_CACHE_LIMIT,
+    DEFAULT_CACHE_TTL_SECONDS,
+    DEFAULT_MAX_ENTRY_BYTES,
+    HeaderLookup,
+    assert_positive_integer,
+    assert_positive_number,
+    build_cache_key,
+    cache_rejection,
+    header_lookup,
+    request_cache_key,
+    vary_header_names,
+)
 from ..core.errors.errors import handle_exception
 from ..core.errors.audit_log import end_audit_timer, log_audit, log_performance_warning, start_audit_timer
 from ..core.validation.request_validation import (
@@ -38,11 +51,11 @@ DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024
 # Uygulamanın imza doğrulaması için ham gövdeye ulaştığı anahtar (ASGI `scope`, WSGI `environ`).
 RAW_BODY_KEY = "vibeshield.raw_body"
 
-# Global cache instance
+# Açık paylaşım için süreç genelinde bir depo: paylaşması istenen her ara katmana `cache_store` olarak
+# verilir. Hiçbir ara katman onu kendiliğinden kullanmaz.
 global_cache = VibeShieldCache()
 
 _FORM_MEDIA_TYPE = "application/x-www-form-urlencoded"
-_EVENT_STREAM_MEDIA_TYPE = "text/event-stream"
 
 # Gövde nasıl ele alınır?
 BUFFER = "buffer"   # JSON / form: belleğe alınır ve işlenir
@@ -82,7 +95,7 @@ class MiddlewareOptions:
     def __init__(
         self,
         cache_enabled: bool = False,
-        cache_ttl: float = 60.0,
+        cache_ttl: Optional[float] = None,
         key_generator: Optional[Callable[[Dict[str, str]], str]] = None,
         crypto_secret: Optional[str] = None,
         crypto_fields: Optional[List[str]] = None,
@@ -90,6 +103,10 @@ class MiddlewareOptions:
         logging: Optional[Mapping[str, Any]] = None,
         query_schema: Optional[Dict[str, Any]] = None,
         max_body_bytes: Optional[int] = DEFAULT_MAX_BODY_BYTES,
+        cache_limit: Optional[int] = None,
+        vary_by_credentials: bool = False,
+        max_entry_bytes: int = DEFAULT_MAX_ENTRY_BYTES,
+        cache_store: Optional[VibeShieldCache] = None,
     ):
         if logging is not None and not isinstance(logging, Mapping):
             raise TypeError('logging must be a dict such as {"audit": True, "performance_threshold_ms": 200}')
@@ -102,8 +119,18 @@ class MiddlewareOptions:
             # Anahtarsız alan listesi alanları sessizce düz metin bırakırdı.
             raise TypeError("crypto_fields is set but crypto_secret is not a non-empty str")
 
+        self.cache = _resolve_cache(cache_enabled, cache_ttl, cache_limit, cache_store)
+        if not isinstance(vary_by_credentials, bool):
+            raise TypeError("[VibeShield] vary_by_credentials must be a bool")
+        assert_positive_integer(max_entry_bytes, "max_entry_bytes")
+        if key_generator is not None and not callable(key_generator):
+            raise TypeError("[VibeShield] key_generator must be callable")
+
         self.cache_enabled = cache_enabled
+        # `None`: deponun kendi süresi geçerlidir (paylaşılan `cache_store`).
         self.cache_ttl = cache_ttl
+        self.vary_by_credentials = vary_by_credentials
+        self.max_entry_bytes = max_entry_bytes
         self.key_generator = key_generator
         self.crypto_secret = crypto_secret
         self.crypto_fields = crypto_fields or []
@@ -122,6 +149,34 @@ class MiddlewareOptions:
     def check_body_size(self, size: int) -> None:
         if self.exceeds_limit(size):
             raise _payload_too_large(self.max_body_bytes)
+
+
+def _resolve_cache(enabled: Any, ttl: Any, limit: Any, store: Any) -> Optional[VibeShieldCache]:
+    """
+    Önbellek seçeneklerini doğrular ve önbellek açıksa depoyu döner (kapalıysa `None`).
+
+    Her ara katman örneği kendi deposunu kurar: bir uygulamanın yanıtı, aynı yolu kullanan başka bir
+    uygulamaya sunulamaz. Paylaşım yalnızca açıkça verilen `cache_store` ile olur. Uygulanamayan
+    seçenek (`NaN` / negatif süre, sıfır sınır ...) sessizce yok sayılmaz, `TypeError` fırlatır.
+    """
+    if not isinstance(enabled, bool):
+        raise TypeError("[VibeShield] cache_enabled must be a bool")
+    if ttl is not None:
+        assert_positive_number(ttl, "cache_ttl")
+    if limit is not None:
+        assert_positive_integer(limit, "cache_limit")
+    if store is not None and not isinstance(store, VibeShieldCache):
+        raise TypeError("[VibeShield] cache_store must be a VibeShieldCache instance")
+    if store is not None and limit is not None:
+        raise TypeError("[VibeShield] cache_limit cannot be combined with cache_store (the store has its own limit)")
+    if not enabled:
+        return None
+    if store is not None:
+        return store
+    return VibeShieldCache(
+        DEFAULT_CACHE_LIMIT if limit is None else limit,
+        DEFAULT_CACHE_TTL_SECONDS if ttl is None else ttl,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -244,11 +299,6 @@ def body_strategy(content_type: Optional[str], options: MiddlewareOptions) -> st
     if kind.startswith("multipart/"):
         return STREAM
     return PEEK
-
-
-def is_cacheable_content_type(content_type: Optional[str]) -> bool:
-    """Olay akışları (SSE) bitmeyen yanıtlardır; asla önbelleğe alınmaz."""
-    return media_type(content_type) != _EVENT_STREAM_MEDIA_TYPE
 
 
 def headers_as(headers: List[Tuple[Any, Any]], as_bytes: bool) -> List[Tuple[Any, Any]]:
@@ -389,26 +439,87 @@ def with_content_length(headers: List[Tuple[Any, Any]], length: int) -> List[Tup
     return result
 
 
-def default_key_generator(method: str, path: str, query_string: str) -> str:
-    """Sort query parameters alphabetically for consistent cache keys."""
-    if not query_string:
-        return f"{method}:{path}"
-    pairs = parse_qsl(query_string, keep_blank_values=True)
-    sorted_pairs = sorted(pairs, key=lambda x: (x[0], x[1]))
-    sorted_params = "&".join(f"{k}={v}" for k, v in sorted_pairs)
-    return f"{method}:{path}?{sorted_params}"
-
-
-def cache_key_for(options: MiddlewareOptions, method: str, path: str, query_string: str) -> Optional[str]:
-    """Yalnızca önbellek açıkken ve GET isteklerinde anahtar üretir."""
-    if not options.cache_enabled or method != "GET":
+def cache_key_for(
+    options: MiddlewareOptions, method: str, host: str, path: str, query_string: str, request_headers: HeaderLookup
+) -> Optional[str]:
+    """
+    Yalnızca önbellek açıkken ve GET isteklerinde anahtar üretir. `None`: istek ne önbellekten
+    yanıtlanır ne de önbelleğe yazılır (kimlik bilgisi taşıyan istek, anahtar üretemeyen `key_generator`).
+    """
+    if options.cache is None or method != "GET":
         return None
-    if options.key_generator:
-        try:
-            return options.key_generator({"method": method, "path": path, "query_string": query_string})
-        except Exception:
-            pass
-    return default_key_generator(method, path, query_string)
+
+    def base_key() -> Any:
+        if options.key_generator:
+            return options.key_generator({"method": method, "host": host, "path": path, "query_string": query_string})
+        return build_cache_key("GET", host, path, query_string)
+
+    return request_cache_key(base_key, request_headers, options.vary_by_credentials)
+
+
+def cached_response_for(options: MiddlewareOptions, cache_key: Optional[str], request_headers: HeaderLookup) -> Optional[CachedResponse]:
+    if cache_key is None or options.cache is None:
+        return None
+    return options.cache.get(cache_key, request_headers)
+
+
+class CacheCapture:
+    """
+    Yanıt istemciye akarken önbellek kopyasını biriktirir; iki protokol de aynı kuralları kullanır.
+
+    - `start`: durum kodu ve başlıklar saklamaya uygunsa (bkz. `cache_rejection`) yer ayırır.
+    - `add`: geçen her parçayı kopyalar; `max_entry_bytes` aşılırsa biriktirmeyi bırakır.
+    - `commit`: yalnızca yanıt eksiksiz üretildiğinde çağrılır ve girdiyi yazar.
+    - `abandon`: yarım kalan / hata veren yanıtın kopyasını atar.
+    """
+
+    def __init__(self, options: MiddlewareOptions, cache_key: Optional[str], request_headers: HeaderLookup):
+        self._options = options
+        self._key = cache_key if options.cache is not None else None
+        self._request_headers = request_headers
+        self._reservation: Optional[CacheReservation] = None
+        self._chunks: List[bytes] = []
+        self._size = 0
+
+    @property
+    def active(self) -> bool:
+        return self._reservation is not None
+
+    def start(self, status: int, headers: List[Tuple[Any, Any]]) -> None:
+        self.abandon()
+        if self._key is None:
+            return
+        if cache_rejection(status, header_lookup(headers), self._options.max_entry_bytes) is not None:
+            return
+        self._reservation = self._options.cache.reserve(self._options.cache_ttl)
+
+    def add(self, chunk: bytes) -> None:
+        if self._reservation is None:
+            return
+        self._size += len(chunk)
+        if self._size > self._options.max_entry_bytes:
+            self.abandon()
+        else:
+            self._chunks.append(bytes(chunk))
+
+    def commit(self, status: int, headers: List[Tuple[Any, Any]], body: Optional[bytes] = None) -> None:
+        """`body` verilirse biriktirilen parçaların yerine o saklanır (çözülmüş JSON yanıt)."""
+        reservation = self._reservation
+        if reservation is None:
+            return
+        if body is None:
+            body = b"".join(self._chunks)
+        vary_names = vary_header_names(header_lookup(headers)("vary"))
+        if vary_names is not None and len(body) <= self._options.max_entry_bytes:
+            reservation.commit(self._key, CachedResponse(status, list(headers), body), vary_names, self._request_headers)
+        self.abandon()
+
+    def abandon(self) -> None:
+        if self._reservation is not None:
+            self._reservation.release()
+        self._reservation = None
+        self._chunks = []
+        self._size = 0
 
 
 class AuditLog:
