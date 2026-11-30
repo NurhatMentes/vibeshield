@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Authorization (TypeScript + Python):** the ownership (IDOR) check no longer trusts an owner id sent by the client (`body.ownerId` / `body.userId`, Python `owner_id` / `resource_owner_id` arguments) and no longer passes when the owner or the resource id is missing. The owner comes from `getResourceOwnerId` / `owner_id_extractor`, `resourceIsOwner` / `resource_is_owner`, or a server-set `req.resourceOwnerId`; otherwise the request is denied.
+- `validateResourceOwnership` / `validate_resource_ownership` return `false` for missing, empty or non-primitive ids (previously `undefined` matched `undefined`).
+- `checkPermission` / `check_permission` ignore inherited object properties, non-string roles and string-typed `permissions` (which matched by substring). Malformed requirements such as `files:read:all` are rejected, not truncated to `files:read`.
+- `createPermissionMatrix` skips `__proto__` keys and no longer shares arrays with the default matrix.
+
+### Changed (breaking)
+- TypeScript `requireAuth` and its helpers are now asynchronous and answer denied requests themselves: Express gets a `401`/`403` JSON response (or `next(err)` when no response object is available), Next.js handlers return a `401`/`403` `Response`. They used to throw, which surfaced as a 500.
+- Next.js mode reads the resource id from the route `params` (awaited for Next.js 15) and accepts `getUser` to resolve the user from a real `Request`.
+- Python decorators raise `HTTPException` (FastAPI/Starlette) or call `abort()` (Flask) with 401/403; outside a framework they still raise `VibeShieldAuthorizationError`, which now carries `status_code`. Async `owner_id_extractor` functions are awaited.
+
 ### Fixed
 - TypeScript build (`tsc`) failed in `decryptAES`: decrypted chunks were concatenated with `+=` on Buffers. They are now joined with `Buffer.concat`, which is also safe for multi-byte UTF-8 text.
 - Documentation imported names that did not exist: Python examples now use `from vibeshield import ...`, TypeScript examples use `vibeshield-core` everywhere.

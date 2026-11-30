@@ -71,8 +71,11 @@ def delete_system_logs(user):
 def create_blog_post(user):
     return "SUCCESS: Blog post created."
 
-@require_ownership("post_id")
-def edit_blog_post(post_id: int, user: dict, owner_id: int):
+# The owner is always resolved on the server (here: a fake database), never from request input.
+POST_OWNERS = {456: 100}
+
+@require_ownership("post_id", owner_id_extractor=POST_OWNERS.get)
+def edit_blog_post(post_id: int, user: dict):
     return f"SUCCESS: Post {post_id} edited."
 
 @require_auth(roles=["user"], permissions=["posts:write"])
@@ -113,13 +116,13 @@ except VibeShieldAuthorizationError as e:
 # Test ownership decorator
 try:
     print("  Editing post owned by 100 as guest_user (id 999)...")
-    edit_blog_post(post_id=456, user=users["guest_user"], owner_id=100)
+    edit_blog_post(post_id=456, user=users["guest_user"])
 except VibeShieldAuthorizationError as e:
     print(f"  [BLOCKED] {e}")
 
 try:
     print("  Editing post owned by 100 as regular_user (id 100)...")
-    res = edit_blog_post(post_id=456, user=users["regular_user"], owner_id=100)
+    res = edit_blog_post(post_id=456, user=users["regular_user"])
     print(f"  [ALLOWED] {res}")
 except VibeShieldAuthorizationError as e:
     print(f"  [BLOCKED] {e}")
