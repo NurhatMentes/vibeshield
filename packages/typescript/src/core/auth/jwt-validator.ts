@@ -1,12 +1,32 @@
 /**
  * VibeShield JWT Secret Key Validator
  *
- * Detects weak, hardcoded, or insecure JWT secret keys that AI code generators
- * commonly produce. This module performs validation only — it does NOT encode
- * or decode JWT tokens.
+ * Judges whether an HMAC signing secret is usable: long enough for HS256 and not
+ * guessable. It accepts essentially every cryptographically random secret of adequate
+ * length (base64, base64url, hex, UUIDs, raw bytes) and rejects defaults, placeholders,
+ * keyboard walks, sequences and low-diversity values.
  *
- * Zero external dependencies.
+ * It is a heuristic: it cannot prove that a secret is random. A long passphrase made of
+ * words this module does not know passes. Generate secrets with a CSPRNG.
+ *
+ * The secret, or any part of it, is never placed in a message. This module performs
+ * validation only; it does NOT encode or decode JWT tokens.
+ *
+ * Zero external dependencies. All checks are linear in the input length.
  */
+
+import { COMMON_PASSWORDS } from './common-passwords.js';
+import {
+  asciiLower,
+  buildWordLookup,
+  estimateStrengthBits,
+  findSequenceRuns,
+  fromCodePoints,
+  repeatsShortUnit,
+  symbolStatistics,
+  toCodePoints,
+  wordCoverage,
+} from './secret-heuristics.js';
 
 /** Result of a JWT secret validation check. */
 export interface JwtValidationResult {
@@ -16,183 +36,176 @@ export interface JwtValidationResult {
   errors: string[];
   /** Non-critical observations the developer should review. */
   warnings: string[];
+  /**
+   * Upper bound of the brute-force strength: length x log2(character pool).
+   * It describes a random secret of this shape; it does not measure guessability.
+   */
+  estimatedBits: number;
+}
+
+/** HS256 needs a key of at least 256 bits (RFC 7518, section 3.2). */
+export const JWT_MIN_SECRET_BYTES = 32;
+/** Longer inputs are rejected unread so every check stays cheap. */
+export const JWT_MAX_SECRET_LENGTH = 4096;
+
+const MIN_DISTINCT_SYMBOLS = 10;
+const MIN_RUN_LENGTH = 8;
+const MIN_RESIDUE_AFTER_DEFAULT_WORDS = 16;
+const MIN_ERROR_FREE_BITS = 128;
+const RECOMMENDED_BITS = 256;
+
+export const JWT_SECRET_MESSAGES = Object.freeze({
+  undefined: 'JWT secret is undefined. Provide a secret via environment variable.',
+  unsupportedType: 'JWT secret must be a string or a byte array.',
+  empty: 'JWT secret is empty or contains only whitespace.',
+  tooLong: 'JWT secret exceeds the maximum supported length of 4096 characters.',
+  tooShort: 'JWT secret is too short. HS256 requires at least 32 bytes (256 bits) of key material.',
+  defaultValue:
+    'JWT secret is built from a well-known default or placeholder value. Use a cryptographically random secret.',
+  commonWords: 'JWT secret is mostly made of common words or passwords.',
+  lowDiversity: 'JWT secret has too little character diversity.',
+  repeatedUnit: 'JWT secret repeats a short unit.',
+  sequence: 'JWT secret contains a keyboard walk or a long sequential run.',
+  lowStrength: 'JWT secret has an estimated strength below 128 bits.',
+  belowRecommended:
+    'JWT secret has an estimated strength below 256 bits. Prefer 32 or more random bytes, e.g. openssl rand -base64 48.',
+});
+
+/**
+ * Defaults and placeholders that tutorials, libraries and AI code generators hardcode.
+ * Compared after normalisation (ASCII lower case, separators removed), by containment.
+ */
+export const DEFAULT_SECRET_WORDS: ReadonlyArray<string> = byLengthDescending([
+  'secret', 'password', 'passwd', 'passphrase', 'qwerty', 'admin', 'root',
+  'jwtsecret', 'jwtkey', 'tokensecret', 'authsecret', 'mysecret', 'mysecretkey', 'secretkey', 'supersecret',
+  'topsecret', 'notasecret', 'changeme', 'changeit', 'changethis', 'test', 'testing', 'default', 'example',
+  'placeholder', 'yoursecrethere', 'yoursecretkey', 'your256bitsecret', 'replaceme', 'replacethis', 'todo',
+  'fixme', 'apikey', 'keyboardcat', 'letmein', 'welcome', 'sample', 'demo', 'dummy', 'insecure', 'temp',
+  'foobar', 'hunter2', 'iloveyou', 'lorem', 'ipsum', 'donotuse', 'shhh', 'whatever', 'donttell',
+]);
+
+/** Glue words that add nothing once a default word is present. Only removed in that case. */
+export const FILLER_WORDS: ReadonlyArray<string> = byLengthDescending([
+  'jwt', 'json', 'web', 'token', 'tokens', 'key', 'keys', 'my', 'your', 'our', 'the', 'this', 'that', 'is',
+  'it', 'for', 'and', 'of', 'to', 'in', 'on', 'very', 'long', 'strong', 'secure', 'security', 'random',
+  'string', 'should', 'must', 'be', 'at', 'least', 'bits', 'bit', 'bytes', 'byte', 'chars', 'characters',
+  'char', 'app', 'application', 'api', 'prod', 'production', 'dev', 'development', 'staging', 'local', 'env',
+  'hs256', 'hs384', 'hs512', 'hmac', 'sha256', 'signing', 'sign', 'signature', 'auth', 'authentication',
+  'please', 'here', 'value', 'private', 'public', 'super', 'ultra', 'mega', 'top', 'new', 'old', 'use',
+  'used', 'not', 'do', 'dont', 'change', 'me', 'replace', 'with', 'real', 'one', 'generate', 'generated',
+  'ever', 'never', 'guess', 'nobody', 'will', 'can', 'you', 'project', 'company', 'server', 'backend', 'node',
+  'express', 'django', 'flask', 'fastapi', 'nextjs', 'service', 'user', 'users', 'session', 'access',
+  'refresh', 'encryption', 'encrypt', 'hash', 'salt', 'pepper', 'code', 'pass', 'phrase', 'word', 'safe',
+  'unique', 'enough', 'hard', 'impossible', 'complex', 'before', 'deploy', 'deployment', 'later', 'now',
+]);
+
+const COMMON_WORD_LOOKUP = buildWordLookup(COMMON_PASSWORDS);
+
+const ASCII_WHITESPACE: ReadonlySet<number> = new Set([0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20]);
+const WORD_REMOVED = ' ';
+
+function byLengthDescending(words: string[]): string[] {
+  // Uzun kelimeler önce silinir; aksi halde "secret", "supersecret"i parçalar.
+  return [...words].sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function removeWords(text: string, words: ReadonlyArray<string>): string {
+  let out = text;
+  for (const word of words) {
+    if (out.includes(word)) out = out.split(word).join(WORD_REMOVED);
+  }
+  return out;
+}
+
+/** True when what is left after removing default words, glue words, digits and separators is too short. */
+function isBuiltFromDefaultValue(lowerCodePoints: ReadonlyArray<number>): boolean {
+  // Ayırıcılar (ASCII noktalama, boşluk, kontrol) atılır; harf, rakam ve ASCII dışı kalır.
+  const compact = fromCodePoints(
+    lowerCodePoints.filter((cp) => cp > 0x7f || (cp >= 0x61 && cp <= 0x7a) || (cp >= 0x30 && cp <= 0x39)),
+  );
+  const withoutDefaults = removeWords(compact, DEFAULT_SECRET_WORDS);
+  if (withoutDefaults === compact) return false;
+  const withoutFillers = removeWords(withoutDefaults, FILLER_WORDS);
+  let residue = 0;
+  for (const ch of withoutFillers) {
+    const cp = ch.codePointAt(0) as number;
+    if (ch !== WORD_REMOVED && !(cp >= 0x30 && cp <= 0x39)) residue++;
+  }
+  return residue < MIN_RESIDUE_AFTER_DEFAULT_WORDS;
+}
+
+function failure(message: string): JwtValidationResult {
+  return { valid: false, errors: [message], warnings: [], estimatedBits: 0 };
+}
+
+interface SecretSymbols {
+  codePoints: number[];
+  byteLength: number;
+  /** Raw bytes outside printable ASCII: every byte can take all 256 values. */
+  binary: boolean;
+}
+
+function readSecret(secret: unknown): SecretSymbols | JwtValidationResult {
+  if (typeof secret === 'string') {
+    // O(1) ön kontrol: bir kod noktası en çok iki UTF-16 birimi tutar.
+    if (secret.length > JWT_MAX_SECRET_LENGTH * 2) return failure(JWT_SECRET_MESSAGES.tooLong);
+    const codePoints = toCodePoints(secret);
+    if (codePoints.length > JWT_MAX_SECRET_LENGTH) return failure(JWT_SECRET_MESSAGES.tooLong);
+    return { codePoints, byteLength: new TextEncoder().encode(secret).length, binary: false };
+  }
+  if (secret instanceof Uint8Array) {
+    if (secret.length > JWT_MAX_SECRET_LENGTH) return failure(JWT_SECRET_MESSAGES.tooLong);
+    const codePoints = Array.from(secret);
+    return { codePoints, byteLength: secret.length, binary: codePoints.some((byte) => byte < 0x20 || byte > 0x7e) };
+  }
+  return failure(JWT_SECRET_MESSAGES.unsupportedType);
 }
 
 /**
- * Well-known weak secrets that AI models frequently hardcode.
- * All comparisons are case-insensitive.
- */
-const HARDCODED_PATTERNS: ReadonlyArray<string> = [
-  'secret',
-  'password',
-  '123456',
-  '1234567890',
-  'qwerty',
-  'admin',
-  'root',
-  'jwt_secret',
-  'jwt_key',
-  'token_secret',
-  'auth_secret',
-  'mysecret',
-  'my_secret',
-  'my-secret',
-  'supersecret',
-  'super_secret',
-  'changeme',
-  'change_me',
-  'test',
-  'testing',
-  'default',
-  'example',
-  'placeholder',
-  'your_secret_here',
-  'your-secret-here',
-  'replace_me',
-  'todo',
-  'fixme',
-  'key',
-  'apikey',
-  'api_key',
-];
-
-/** Minimum acceptable secret length. */
-const MIN_SECRET_LENGTH = 10;
-
-/** Minimum recommended secret length for strong security. */
-const RECOMMENDED_SECRET_LENGTH = 32;
-
-/**
- * Calculates Shannon entropy (bits per character) for a given string.
- * Higher entropy indicates more randomness/complexity.
- */
-function calculateShannonEntropy(secret: string): number {
-  if (!secret) return 0;
-  
-  const frequencyMap = new Map<string, number>();
-  for (const char of secret) {
-    frequencyMap.set(char, (frequencyMap.get(char) || 0) + 1);
-  }
-  
-  let entropy = 0;
-  const len = secret.length;
-  
-  for (const count of frequencyMap.values()) {
-    const probability = count / len;
-    entropy -= probability * Math.log2(probability);
-  }
-  
-  return entropy;
-}
-
-
-/**
- * Validates a JWT secret key for common security vulnerabilities.
+ * Validates a JWT HMAC secret.
  *
- * This function checks for:
- * - Missing or empty secrets
- * - Known hardcoded/placeholder values
- * - Insufficient length
- * - Low character diversity (repeating chars, all-numeric, all-lowercase)
- * - Low Shannon entropy
+ * Rules (identical in the Python implementation, pinned by `test-vectors/jwt-secret.json`):
+ * - `string` or bytes (`Uint8Array` / `Buffer`); any other type is a validation error, never a throw
+ * - at most 4096 characters; at least 32 bytes (UTF-8) of key material
+ * - not built from a known default or placeholder value, not mostly made of common passwords
+ * - at least 10 distinct symbols, no symbol making up more than half, no repeated unit
+ * - no keyboard walk or ascending/descending run of 8 or more
+ * - estimated strength of at least 128 bits (a warning below 256)
  *
- * @param secret - The JWT secret string to validate (may be undefined).
- * @returns A {@link JwtValidationResult} with errors and warnings.
+ * @param secret - The secret to validate.
+ * @returns A {@link JwtValidationResult}; messages never contain the secret.
  */
-export function validateJwtSecret(secret: string | undefined): JwtValidationResult {
+export function validateJwtSecret(secret: unknown): JwtValidationResult {
+  if (secret === undefined || secret === null) return failure(JWT_SECRET_MESSAGES.undefined);
+
+  const read = readSecret(secret);
+  if ('valid' in read) return read;
+  const { codePoints, byteLength, binary } = read;
+
+  if (codePoints.every((cp) => ASCII_WHITESPACE.has(cp))) return failure(JWT_SECRET_MESSAGES.empty);
+
   const errors: string[] = [];
   const warnings: string[] = [];
+  const estimatedBits = binary ? byteLength * 8 : estimateStrengthBits(codePoints);
+  const lower = asciiLower(codePoints);
 
-  // ── 1. Undefined / Empty Check ──────────────────────────────────────
-  if (secret === undefined || secret === null) {
-    errors.push('JWT secret is undefined. Provide a secret via environment variable.');
-    return { valid: false, errors, warnings };
+  if (byteLength < JWT_MIN_SECRET_BYTES) errors.push(JWT_SECRET_MESSAGES.tooShort);
+  if (isBuiltFromDefaultValue(lower)) errors.push(JWT_SECRET_MESSAGES.defaultValue);
+  // Sık kullanılan parolaların art arda dizilmesi ("dragonmonkeyfootball...") uzun ama tahmin edilebilirdir.
+  const lowerChars = lower.map((cp) => String.fromCodePoint(cp));
+  if (wordCoverage(lowerChars, COMMON_WORD_LOOKUP) * 2 >= lowerChars.length) errors.push(JWT_SECRET_MESSAGES.commonWords);
+
+  const { distinct, maxCount } = symbolStatistics(codePoints);
+  if (distinct < MIN_DISTINCT_SYMBOLS || maxCount * 2 > codePoints.length) {
+    errors.push(JWT_SECRET_MESSAGES.lowDiversity);
   }
+  if (repeatsShortUnit(codePoints)) errors.push(JWT_SECRET_MESSAGES.repeatedUnit);
 
-  const trimmed = secret.trim();
-  if (trimmed.length === 0) {
-    errors.push('JWT secret is empty or contains only whitespace.');
-    return { valid: false, errors, warnings };
-  }
+  const runs = findSequenceRuns(lower, { alphabet: MIN_RUN_LENGTH, digits: MIN_RUN_LENGTH, keyboard: MIN_RUN_LENGTH });
+  if (runs.length > 0) errors.push(JWT_SECRET_MESSAGES.sequence);
 
-  const withoutPadding = trimmed.replace(/=+$/, '');
+  if (estimatedBits < MIN_ERROR_FREE_BITS) errors.push(JWT_SECRET_MESSAGES.lowStrength);
+  else if (estimatedBits < RECOMMENDED_BITS) warnings.push(JWT_SECRET_MESSAGES.belowRecommended);
 
-  // ── 2. Hardcoded Pattern Detection ──────────────────────────────────
-  const lower = trimmed.toLowerCase();
-  for (const pattern of HARDCODED_PATTERNS) {
-    if (lower === pattern) {
-      errors.push(`JWT secret matches a well-known weak value: "${pattern}". Use a cryptographically random secret.`);
-      break;
-    }
-  }
-
-  // ── 3. Length Check ─────────────────────────────────────────────────
-  if (trimmed.length < MIN_SECRET_LENGTH) {
-    errors.push(`JWT secret is too short (${trimmed.length} chars). Minimum required: ${MIN_SECRET_LENGTH} characters.`);
-  } else if (trimmed.length < RECOMMENDED_SECRET_LENGTH) {
-    warnings.push(`JWT secret is ${trimmed.length} chars. Recommended: ${RECOMMENDED_SECRET_LENGTH}+ characters for production use.`);
-  }
-
-  // ── 4. Repeating Character / Pattern Check & Sequential Patterns ───
-  // Repetitive characters (aaa, 111)
-  if (/(.)\1{2,}/.test(withoutPadding)) {
-    errors.push('Contains repetitive characters');
-  }
-
-  // Repeated patterns (abcabc, 123123)
-  if (/(.+)\1+/.test(withoutPadding)) {
-    errors.push('Contains repeated patterns');
-  }
-
-  // Sequential patterns (abc, 123, qwerty)
-  const sequentialPatterns = [
-    /abc|bcd|cde|def|efg|fgh|ghi|hij|ijk|jkl|klm|lmn|mno|nop|opq|pqr|qrs|rst|stu|tuv|uvw|vwx|wxy|xyz/i,
-    /012|123|234|345|456|567|678|789|890/,
-    /qwerty|asdfgh|zxcvbn|qazwsx/i,
-  ];
-
-  for (const pattern of sequentialPatterns) {
-    if (pattern.test(withoutPadding)) {
-      errors.push('Contains sequential patterns');
-      break;
-    }
-  }
-
-  // ── 5. Character Class Diversity ────────────────────────────────────
-  const hasUpper = /[A-Z]/.test(trimmed);
-  const hasLower = /[a-z]/.test(trimmed);
-  const hasDigit = /\d/.test(trimmed);
-  const hasSpecial = /[^A-Za-z0-9]/.test(trimmed);
-
-  // All-numeric
-  if (/^\d+$/.test(trimmed)) {
-    errors.push('JWT secret contains only digits. Use a mix of letters, numbers, and symbols.');
-  }
-
-  // All same-case letters
-  if (/^[a-z]+$/.test(trimmed) && trimmed.length >= MIN_SECRET_LENGTH) {
-    warnings.push('JWT secret contains only lowercase letters. Consider adding uppercase, digits, and symbols.');
-  }
-  if (/^[A-Z]+$/.test(trimmed) && trimmed.length >= MIN_SECRET_LENGTH) {
-    warnings.push('JWT secret contains only uppercase letters. Consider adding lowercase, digits, and symbols.');
-  }
-
-  // ── 6. Shannon Entropy Check ────────────────────────────────────────
-  const entropy = calculateShannonEntropy(withoutPadding);
-  if (entropy < 3.5) {
-    errors.push('Low entropy detected');
-    warnings.push(`Low entropy detected (Shannon entropy: ${entropy.toFixed(2)})`);
-  }
-
-  // ── 7. Complexity recommendation ────────────────────────────────────
-  const classCount = [hasUpper, hasLower, hasDigit, hasSpecial].filter(Boolean).length;
-  if (classCount < 3 && trimmed.length >= MIN_SECRET_LENGTH && errors.length === 0) {
-    warnings.push('JWT secret uses fewer than 3 character classes. Mix uppercase, lowercase, digits, and symbols.');
-  }
-
-  return {
-    valid: errors.length === 0,
-    errors,
-    warnings,
-  };
+  return { valid: errors.length === 0, errors, warnings, estimatedBits };
 }
