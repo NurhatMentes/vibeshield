@@ -3,7 +3,8 @@ import { sanitize, sanitizeString, sanitizeUrl, isUnsafeQueryKey, VibeShieldSani
 import { resolveCacheSettings } from '../../core/cache/cache-options.js';
 import { buildCacheKey, HeaderLookup, requestCacheKey } from '../../core/cache/cache-policy.js';
 import { handleError } from '../../core/errors/errorHandler.js';
-import { processCryptoFields } from '../../core/crypto/crypto.js';
+import { processCryptoFields, resolveFieldCryptoSettings, VibeShieldCryptoError } from '../../core/crypto/crypto.js';
+import type { BytesInput, FieldCryptoOptions } from '../../core/crypto/crypto.js';
 import {
   assertValidSourceSchemas,
   JsonBody,
@@ -13,6 +14,7 @@ import {
   validateSources,
   validationErrorResponse,
   INVALID_JSON_BODY,
+  isJsonContentType,
 } from '../../core/validation/request-validation.js';
 import { SchemaDefinition } from '../../core/validation/schema-validator.js';
 import { startAuditTimer, endAuditTimer, logAudit, logPerformanceWarning } from '../../core/errors/logging.js';
@@ -132,11 +134,15 @@ function createSanitizedNextUrl(nextUrl: any, safeUrl: string): any {
  * - `url` and `nextUrl` expose the sanitized query.
  * - `clone()` returns an equally protected request.
  */
-function createSanitizedRequest(target: Request, options: VibeShieldOptions | undefined, state: RequestState): Request {
+function createSanitizedRequest(
+  target: Request,
+  options: VibeShieldOptions | undefined,
+  state: RequestState,
+  fieldCrypto: FieldCrypto | null
+): Request {
   const securityOpts = options?.security;
   const sanitizeBody = securityOpts?.sanitizeBody !== false;
   const rewritesUrl = securityOpts?.sanitizeQuery !== false || options?.querySchema !== undefined;
-  const crypto = options?.crypto;
 
   const readJson = (): Promise<unknown> => {
     if (!state.json) {
@@ -148,10 +154,9 @@ function createSanitizedRequest(target: Request, options: VibeShieldOptions | un
           data = JSON.parse(await readRawText(state));
           if (sanitizeBody) data = sanitize(data, securityOpts);
         }
-        if (crypto?.encryptFields && crypto.secretKey) {
-          data = processCryptoFields(data, crypto.encryptFields, true, crypto.secretKey);
-        }
-        return data;
+        // Alan şifrelemesi `sanitizeBody` ayarından bağımsızdır; hata olursa `json()` reddedilir ve
+        // işleyici düz metni hiç görmez.
+        return fieldCrypto ? encryptRequestFields(data, fieldCrypto) : data;
       })();
     }
     // Her çağrı kendi kopyasını alır: bir okuyucunun değişikliği diğerini (ya da `clone()`'u) etkilemez.
@@ -174,7 +179,7 @@ function createSanitizedRequest(target: Request, options: VibeShieldOptions | un
       // Ham gövde değiştirilmez: imza doğrulaması gönderilen baytlarla yapılır.
       if (prop === 'text') return () => readRawText(state);
       if (prop === 'formData') return readFormData;
-      if (prop === 'clone') return () => createSanitizedRequest(req.clone(), options, state);
+      if (prop === 'clone') return () => createSanitizedRequest(req.clone(), options, state, fieldCrypto);
       if (prop === 'url' && rewritesUrl) return effectiveUrl(state, securityOpts);
       if (prop === 'nextUrl' && rewritesUrl && (req as any).nextUrl) {
         return createSanitizedNextUrl((req as any).nextUrl, effectiveUrl(state, securityOpts));
@@ -227,12 +232,78 @@ async function readBodyForValidation(
   return body;
 }
 
-/** Şifrelenecek alan listesi anahtarsız verilirse alanlar sessizce düz metin kalırdı; kurulumda reddedilir. */
-function assertUsableCryptoOptions(crypto: VibeShieldOptions['crypto']): void {
-  if (!crypto?.encryptFields || crypto.encryptFields.length === 0) return;
-  if (typeof crypto.secretKey !== 'string' || crypto.secretKey.length === 0) {
-    throw new TypeError('[VibeShield] crypto.encryptFields is set but crypto.secretKey is not a non-empty string');
+interface FieldCrypto {
+  fields: string[];
+  secret: BytesInput;
+  options: FieldCryptoOptions;
+}
+
+const CRYPTO_OPTION_NAMES: ReadonlySet<string> = new Set(['secretKey', 'encryptFields', 'allowPlaintext', 'allowLegacyCiphertext']);
+
+/**
+ * `crypto` seçeneklerini kurulumda doğrular. Şifrelenecek alan listesi kullanılamaz bir anahtarla
+ * verilirse alanlar sessizce düz metin kalırdı; bu yüzden reddedilir. Alan yoksa şifreleme kapalıdır (`null`).
+ */
+function resolveFieldCrypto(crypto: VibeShieldOptions['crypto']): FieldCrypto | null {
+  if (crypto === undefined) return null;
+  if (crypto === null || typeof crypto !== 'object' || Array.isArray(crypto)) {
+    throw new TypeError('[VibeShield] crypto must be an object');
   }
+  for (const name of Object.keys(crypto)) {
+    if (!CRYPTO_OPTION_NAMES.has(name)) throw new TypeError(`[VibeShield] unknown crypto option: crypto.${name}`);
+  }
+  const fields = crypto.encryptFields ?? [];
+  if (!Array.isArray(fields) || fields.some((field) => typeof field !== 'string' || field.length === 0)) {
+    throw new TypeError('[VibeShield] crypto.encryptFields must be an array of non-empty strings');
+  }
+  const options: FieldCryptoOptions = {};
+  for (const name of ['allowPlaintext', 'allowLegacyCiphertext'] as const) {
+    const value = crypto[name];
+    if (value !== undefined && typeof value !== 'boolean') throw new TypeError(`[VibeShield] crypto.${name} must be a boolean`);
+    if (value !== undefined) options[name] = value;
+  }
+  if (fields.length === 0) return null;
+  try {
+    resolveFieldCryptoSettings(fields, crypto.secretKey, options);
+  } catch (error) {
+    if (!(error instanceof VibeShieldCryptoError)) throw error;
+    throw new TypeError(
+      '[VibeShield] crypto.encryptFields is set but crypto.secretKey is not a string of at least 32 characters (or a Buffer of at least 32 bytes)'
+    );
+  }
+  return { fields: [...fields], secret: crypto.secretKey, options };
+}
+
+/** Şifrelenecek alan UTF-8 olarak yazılamıyor (eşi olmayan vekil kod noktası): istemci hatası (400). */
+class UnencodableBodyError extends Error {}
+
+function encryptRequestFields(data: unknown, fieldCrypto: FieldCrypto): unknown {
+  try {
+    return processCryptoFields(data, fieldCrypto.fields, true, fieldCrypto.secret, fieldCrypto.options);
+  } catch (error) {
+    if (error instanceof VibeShieldCryptoError && error.code === 'invalid_plaintext') throw new UnencodableBodyError();
+    throw error;
+  }
+}
+
+/**
+ * JSON yanıtındaki şifreli alanları çözer. Çözülemeyen alan hata fırlatır (maskeli 500); yer tutucu
+ * ya da şifreli metin taşıyan bir 200 asla dönmez. JSON olarak ayrıştırılamayan gövdede çözülecek
+ * alan yoktur; yanıt aynen kalır.
+ */
+async function decryptJsonResponse(response: Response, fieldCrypto: FieldCrypto): Promise<Response> {
+  let data: unknown;
+  try {
+    data = JSON.parse(await response.clone().text());
+  } catch {
+    return response;
+  }
+  const decrypted = processCryptoFields(data, fieldCrypto.fields, false, fieldCrypto.secret, fieldCrypto.options);
+  const body = new TextEncoder().encode(JSON.stringify(decrypted));
+  // Gövde değişti: işleyicinin yazdığı Content-Length artık geçersizdir; diğer başlıklar korunur.
+  const headers = new Headers(response.headers);
+  headers.set('content-length', String(body.byteLength));
+  return new Response(body, { status: response.status, statusText: response.statusText, headers });
 }
 
 /**
@@ -240,7 +311,8 @@ function assertUsableCryptoOptions(crypto: VibeShieldOptions['crypto']): void {
  *
  * Throws at setup when the options cannot be enforced as written: `VibeShieldSchemaError` for
  * `validationSchema` / `querySchema` (unknown type or format, misplaced rule) and `TypeError`
- * for `crypto.encryptFields` without a usable `crypto.secretKey` or an invalid `cache` option.
+ * for an invalid `crypto` option (`encryptFields` without a `secretKey` of at least 32 characters,
+ * a non-boolean flag, an unknown key) or an invalid `cache` option.
  *
  * With `cache.enabled`, each call owns its cache: entries are never shared with another wrapped
  * handler unless both are given the same `cache.store`.
@@ -251,7 +323,7 @@ export function vibeShield(
 ): (req: Request, context?: any) => Promise<Response> {
   const schemas: SourceSchemas = { body: options?.validationSchema, query: options?.querySchema };
   assertValidSourceSchemas(schemas);
-  assertUsableCryptoOptions(options?.crypto);
+  const fieldCrypto = resolveFieldCrypto(options?.crypto);
   const cache = resolveCacheSettings(options?.cache);
   const securityOpts = options?.security;
 
@@ -322,7 +394,7 @@ export function vibeShield(
       }
 
       // 3. Request Interception using Proxy
-      const sanitizedReq = createSanitizedRequest(req, options, state);
+      const sanitizedReq = createSanitizedRequest(req, options, state, fieldCrypto);
 
       // 3b. Gövde doğrulaması: gövde taşıyan her istekte, metottan bağımsız.
       if (schemas.body) {
@@ -335,22 +407,10 @@ export function vibeShield(
       // 4. Handler Execution
       let response = await handler(sanitizedReq, sanitizedContext);
 
-      // 4b. Transparent Response Decryption
-      if (options?.crypto?.encryptFields && options.crypto.secretKey) {
-        const contentType = response.headers.get('content-type') || '';
-        if (contentType.includes('application/json')) {
-          try {
-            const resData = await response.clone().json();
-            const decryptedData = processCryptoFields(resData, options.crypto.encryptFields, false, options.crypto.secretKey);
-            response = new Response(JSON.stringify(decryptedData), {
-              status: response.status,
-              statusText: response.statusText,
-              headers: response.headers,
-            });
-          } catch (e) {
-            // Silently fallback if JSON parsing fails
-          }
-        }
+      // 4b. Transparent Response Decryption: her JSON ortam tipi (`application/json`, `+json`).
+      //     JSON olmayan yanıtlara dokunulmaz ve gövdeleri okunmaz.
+      if (fieldCrypto && isJsonContentType(response.headers.get('content-type'))) {
+        response = await decryptJsonResponse(response, fieldCrypto);
       }
 
       // 5. In-Memory Cache Write: gövde önceden okunmaz; istemci okudukça kopyalanır ve yalnızca
@@ -366,6 +426,10 @@ export function vibeShield(
       return finish(response);
     } catch (error) {
       if (isFrameworkControlFlowError(error)) throw error;
+
+      if (error instanceof UnencodableBodyError) {
+        return finish(validationErrorResponse([{ source: 'body', field: '', message: INVALID_JSON_BODY }]));
+      }
 
       // Temizlenemeyen girdi (aşırı derin / döngüsel) istemci hatasıdır, sunucu hatası değil.
       if (error instanceof VibeShieldSanitizationError) {

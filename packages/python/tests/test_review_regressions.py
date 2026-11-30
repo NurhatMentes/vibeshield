@@ -821,7 +821,7 @@ def test_crypto_fields_drop_prototype_keys_and_bound_the_depth():
     data = {"name": "a", "__proto__": {"admin": True}, "nested": {"constructor": 1, "prototype": 2, "ssn": "1"}}
     result = process_crypto_fields(data, ["ssn"], True, SECRET)
     assert set(result) == {"name", "nested"}
-    assert set(result["nested"]) == {"ssn"} and result["nested"]["ssn"].startswith("gcm:")
+    assert set(result["nested"]) == {"ssn"} and result["nested"]["ssn"].startswith("vs2:")
 
     deep = "x"
     for _ in range(400):
@@ -842,7 +842,7 @@ def test_lone_surrogate_in_an_encrypted_field_is_a_400(make):
     assert harness.calls == 0
 
 
-@pytest.mark.parametrize("secret", ["", None, b"bytes-are-not-supported-by-hkdf-here", 12345, object()])
+@pytest.mark.parametrize("secret", ["", None, b"bytes-shorter-than-32-bytes", "a" * 31, 12345, object()])
 def test_crypto_fields_without_a_usable_secret_fail_at_construction(secret):
     for cls in (VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware):
         with pytest.raises(TypeError, match="crypto_secret"):

@@ -46,7 +46,12 @@ from ..core.validation.request_validation import (
     validation_error_body,
 )
 from ..core.sanitization.sanitizer import VibeShieldSanitizationError, sanitize, sanitize_query_pairs
-from ..core.crypto.crypto import process_crypto_fields
+from ..core.crypto.crypto import (
+    BytesInput,
+    VibeShieldCryptoError,
+    process_crypto_fields,
+    resolve_field_crypto_settings,
+)
 
 DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024
 
@@ -99,7 +104,7 @@ class MiddlewareOptions:
         cache_enabled: bool = False,
         cache_ttl: Optional[float] = None,
         key_generator: Optional[Callable[[Dict[str, str]], str]] = None,
-        crypto_secret: Optional[str] = None,
+        crypto_secret: Optional[BytesInput] = None,
         crypto_fields: Optional[List[str]] = None,
         validation_schema: Optional[Dict[str, Any]] = None,
         logging: Optional[Mapping[str, Any]] = None,
@@ -110,6 +115,8 @@ class MiddlewareOptions:
         max_entry_bytes: int = DEFAULT_MAX_ENTRY_BYTES,
         cache_store: Optional[VibeShieldCache] = None,
         credential_headers: Sequence[str] = DEFAULT_CREDENTIAL_HEADERS,
+        crypto_allow_plaintext: bool = True,
+        crypto_allow_legacy_ciphertext: bool = True,
     ):
         if logging is not None and not isinstance(logging, Mapping):
             raise TypeError('logging must be a dict such as {"audit": True, "performance_threshold_ms": 200}')
@@ -118,9 +125,9 @@ class MiddlewareOptions:
         ):
             raise TypeError("max_body_bytes must be a positive integer or None (no limit)")
         assert_valid_source_schemas({"body": validation_schema, "query": query_schema})
-        if crypto_fields and not (isinstance(crypto_secret, str) and crypto_secret):
-            # Anahtarsız alan listesi alanları sessizce düz metin bırakırdı.
-            raise TypeError("crypto_fields is set but crypto_secret is not a non-empty str")
+        self.crypto_options = _resolve_crypto(
+            crypto_secret, crypto_fields, crypto_allow_plaintext, crypto_allow_legacy_ciphertext
+        )
 
         self.cache = _resolve_cache(cache_enabled, cache_ttl, cache_limit, cache_store)
         if not isinstance(vary_by_credentials, bool):
@@ -137,7 +144,7 @@ class MiddlewareOptions:
         self.max_entry_bytes = max_entry_bytes
         self.key_generator = key_generator
         self.crypto_secret = crypto_secret
-        self.crypto_fields = crypto_fields or []
+        self.crypto_fields = list(crypto_fields or [])
         self.validation_schema = validation_schema
         self.query_schema = query_schema
         self.logging = logging
@@ -145,7 +152,7 @@ class MiddlewareOptions:
 
     @property
     def crypto_active(self) -> bool:
-        return bool(self.crypto_secret and self.crypto_fields)
+        return bool(self.crypto_fields)
 
     def exceeds_limit(self, size: int) -> bool:
         return self.max_body_bytes is not None and size > self.max_body_bytes
@@ -153,6 +160,33 @@ class MiddlewareOptions:
     def check_body_size(self, size: int) -> None:
         if self.exceeds_limit(size):
             raise _payload_too_large(self.max_body_bytes)
+
+
+def _resolve_crypto(secret: Any, fields: Any, allow_plaintext: Any, allow_legacy_ciphertext: Any) -> Dict[str, bool]:
+    """
+    Şifreleme seçeneklerini kurulumda doğrular ve `process_crypto_fields` için anahtar sözcükleri döner.
+    Alan listesi kullanılamaz bir anahtarla verilirse alanlar sessizce düz metin kalırdı; reddedilir.
+    Alan yoksa şifreleme kapalıdır ve anahtar aranmaz.
+    """
+    if fields is not None and (
+        not isinstance(fields, (list, tuple)) or any(not isinstance(name, str) or not name for name in fields)
+    ):
+        raise TypeError("[VibeShield] crypto_fields must be a list of non-empty strings")
+    for name, value in (
+        ("crypto_allow_plaintext", allow_plaintext),
+        ("crypto_allow_legacy_ciphertext", allow_legacy_ciphertext),
+    ):
+        if not isinstance(value, bool):
+            raise TypeError(f"[VibeShield] {name} must be a bool")
+    if fields:
+        try:
+            resolve_field_crypto_settings(fields, secret)
+        except VibeShieldCryptoError:
+            raise TypeError(
+                "[VibeShield] crypto_fields is set but crypto_secret is not a str of at least 32 characters "
+                "(or bytes of at least 32 bytes)"
+            ) from None
+    return {"allow_plaintext": allow_plaintext, "allow_legacy_ciphertext": allow_legacy_ciphertext}
 
 
 def _resolve_cache(enabled: Any, ttl: Any, limit: Any, store: Any) -> Optional[VibeShieldCache]:
@@ -348,6 +382,16 @@ def _read_unvalidated_json(raw: bytes, content_type: Optional[str]) -> Optional[
     return JsonBody("json", data=data, has_duplicate_keys=duplicates)
 
 
+def _encrypt_request_fields(data: Any, options: MiddlewareOptions) -> Any:
+    try:
+        return process_crypto_fields(data, options.crypto_fields, True, options.crypto_secret, **options.crypto_options)
+    except VibeShieldCryptoError as error:
+        if error.code == "invalid_plaintext":
+            # Eşi olmayan vekil kod noktası UTF-8 olarak yazılamaz: istemci hatasıdır (400).
+            raise _bad_request_from("body", [{"field": "", "message": INVALID_JSON_BODY}]) from None
+        raise
+
+
 def process_body(raw: bytes, content_type: Optional[str], method: str, options: MiddlewareOptions) -> bytes:
     """
     Belleğe alınmış gövdeyi işler: temizle -> doğrula -> şifrele. Uygulamaya iletilecek baytları
@@ -385,7 +429,7 @@ def process_body(raw: bytes, content_type: Optional[str], method: str, options: 
     changed = body.has_duplicate_keys or clean != body.data
     try:
         if options.crypto_active:
-            clean = process_crypto_fields(clean, options.crypto_fields, True, options.crypto_secret)
+            clean = _encrypt_request_fields(clean, options)
             changed = True
         if not changed:
             return raw
@@ -422,15 +466,20 @@ def rejection_for(error: BaseException) -> Optional[RequestRejected]:
 
 
 def decrypt_json_response(body: bytes, content_type: Optional[str], options: MiddlewareOptions) -> Optional[bytes]:
-    """Şifreli alanları çözer; yanıt JSON değilse ya da çözülemiyorsa `None` döner (gövde aynen kalır)."""
+    """
+    JSON yanıtındaki şifreli alanları çözer. Yanıt JSON değilse ya da JSON olarak ayrıştırılamıyorsa
+    (çözülecek alan yoktur) `None` döner ve gövde aynen kalır. Çözülemeyen alan `VibeShieldCryptoError`
+    fırlatır: çağıran bunu maskeli 500 olarak yanıtlar; yer tutucu ya da şifreli metin taşıyan bir
+    200 asla dönmez.
+    """
     if not options.crypto_active or not is_json_content_type(content_type):
         return None
     try:
         data = json.loads(body.decode("utf-8"))
-        decrypted = process_crypto_fields(data, options.crypto_fields, False, options.crypto_secret)
-        return json.dumps(decrypted).encode("utf-8")
-    except Exception:
+    except (ValueError, RecursionError):
         return None
+    decrypted = process_crypto_fields(data, options.crypto_fields, False, options.crypto_secret, **options.crypto_options)
+    return json.dumps(decrypted).encode("utf-8")
 
 
 def with_content_length(headers: List[Tuple[Any, Any]], length: int) -> List[Tuple[Any, Any]]:
