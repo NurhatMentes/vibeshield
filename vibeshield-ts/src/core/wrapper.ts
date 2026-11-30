@@ -1,125 +1,184 @@
-import { VibeShieldOptions } from '../types/index.js';
-import { sanitize, sanitizeString, sanitizeUrl } from './sanitizer.js';
+import { VibeShieldOptions, SecurityOptions } from '../types/index.js';
+import { sanitize, sanitizeString, sanitizeUrl, isUnsafeQueryKey, VibeShieldSanitizationError } from './sanitizer.js';
 import { globalCache } from './cache.js';
 import { handleError } from './errorHandler.js';
 import { processCryptoFields } from './security/crypto.js';
-import { validatePayload } from './validation.js';
+import {
+  assertValidSourceSchemas,
+  JsonBody,
+  pairsToRecord,
+  readJsonBody,
+  SourceInputs,
+  SourceSchemas,
+  validateSources,
+  validationErrorResponse,
+  INVALID_JSON_BODY,
+} from './request-validation.js';
 import { startAuditTimer, endAuditTimer, logAudit, logPerformanceWarning } from './logging.js';
 
 /**
- * Creates a sanitized ES6 Proxy wrapper over the original Request object.
- * Sanitizes req.json(), req.text(), req.formData(), req.url, and NextRequest.nextUrl.searchParams.
+ * Bir isteğin tüm vekilleri (asıl istek ve `clone()` kopyaları) arasında paylaşılan durum.
+ * Gövde yalnızca bir kez, asıl isteğin kopyasından okunur; böylece `json()` / `text()` /
+ * `formData()` tekrar tekrar çağrılabilir ve asıl akış tüketilmez.
  */
-function createSanitizedRequest(req: Request, options?: VibeShieldOptions): Request {
-  const securityOpts = options?.security;
+interface RequestState {
+  source: Request;
+  rawText?: Promise<string>;
+  json?: Promise<unknown>;
+  formData?: Promise<FormData>;
+  /** Şemadan geçmiş (temizlenmiş, beyaz listelenmiş) gövde; varsa `json()` bunu döner. */
+  validatedBody?: { data: unknown };
+  /** İşleyicinin gördüğü URL (temizlenmiş, `querySchema` varsa beyaz listelenmiş sorgu). */
+  url?: string;
+}
 
-  // Memoize body parser promises to prevent multiple stream reading errors
-  let cachedJsonPromise: Promise<any> | null = null;
-  let cachedTextPromise: Promise<string> | null = null;
-  let cachedFormDataPromise: Promise<FormData> | null = null;
+function readRawText(state: RequestState): Promise<string> {
+  if (!state.rawText) state.rawText = state.source.clone().text();
+  return state.rawText;
+}
 
-  const proxyHandler: ProxyHandler<any> = {
-    get(target, prop, receiver) {
-      // 1. Intercept JSON Body parsing
-      if (prop === 'json' && securityOpts?.sanitizeBody !== false) {
-        return () => {
-          if (!cachedJsonPromise) {
-            cachedJsonPromise = target
-              .clone()
-              .json()
-              .then((data: any) => sanitize(data, securityOpts))
-              .then((data: any) => {
-                if (options?.crypto?.encryptFields && options.crypto.secretKey) {
-                  return processCryptoFields(data, options.crypto.encryptFields, true, options.crypto.secretKey);
-                }
-                return data;
-              });
-          }
-          return cachedJsonPromise;
-        };
-      }
+function effectiveUrl(state: RequestState, securityOpts?: SecurityOptions): string {
+  if (state.url === undefined) {
+    state.url = securityOpts?.sanitizeQuery !== false ? sanitizeUrl(state.source.url, securityOpts) : state.source.url;
+  }
+  return state.url;
+}
 
-      // 2. Intercept Text Body parsing
-      if (prop === 'text' && securityOpts?.sanitizeBody !== false) {
-        return () => {
-          if (!cachedTextPromise) {
-            cachedTextPromise = target
-              .clone()
-              .text()
-              .then((text: string) => sanitizeString(text, securityOpts));
-          }
-          return cachedTextPromise;
-        };
-      }
+function searchParamsOf(url: string): URLSearchParams {
+  try {
+    return new URL(url).searchParams;
+  } catch {
+    return new URLSearchParams();
+  }
+}
 
-      // 3. Intercept Form Data parsing
-      if (prop === 'formData' && securityOpts?.sanitizeBody !== false) {
-        return () => {
-          if (!cachedFormDataPromise) {
-            cachedFormDataPromise = target
-              .clone()
-              .formData()
-              .then((formData: FormData) => {
-                const cleanFormData = new FormData();
-                for (const [key, value] of (formData as any).entries()) {
-                  if (typeof value === 'string') {
-                    cleanFormData.append(key, sanitizeString(value, securityOpts));
-                  } else {
-                    cleanFormData.append(key, value);
-                  }
-                }
-                return cleanFormData;
-              });
-          }
-          return cachedFormDataPromise;
-        };
-      }
+/** Sorguyu doğrulanmış değerlerle değiştirir: şemada olmayan parametreler işleyiciye ulaşmaz. */
+function replaceQuery(url: string, query: Record<string, unknown>): string {
+  const parsed = new URL(url);
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item !== null && item !== undefined) params.append(key, String(item));
+    }
+  }
+  parsed.search = params.toString();
+  return parsed.toString();
+}
 
-      // 4. Intercept URL Search query parameters (standard Request.url)
-      if (prop === 'url' && securityOpts?.sanitizeQuery !== false) {
-        return sanitizeUrl(target.url, securityOpts);
-      }
+/**
+ * Form anahtarları JSON anahtarlarıyla aynı süzgeçten geçer; metin değerleri ve dosya adları
+ * temizlenir, dosya içeriğine dokunulmaz.
+ */
+function sanitizeFormData(formData: FormData, securityOpts?: SecurityOptions): FormData {
+  const clean = new FormData();
+  for (const [key, value] of (formData as any).entries() as Iterable<[string, string | File]>) {
+    if (isUnsafeQueryKey(key, securityOpts)) continue;
+    if (typeof value === 'string') {
+      // `sanitize` üzerinden: `skipFields` (parola alanları) kuralı JSON ile aynı işler.
+      const field = sanitize({ [key]: value }, securityOpts) as Record<string, string>;
+      if (Object.prototype.hasOwnProperty.call(field, key)) clean.append(key, field[key]);
+    } else {
+      clean.append(key, value, sanitizeString(value.name, securityOpts) || 'file');
+    }
+  }
+  return clean;
+}
 
-      // 5. Intercept Next.js NextRequest.nextUrl search parameters
-      if (prop === 'nextUrl' && securityOpts?.sanitizeQuery !== false && 'nextUrl' in target) {
-        const originalNextUrl = target.nextUrl;
-        return new Proxy(originalNextUrl, {
-          get(nextUrlTarget, nextUrlProp, nextUrlReceiver) {
-            if (nextUrlProp === 'searchParams') {
-              const originalSearchParams = nextUrlTarget.searchParams;
-              return new Proxy(originalSearchParams, {
-                get(spTarget, spProp, spReceiver) {
-                  if (spProp === 'get') {
-                    return (name: string) => {
-                      const val = spTarget.get(name);
-                      return val ? sanitizeString(val, securityOpts) : null;
-                    };
-                  }
-                  if (spProp === 'getAll') {
-                    return (name: string) => {
-                      return spTarget
-                        .getAll(name)
-                        .map((val: string) => sanitizeString(val, securityOpts));
-                    };
-                  }
-                  const spValue = Reflect.get(spTarget, spProp, spReceiver);
-                  return typeof spValue === 'function' ? spValue.bind(spTarget) : spValue;
-                }
-              });
-            }
-            const nextUrlValue = Reflect.get(nextUrlTarget, nextUrlProp, nextUrlReceiver);
-            return typeof nextUrlValue === 'function' ? nextUrlValue.bind(nextUrlTarget) : nextUrlValue;
-          }
-        });
-      }
-
-      // Default property resolution binding functions to original target context
-      const value = Reflect.get(target, prop, receiver);
-      return typeof value === 'function' ? value.bind(target) : value;
+/**
+ * NextRequest.nextUrl için temizlenmiş görünüm. `searchParams` gerçek bir URLSearchParams
+ * kopyasıdır: get/getAll/has/entries/forEach/keys/values/toString/size hepsi aynı veriyi görür.
+ */
+function createSanitizedNextUrl(nextUrl: any, safeUrl: string): any {
+  const searchParams = searchParamsOf(safeUrl);
+  const search = () => {
+    const query = searchParams.toString();
+    return query ? `?${query}` : '';
+  };
+  const href = () => {
+    try {
+      const parsed = new URL(String(nextUrl.href));
+      parsed.search = search();
+      const hashAt = safeUrl.indexOf('#');
+      parsed.hash = hashAt === -1 ? '' : safeUrl.slice(hashAt);
+      return parsed.toString();
+    } catch {
+      return safeUrl;
     }
   };
 
-  return new Proxy(req, proxyHandler);
+  return new Proxy(nextUrl, {
+    get(target, prop) {
+      if (prop === 'searchParams') return searchParams;
+      if (prop === 'search') return search();
+      if (prop === 'href') return href();
+      if (prop === 'toString' || prop === 'toJSON') return href;
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+/**
+ * Creates a sanitized ES6 Proxy wrapper over the original Request object.
+ *
+ * - `json()` and `formData()` return sanitized data (and the validated body when a schema is set).
+ * - `text()`, `arrayBuffer()`, `blob()` and `body` return the raw bytes unmodified, so webhook
+ *   signatures can be verified against exactly what was sent.
+ * - `url` and `nextUrl` expose the sanitized query.
+ * - `clone()` returns an equally protected request.
+ */
+function createSanitizedRequest(target: Request, options: VibeShieldOptions | undefined, state: RequestState): Request {
+  const securityOpts = options?.security;
+  const sanitizeBody = securityOpts?.sanitizeBody !== false;
+  const rewritesUrl = securityOpts?.sanitizeQuery !== false || options?.querySchema !== undefined;
+  const crypto = options?.crypto;
+
+  const readJson = (): Promise<unknown> => {
+    if (!state.json) {
+      state.json = (async () => {
+        let data: unknown;
+        if (state.validatedBody) {
+          data = state.validatedBody.data;
+        } else {
+          data = JSON.parse(await readRawText(state));
+          if (sanitizeBody) data = sanitize(data, securityOpts);
+        }
+        if (crypto?.encryptFields && crypto.secretKey) {
+          data = processCryptoFields(data, crypto.encryptFields, true, crypto.secretKey);
+        }
+        return data;
+      })();
+    }
+    return state.json;
+  };
+
+  const readFormData = (): Promise<FormData> => {
+    if (!state.formData) {
+      state.formData = state.source
+        .clone()
+        .formData()
+        .then((formData) => (sanitizeBody ? sanitizeFormData(formData, securityOpts) : formData));
+    }
+    return state.formData;
+  };
+
+  return new Proxy(target, {
+    get(req, prop) {
+      if (prop === 'json') return readJson;
+      // Ham gövde değiştirilmez: imza doğrulaması gönderilen baytlarla yapılır.
+      if (prop === 'text') return () => readRawText(state);
+      if (prop === 'formData') return readFormData;
+      if (prop === 'clone') return () => createSanitizedRequest(req.clone(), options, state);
+      if (prop === 'url' && rewritesUrl) return effectiveUrl(state, securityOpts);
+      if (prop === 'nextUrl' && rewritesUrl && (req as any).nextUrl) {
+        return createSanitizedNextUrl((req as any).nextUrl, effectiveUrl(state, securityOpts));
+      }
+
+      // Alıcı olarak asıl nesne verilir: Request erişimcileri vekil üzerinde çalışmaz.
+      const value = Reflect.get(req, prop, req);
+      return typeof value === 'function' ? value.bind(req) : value;
+    },
+  });
 }
 
 const defaultKeyGenerator = (req: Request): string => {
@@ -129,22 +188,65 @@ const defaultKeyGenerator = (req: Request): string => {
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([k, v]) => `${k}=${v}`)
     .join('&');
-  
+
   return `${req.method}:${url.pathname}${sortedParams ? '?' + sortedParams : ''}`;
 };
 
 /**
+ * Çatıların denetim akışı için fırlattığı hatalar (Next.js `redirect()`, `notFound()` ...)
+ * bir `NEXT_` özeti taşır; bunlar hata değildir ve çatıya geri fırlatılmalıdır.
+ */
+function isFrameworkControlFlowError(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false;
+  const digest = (error as { digest?: unknown }).digest;
+  return typeof digest === 'string' && digest.startsWith('NEXT_');
+}
+
+async function readBodyForValidation(req: Request, state: RequestState, securityOpts?: SecurityOptions): Promise<JsonBody> {
+  let rawText: string;
+  try {
+    rawText = await readRawText(state);
+  } catch {
+    // Gövde daha önce tüketilmiş: doğrulanamayan istek işleyiciye verilmez.
+    return { kind: 'invalid', message: INVALID_JSON_BODY };
+  }
+  const body = readJsonBody(req.method, req.headers.get('content-type'), rawText);
+  if (body.kind === 'json' && securityOpts?.sanitizeBody !== false) {
+    // Önce temizle, sonra doğrula: şema, işleyicinin göreceği veriye uygulanır.
+    return { kind: 'json', data: sanitize(body.data, securityOpts) };
+  }
+  return body;
+}
+
+/**
  * VibeShield: Zero-configuration interceptor wrapper for Next.js App Router API Routes.
+ *
+ * Throws `VibeShieldSchemaError` immediately when `validationSchema` / `querySchema` cannot be
+ * enforced as written (unknown type or format, misplaced rule).
  */
 export function vibeShield(
   handler: (req: Request, context?: any) => Promise<Response> | Response,
   options?: VibeShieldOptions
 ): (req: Request, context?: any) => Promise<Response> {
+  const schemas: SourceSchemas = { body: options?.validationSchema, query: options?.querySchema };
+  assertValidSourceSchemas(schemas);
+  const securityOpts = options?.security;
+
   return async (req: Request, context?: any): Promise<Response> => {
-    let auditStartTime: bigint | undefined;
-    if (options?.logging) {
-      auditStartTime = startAuditTimer();
-    }
+    const logging = options?.logging;
+    const auditStartTime = logging ? startAuditTimer() : undefined;
+
+    const finish = (response: Response): Response => {
+      if (logging && auditStartTime !== undefined) {
+        const durationMs = endAuditTimer(auditStartTime);
+        const path = new URL(req.url).pathname;
+        if (logging.audit) logAudit(req.method, path, response.status, durationMs);
+        if (logging.performanceThresholdMs && durationMs > logging.performanceThresholdMs) {
+          logPerformanceWarning(req.method, path, durationMs, logging.performanceThresholdMs);
+        }
+      }
+      return response;
+    };
 
     const cacheEnabled = options?.cache?.enabled === true;
     const isGet = req.method.toUpperCase() === 'GET';
@@ -169,7 +271,7 @@ export function vibeShield(
       let sanitizedContext = context;
       if (context && typeof context === 'object') {
         sanitizedContext = { ...context };
-        if (context.params && options?.security?.sanitizeParams !== false) {
+        if (context.params && securityOpts?.sanitizeParams !== false) {
           const paramsVal = context.params;
           // Check if params is a Promise or Promise-like object (Next.js 15)
           if (
@@ -177,34 +279,30 @@ export function vibeShield(
             (typeof paramsVal === 'object' && typeof paramsVal.then === 'function')
           ) {
             const resolvedParams = await paramsVal;
-            const cleanParams = sanitize(resolvedParams, options?.security);
+            const cleanParams = sanitize(resolvedParams, securityOpts);
             sanitizedContext.params = Promise.resolve(cleanParams);
           } else {
             // Standard plain object params (Next.js 13/14)
-            sanitizedContext.params = sanitize(paramsVal, options?.security);
+            sanitizedContext.params = sanitize(paramsVal, securityOpts);
           }
         }
       }
 
       // 3. Request Interception using Proxy
-      const sanitizedReq = createSanitizedRequest(req, options);
+      const state: RequestState = { source: req };
+      const sanitizedReq = createSanitizedRequest(req, options, state);
 
-      // 3b. Validation Engine Interception
-      if (options?.validationSchema && ['POST', 'PUT', 'PATCH'].includes(req.method.toUpperCase())) {
-        try {
-          const body = await sanitizedReq.json();
-          const validation = validatePayload(body, options.validationSchema);
-          if (!validation.isValid) {
-            const badReqResponse = Response.json({ status: 'error', errors: validation.errors }, { status: 400 });
-            if (options?.logging && auditStartTime !== undefined) {
-              const durationMs = endAuditTimer(auditStartTime);
-              if (options.logging.audit) logAudit(req.method, new URL(req.url).pathname, badReqResponse.status, durationMs);
-            }
-            return badReqResponse;
-          }
-        } catch (e) {
-          // Ignore JSON parse errors here; handler might handle it or it's empty
-        }
+      // 3b. Validation: sorgu her metotta, gövde gövde taşıyan her istekte doğrulanır.
+      if (schemas.body || schemas.query) {
+        const inputs: SourceInputs = {};
+        if (schemas.query) inputs.query = pairsToRecord(searchParamsOf(effectiveUrl(state, securityOpts)).entries());
+        if (schemas.body) inputs.body = await readBodyForValidation(req, state, securityOpts);
+
+        const { errors, validated } = validateSources(schemas, inputs);
+        if (errors.length > 0) return finish(validationErrorResponse(errors));
+
+        if (inputs.body?.kind === 'json') state.validatedBody = { data: validated.body };
+        if (validated.query) state.url = replaceQuery(effectiveUrl(state, securityOpts), validated.query);
       }
 
       // 4. Handler Execution
@@ -234,32 +332,17 @@ export function vibeShield(
         globalCache.set(cacheKey, response, options?.cache?.ttl).catch(() => {});
       }
 
-      if (options?.logging && auditStartTime !== undefined) {
-        const durationMs = endAuditTimer(auditStartTime);
-        if (options.logging.audit) {
-          logAudit(req.method, new URL(req.url).pathname, response.status, durationMs);
-        }
-        if (options.logging.performanceThresholdMs && durationMs > options.logging.performanceThresholdMs) {
-          logPerformanceWarning(req.method, new URL(req.url).pathname, durationMs, options.logging.performanceThresholdMs);
-        }
+      return finish(response);
+    } catch (error) {
+      if (isFrameworkControlFlowError(error)) throw error;
+
+      // Temizlenemeyen girdi (aşırı derin / döngüsel) istemci hatasıdır, sunucu hatası değil.
+      if (error instanceof VibeShieldSanitizationError) {
+        return finish(validationErrorResponse([], error.message));
       }
 
-      return response;
-    } catch (error) {
       // 6. Global Exception Middleware Mapping
-      const errResponse = handleError(error, options?.errors);
-      
-      if (options?.logging && auditStartTime !== undefined) {
-        const durationMs = endAuditTimer(auditStartTime);
-        if (options.logging.audit) {
-          logAudit(req.method, new URL(req.url).pathname, errResponse.status, durationMs);
-        }
-        if (options.logging.performanceThresholdMs && durationMs > options.logging.performanceThresholdMs) {
-          logPerformanceWarning(req.method, new URL(req.url).pathname, durationMs, options.logging.performanceThresholdMs);
-        }
-      }
-      
-      return errResponse;
+      return finish(handleError(error, options?.errors));
     }
   };
 }
