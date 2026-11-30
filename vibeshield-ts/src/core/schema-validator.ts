@@ -1,7 +1,21 @@
+/**
+ * Tek doğrulama motoru: `validateSchema`, `vibeShield({ validationSchema, querySchema })`
+ * ve `validateRequest` aynı kuralları buradan uygular.
+ *
+ * İlkeler:
+ * - Fail-closed: bilinmeyen `type`, `format` ya da kural anahtarı şema hatasıdır (sessizce atlanmaz).
+ * - Yalnızca nesnenin kendi alanlarına bakılır; prototip zincirindeki adlar (`constructor`,
+ *   `toString`) ne bir kuralı karşılar ne de beyaz listeden kaçar.
+ * - Hata kayıtları gönderilen değeri taşımaz (alan yolu + mesaj); 400 yanıtına ve loglara sır sızmaz.
+ * - Mesajlar ve kararlar Python `schema_validator.py` ile aynıdır (`test-vectors/schema-validator.json`).
+ */
+
+import { FORMAT_VALIDATORS, FormatName, codePointLength } from './formats.js';
+import { DEFAULT_MAX_DEPTH } from './sanitizer.js';
+
 export interface ValidationError {
   field: string;
   message: string;
-  value?: any;
   expected?: string;
 }
 
@@ -15,221 +29,310 @@ export interface SchemaDefinition {
   [fieldName: string]: FieldSchema;
 }
 
+export type FieldType = 'string' | 'number' | 'boolean' | 'object' | 'array';
+
 export interface FieldSchema {
-  type: 'string' | 'number' | 'boolean' | 'object' | 'array';
+  type: FieldType;
   required?: boolean;
-  format?: 'email' | 'uuid' | 'url' | 'date' | 'phone' | 'ipv4' | 'ipv6';
+  format?: FormatName;
   min?: number;
   max?: number;
-  pattern?: RegExp;
-  enum?: any[];
+  /** A RegExp or a pattern source string. `g`/`y` flags are ignored so results never depend on `lastIndex`. */
+  pattern?: RegExp | string;
+  enum?: Array<string | number | boolean>;
   schema?: SchemaDefinition;
   elementSchema?: FieldSchema;
   allowNull?: boolean;
   trim?: boolean;
 }
 
-export function validateSchema(data: unknown, schema: SchemaDefinition): ValidationResult {
-  const errors: ValidationError[] = [];
-
-  if (data === null || data === undefined || typeof data !== 'object' || Array.isArray(data)) {
-    return {
-      valid: false,
-      errors: [{ field: '', message: 'Root data must be an object' }]
-    };
-  }
-
-  const sanitizedData: any = {};
-
-  // Strict whitelist check for unknown fields at root level
-  const dataKeys = Object.keys(data as any);
-  for (const key of dataKeys) {
-    if (!(key in schema)) {
-      errors.push({
-        field: key,
-        message: `Unknown field "${key}" is not allowed`,
-        value: (data as any)[key]
-      });
-    }
-  }
-
-  // Validate expected fields
-  for (const key of Object.keys(schema)) {
-    const fieldSchema = schema[key];
-    const value = (data as any)[key];
-    validateField(value, fieldSchema, key, errors, sanitizedData, key);
-  }
-
-  return {
-    valid: errors.length === 0,
-    errors,
-    sanitizedData: errors.length === 0 ? sanitizedData : undefined
-  };
+export interface ValidateSchemaOptions {
+  /**
+   * What to do with fields that are not in the schema.
+   * - `'reject'`: report them as errors (strict whitelist).
+   * - `'strip'`: drop them silently from `sanitizedData`.
+   * @default 'reject'
+   */
+  unknownFields?: 'reject' | 'strip';
 }
 
-function validateField(
-  value: any,
-  fieldSchema: FieldSchema,
-  path: string,
-  errors: ValidationError[],
-  parentSanitized: any,
-  key: string
-): void {
-  // 1. Required & Nullability Checks
-  if (value === undefined) {
-    if (fieldSchema.required) {
-      errors.push({ field: path, message: 'Field is required', expected: fieldSchema.type });
+/** Thrown for a schema that cannot be enforced (unknown type/format, misplaced rule, typo in a rule name). */
+export class VibeShieldSchemaError extends Error {
+  constructor(message: string) {
+    super(`[VibeShield] Schema: ${message}`);
+    this.name = 'VibeShieldSchemaError';
+    Object.setPrototypeOf(this, VibeShieldSchemaError.prototype);
+  }
+}
+
+// Hangi kural hangi tipte anlamlıdır: yanlış yere yazılan kural sessizce yok sayılmaz.
+const RULES_BY_TYPE: Readonly<Record<FieldType, ReadonlySet<string>>> = {
+  string: new Set(['min', 'max', 'format', 'pattern', 'enum', 'trim']),
+  number: new Set(['min', 'max', 'enum']),
+  boolean: new Set(['enum']),
+  object: new Set(['schema']),
+  array: new Set(['min', 'max', 'elementSchema']),
+};
+const COMMON_RULES: ReadonlySet<string> = new Set(['type', 'required', 'allowNull']);
+const ENUM_VALUE_TYPES: ReadonlySet<string> = new Set(['string', 'number', 'boolean']);
+
+const hasOwn = (target: object, key: string): boolean => Object.prototype.hasOwnProperty.call(target, key);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** JSON tip adı: hata mesajlarında iki dilde de aynı sözcükler kullanılır. */
+function typeName(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  if (typeof value === 'number' && !Number.isFinite(value)) return String(value);
+  if (typeof value === 'object' && !isPlainObject(value)) return value.constructor?.name ?? 'object';
+  return typeof value;
+}
+
+const describe = (value: unknown): string => JSON.stringify(value) ?? String(value);
+
+// `/g` ve `/y` bayrakları `lastIndex` üzerinden durum taşır; derlenmiş kopya bayraksızdır.
+const compiledPatterns = new WeakMap<FieldSchema, RegExp>();
+
+function compilePattern(rule: FieldSchema): RegExp {
+  let compiled = compiledPatterns.get(rule);
+  if (!compiled) {
+    const pattern = rule.pattern as RegExp | string;
+    compiled =
+      typeof pattern === 'string' ? new RegExp(pattern) : new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ''));
+    compiledPatterns.set(rule, compiled);
+  }
+  return compiled;
+}
+
+function assertValidRule(rule: unknown, path: string): void {
+  if (!isPlainObject(rule)) throw new VibeShieldSchemaError(`rule for "${path}" must be an object`);
+  const type = rule.type;
+  if (typeof type !== 'string' || !hasOwn(RULES_BY_TYPE, type)) {
+    throw new VibeShieldSchemaError(`"${path}" has an unknown type ${describe(type)}`);
+  }
+  const allowed = RULES_BY_TYPE[type as FieldType];
+  for (const key of Object.keys(rule)) {
+    if (rule[key] !== undefined && !COMMON_RULES.has(key) && !allowed.has(key)) {
+      throw new VibeShieldSchemaError(`"${path}" has rule "${key}" which is not supported for type "${type}"`);
     }
-    return;
+  }
+  for (const flag of ['required', 'allowNull', 'trim']) {
+    if (rule[flag] !== undefined && typeof rule[flag] !== 'boolean') {
+      throw new VibeShieldSchemaError(`"${path}.${flag}" must be a boolean`);
+    }
+  }
+  for (const bound of ['min', 'max']) {
+    if (rule[bound] !== undefined && !isFiniteNumber(rule[bound])) {
+      throw new VibeShieldSchemaError(`"${path}.${bound}" must be a finite number`);
+    }
+  }
+  if (rule.format !== undefined && !(typeof rule.format === 'string' && hasOwn(FORMAT_VALIDATORS, rule.format))) {
+    throw new VibeShieldSchemaError(`"${path}" has an unknown format ${describe(rule.format)}`);
+  }
+  if (rule.pattern !== undefined) {
+    if (!(rule.pattern instanceof RegExp) && typeof rule.pattern !== 'string') {
+      throw new VibeShieldSchemaError(`"${path}.pattern" must be a RegExp or a string`);
+    }
+    try {
+      compilePattern(rule as unknown as FieldSchema);
+    } catch {
+      throw new VibeShieldSchemaError(`"${path}.pattern" is not a valid regular expression`);
+    }
+  }
+  if (rule.enum !== undefined) {
+    const values = rule.enum;
+    if (!Array.isArray(values) || !values.every((item) => ENUM_VALUE_TYPES.has(typeof item))) {
+      throw new VibeShieldSchemaError(`"${path}.enum" must be an array of strings, numbers or booleans`);
+    }
+  }
+  if (rule.schema !== undefined) assertValidSchema(rule.schema, path);
+  if (rule.elementSchema !== undefined) assertValidRule(rule.elementSchema, `${path}[]`);
+}
+
+/**
+ * Throws `VibeShieldSchemaError` when the schema cannot be enforced exactly as written.
+ * `vibeShield()` and `validateRequest()` call it once at setup so mistakes surface at startup.
+ */
+export function assertValidSchema(schema: unknown, path = ''): asserts schema is SchemaDefinition {
+  if (!isPlainObject(schema)) {
+    throw new VibeShieldSchemaError(`${path ? `"${path}.schema"` : 'schema'} must be an object of field rules`);
+  }
+  for (const key of Object.keys(schema)) {
+    // `__proto__` alanı çıktı nesnesinin prototipini değiştirirdi.
+    if (key === '__proto__') throw new VibeShieldSchemaError('"__proto__" cannot be used as a field name');
+    assertValidRule(schema[key], path ? `${path}.${key}` : key);
+  }
+}
+
+const REQUIRED = 'Field is required';
+
+/** Şeması olmayan `object` / `array` değerlerini kopyalar; `__proto__` anahtarı taşınmaz. */
+function cloneFreeform(value: unknown, path: string, depth: number, errors: ValidationError[]): unknown {
+  const isArray = Array.isArray(value);
+  if (!isArray && !isPlainObject(value)) return value;
+  if (depth >= DEFAULT_MAX_DEPTH) {
+    errors.push({ field: path, message: `Nesting exceeds the maximum depth of ${DEFAULT_MAX_DEPTH}` });
+    return undefined;
+  }
+  if (isArray) {
+    return (value as unknown[]).map((item, index) => {
+      const itemPath = `${path}[${index}]`;
+      // Dizide boşluk / undefined öğe olamaz (JSON'da karşılığı yoktur).
+      if (item === undefined) errors.push({ field: itemPath, message: REQUIRED });
+      return cloneFreeform(item, itemPath, depth + 1, errors);
+    });
+  }
+  const copy: Record<string, unknown> = {};
+  for (const key of Object.keys(value as object)) {
+    if (key === '__proto__') continue;
+    copy[key] = cloneFreeform((value as Record<string, unknown>)[key], `${path}.${key}`, depth + 1, errors);
+  }
+  return copy;
+}
+
+const ABSENT = Symbol('absent');
+
+interface Context {
+  errors: ValidationError[];
+  rejectUnknown: boolean;
+}
+
+function validateObject(data: Record<string, unknown>, schema: SchemaDefinition, path: string, ctx: Context): Record<string, unknown> {
+  const sanitized: Record<string, unknown> = {};
+  const childPath = (key: string) => (path ? `${path}.${key}` : key);
+
+  if (ctx.rejectUnknown) {
+    for (const key of Object.keys(data)) {
+      if (!hasOwn(schema, key)) {
+        ctx.errors.push({ field: childPath(key), message: `Unknown field "${key}" is not allowed` });
+      }
+    }
   }
 
-  if (value === null) {
-    if (fieldSchema.allowNull) {
-      parentSanitized[key] = null;
-    } else {
-      errors.push({ field: path, message: 'Value cannot be null', value, expected: fieldSchema.type });
-    }
-    return;
+  for (const key of Object.keys(schema)) {
+    const value = hasOwn(data, key) ? data[key] : undefined;
+    const result = validateField(value, schema[key], childPath(key), ctx);
+    if (result !== ABSENT) sanitized[key] = result;
+  }
+  return sanitized;
+}
+
+/** Değeri doğrular; temizlenmiş değeri ya da alan çıktıya yazılmayacaksa `ABSENT` döner. */
+function validateField(input: unknown, rule: FieldSchema, path: string, ctx: Context): unknown {
+  const { errors } = ctx;
+  const { type } = rule;
+
+  if (input === undefined) {
+    if (rule.required) errors.push({ field: path, message: REQUIRED, expected: type });
+    return ABSENT;
+  }
+  if (input === null) {
+    if (rule.allowNull) return null;
+    errors.push({ field: path, message: 'Value cannot be null', expected: type });
+    return ABSENT;
   }
 
-  const { type } = fieldSchema;
+  const typeError = (): typeof ABSENT => {
+    errors.push({ field: path, message: `Expected type ${type}, got ${typeName(input)}`, expected: type });
+    return ABSENT;
+  };
+  const errorCountBefore = errors.length;
+  let value: unknown = input;
 
-  // 2. Strict Type Checking (no type coercion)
   if (type === 'string') {
-    if (typeof value !== 'string') {
-      errors.push({ field: path, message: `Expected type string, got ${typeof value}`, value, expected: 'string' });
-      return;
+    if (typeof input !== 'string') return typeError();
+    const text = rule.trim ? input.trim() : input;
+    value = text;
+    // Zorunlu bir metin boş olamaz ("   " kırpıldıktan sonra da boştur).
+    if (rule.required && text === '') {
+      errors.push({ field: path, message: REQUIRED, expected: type });
+      return ABSENT;
     }
-    if (fieldSchema.trim) {
-      value = value.trim();
+    if (rule.min !== undefined || rule.max !== undefined) {
+      const length = codePointLength(text);
+      if (rule.min !== undefined && length < rule.min) {
+        errors.push({ field: path, message: `Length must be at least ${rule.min}` });
+      }
+      if (rule.max !== undefined && length > rule.max) {
+        errors.push({ field: path, message: `Length must be at most ${rule.max}` });
+      }
+    }
+    if (rule.format !== undefined && !FORMAT_VALIDATORS[rule.format](text)) {
+      errors.push({ field: path, message: `Invalid ${rule.format} format` });
+    }
+    if (rule.pattern !== undefined && !compilePattern(rule).test(text)) {
+      errors.push({ field: path, message: 'Value does not match pattern' });
     }
   } else if (type === 'number') {
-    if (typeof value !== 'number' || Number.isNaN(value)) {
-      errors.push({ field: path, message: `Expected type number, got ${typeof value}`, value, expected: 'number' });
-      return;
+    if (!isFiniteNumber(input)) return typeError();
+    if (rule.min !== undefined && input < rule.min) {
+      errors.push({ field: path, message: `Value must be at least ${rule.min}` });
+    }
+    if (rule.max !== undefined && input > rule.max) {
+      errors.push({ field: path, message: `Value must be at most ${rule.max}` });
     }
   } else if (type === 'boolean') {
-    if (typeof value !== 'boolean') {
-      errors.push({ field: path, message: `Expected type boolean, got ${typeof value}`, value, expected: 'boolean' });
-      return;
-    }
+    if (typeof input !== 'boolean') return typeError();
   } else if (type === 'object') {
-    if (typeof value !== 'object' || Array.isArray(value) || value === null) {
-      errors.push({ field: path, message: `Expected type object, got ${Array.isArray(value) ? 'array' : typeof value}`, value, expected: 'object' });
-      return;
-    }
+    if (!isPlainObject(input)) return typeError();
+    value = rule.schema ? validateObject(input, rule.schema, path, ctx) : cloneFreeform(input, path, 0, errors);
   } else if (type === 'array') {
-    if (!Array.isArray(value)) {
-      errors.push({ field: path, message: `Expected type array, got ${typeof value}`, value, expected: 'array' });
-      return;
+    if (!Array.isArray(input)) return typeError();
+    if (rule.min !== undefined && input.length < rule.min) {
+      errors.push({ field: path, message: `Array must contain at least ${rule.min} items` });
     }
-  }
-
-  // 3. Min/Max Checks
-  if (type === 'string') {
-    if (fieldSchema.min !== undefined && value.length < fieldSchema.min) {
-      errors.push({ field: path, message: `Length must be at least ${fieldSchema.min}`, value });
+    if (rule.max !== undefined && input.length > rule.max) {
+      errors.push({ field: path, message: `Array must contain at most ${rule.max} items` });
     }
-    if (fieldSchema.max !== undefined && value.length > fieldSchema.max) {
-      errors.push({ field: path, message: `Length must be at most ${fieldSchema.max}`, value });
-    }
-  } else if (type === 'number') {
-    if (fieldSchema.min !== undefined && value < fieldSchema.min) {
-      errors.push({ field: path, message: `Value must be at least ${fieldSchema.min}`, value });
-    }
-    if (fieldSchema.max !== undefined && value > fieldSchema.max) {
-      errors.push({ field: path, message: `Value must be at most ${fieldSchema.max}`, value });
-    }
-  } else if (type === 'array') {
-    if (fieldSchema.min !== undefined && value.length < fieldSchema.min) {
-      errors.push({ field: path, message: `Array must contain at least ${fieldSchema.min} items`, value });
-    }
-    if (fieldSchema.max !== undefined && value.length > fieldSchema.max) {
-      errors.push({ field: path, message: `Array must contain at most ${fieldSchema.max} items`, value });
-    }
-  }
-
-  // 4. Format Checks
-  if (type === 'string' && fieldSchema.format) {
-    let valid = true;
-    if (fieldSchema.format === 'email') {
-      valid = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(value);
-    } else if (fieldSchema.format === 'uuid') {
-      valid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
-    } else if (fieldSchema.format === 'url') {
-      valid = /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(value);
-    } else if (fieldSchema.format === 'ipv4') {
-      valid = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/.test(value);
-    } else if (fieldSchema.format === 'ipv6') {
-      valid = /^(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$/.test(value);
-    } else if (fieldSchema.format === 'phone') {
-      valid = /^\+?[1-9]\d{1,14}$/.test(value);
-    } else if (fieldSchema.format === 'date') {
-      valid = !isNaN(Date.parse(value)) && /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(value);
-    }
-    if (!valid) {
-      errors.push({ field: path, message: `Invalid ${fieldSchema.format} format`, value });
-    }
-  }
-
-  // 5. Pattern Check
-  if (type === 'string' && fieldSchema.pattern) {
-    if (!fieldSchema.pattern.test(value)) {
-      errors.push({ field: path, message: `Value does not match pattern: ${fieldSchema.pattern.toString()}`, value });
-    }
-  }
-
-  // 6. Enum Check
-  if (fieldSchema.enum) {
-    if (!fieldSchema.enum.includes(value)) {
-      errors.push({ field: path, message: `Value must be one of: [${fieldSchema.enum.join(', ')}]`, value });
-    }
-  }
-
-  // 7. Recursive Object Validation
-  if (type === 'object') {
-    if (fieldSchema.schema) {
-      const subSanitized: any = {};
-      const subKeys = Object.keys(value);
-      for (const subKey of subKeys) {
-        if (!(subKey in fieldSchema.schema)) {
-          errors.push({
-            field: `${path}.${subKey}`,
-            message: `Unknown field "${subKey}" is not allowed`,
-            value: value[subKey]
-          });
+    const elementRule = rule.elementSchema;
+    if (elementRule) {
+      const items: unknown[] = [];
+      for (let index = 0; index < input.length; index++) {
+        const elementPath = `${path}[${index}]`;
+        if (input[index] === undefined) {
+          errors.push({ field: elementPath, message: REQUIRED, expected: elementRule.type });
+          continue;
         }
+        const item = validateField(input[index], elementRule, elementPath, ctx);
+        if (item !== ABSENT) items.push(item);
       }
-
-      for (const subKey of Object.keys(fieldSchema.schema)) {
-        const subFieldSchema = fieldSchema.schema[subKey];
-        const subValue = value[subKey];
-        validateField(subValue, subFieldSchema, `${path}.${subKey}`, errors, subSanitized, subKey);
-      }
-      parentSanitized[key] = subSanitized;
+      value = items;
     } else {
-      parentSanitized[key] = { ...value };
+      value = cloneFreeform(input, path, 0, errors);
     }
-    return;
+  } else {
+    throw new VibeShieldSchemaError(`"${path}" has an unknown type ${describe(type)}`);
   }
 
-  // 8. Recursive Array Element Validation
-  if (type === 'array') {
-    if (fieldSchema.elementSchema) {
-      const subSanitized: any[] = [];
-      for (let i = 0; i < value.length; i++) {
-        const elementPath = `${path}[${i}]`;
-        const elementValue = value[i];
-        const tempParent: any = {};
-        validateField(elementValue, fieldSchema.elementSchema, elementPath, errors, tempParent, 'element');
-        subSanitized.push(tempParent.element);
-      }
-      parentSanitized[key] = subSanitized;
-    } else {
-      parentSanitized[key] = [...value];
-    }
-    return;
+  if (rule.enum !== undefined && !rule.enum.includes(value as string | number | boolean)) {
+    errors.push({ field: path, message: `Value must be one of: [${rule.enum.join(', ')}]` });
   }
 
-  parentSanitized[key] = value;
+  return errors.length === errorCountBefore ? value : ABSENT;
+}
+
+/**
+ * Validates `data` against `schema` without type coercion and returns the whitelisted copy in
+ * `sanitizedData` (only when valid). Throws `VibeShieldSchemaError` for an unenforceable schema.
+ */
+export function validateSchema(data: unknown, schema: SchemaDefinition, options?: ValidateSchemaOptions): ValidationResult {
+  assertValidSchema(schema);
+
+  if (!isPlainObject(data)) {
+    return { valid: false, errors: [{ field: '', message: 'Root data must be an object' }] };
+  }
+
+  const ctx: Context = { errors: [], rejectUnknown: options?.unknownFields !== 'strip' };
+  const sanitizedData = validateObject(data, schema, '', ctx);
+  const valid = ctx.errors.length === 0;
+  return { valid, errors: ctx.errors, sanitizedData: valid ? sanitizedData : undefined };
 }

@@ -1,3 +1,5 @@
+import type { FieldSchema, FieldType, SchemaDefinition } from '../core/schema-validator.js';
+
 export interface SecurityOptions {
   /**
    * Automatically deep-sanitize the request body (e.g. req.json(), req.formData(), req.text()).
@@ -97,23 +99,10 @@ export interface CryptoOptions {
   encryptFields?: string[];
 }
 
-export type ValidatorType = 'string' | 'number' | 'boolean' | 'object' | 'array';
-
-export interface ValidationRule {
-  type: ValidatorType;
-  required?: boolean;
-  min?: number;
-  max?: number;
-  format?: 'email' | 'uuid' | 'url' | 'ipv4' | 'ipv6' | 'date' | 'phone';
-  pattern?: RegExp;
-  enum?: any[];
-  schema?: Record<string, ValidationRule>; // For nested objects
-  elementSchema?: ValidationRule;          // For arrays containing objects or specific types
-  allowNull?: boolean;
-  trim?: boolean;
-}
-
-export type ValidationSchema = Record<string, ValidationRule>;
+// Tek doğrulama motoru `core/schema-validator.ts` içindedir; bu adlar geriye dönük uyumluluk içindir.
+export type ValidatorType = FieldType;
+export type ValidationRule = FieldSchema;
+export type ValidationSchema = SchemaDefinition;
 
 export interface LoggingOptions {
   /**
@@ -157,7 +146,19 @@ export interface VibeShieldOptions {
   crypto?: CryptoOptions;
   cache?: CacheOptions;
   errors?: ErrorOptions;
+  /**
+   * Strict schema for the JSON request body (any method that carries a body).
+   * Unknown fields, malformed JSON and non-JSON content types are answered with 400;
+   * `req.json()` returns the validated, whitelisted data.
+   */
   validationSchema?: ValidationSchema;
+
+  /**
+   * Schema for the URL query parameters (every method). String values are coerced to the
+   * schema's `number` / `boolean` types before checking; parameters that are not in the schema
+   * are removed from `req.url`.
+   */
+  querySchema?: ValidationSchema;
   logging?: LoggingOptions;
   budget?: BudgetOptions;
 }

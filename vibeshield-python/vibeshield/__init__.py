@@ -22,7 +22,8 @@ from .command_sanitizer import sanitize_shell_input, validate_safe_command, Vibe
 from .middleware.safe_exec import safe_exec
 from .deserialization_protector import safe_json_parse, detect_unsafe_deserialization, VibeShieldDeserializationError
 from .middleware.safe_parser import enforce_safe_json
-from .schema_validator import validate_schema
+from .schema_validator import validate_schema, assert_valid_schema, VibeShieldSchemaError
+from .request_validation import validate_query_pairs, is_json_content_type
 from .middleware.request_validator import validate_request
 from .authorization_protector import (
     validate_resource_ownership,
@@ -86,6 +87,10 @@ __all__ = [
     "enforce_safe_json",
     "VibeShieldDeserializationError",
     "validate_schema",
+    "assert_valid_schema",
+    "VibeShieldSchemaError",
+    "validate_query_pairs",
+    "is_json_content_type",
     "validate_request",
     "validate_resource_ownership",
     "check_permission",
@@ -109,7 +114,3 @@ __all__ = [
     "PromptShield",
     "prompt_shield_middleware",
 ]
-
-
-
-

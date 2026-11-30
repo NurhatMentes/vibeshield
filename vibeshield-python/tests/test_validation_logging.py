@@ -66,7 +66,7 @@ def test_validation_fails_invalid_array_elements():
     is_valid, errors = validate_payload(payload, schema)
     assert is_valid is False
     assert "cart.items[1].quantity" in errors
-    assert "greater than or equal to 1" in errors["cart.items[1].quantity"]
+    assert errors["cart.items[1].quantity"] == "Value must be at least 1"
 
 def test_validation_fails_primitive_array_elements():
     payload = {
@@ -76,7 +76,7 @@ def test_validation_fails_primitive_array_elements():
     is_valid, errors = validate_payload(payload, schema)
     assert is_valid is False
     assert "tags[1]" in errors
-    assert "at least 2 characters" in errors["tags[1]"]
+    assert errors["tags[1]"] == "Length must be at least 2"
 
 def test_validation_fails_deep_type_mismatch():
     payload = {
@@ -85,7 +85,7 @@ def test_validation_fails_deep_type_mismatch():
     is_valid, errors = validate_payload(payload, schema)
     assert is_valid is False
     assert "user.profile.email" in errors
-    assert "Expected type 'string'" in errors["user.profile.email"]
+    assert errors["user.profile.email"] == "Expected type string, got number"
 
 def test_validation_enforces_array_length_constraints():
     payload = {

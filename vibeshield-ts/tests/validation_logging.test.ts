@@ -3,7 +3,7 @@ import { validatePayload } from '../src/core/validation';
 import { startAuditTimer, endAuditTimer, logPerformanceWarning } from '../src/core/logging';
 
 describe('VibeShield Phase 3.5: Recursive Validation & Logging Engine', () => {
-  describe('Deep Recursive Validation Engine', () => {
+  describe('Deep Recursive Validation Engine (validatePayload compatibility wrapper)', () => {
     const schema = {
       user: {
         type: 'object',
@@ -68,7 +68,7 @@ describe('VibeShield Phase 3.5: Recursive Validation & Logging Engine', () => {
       };
       const result = validatePayload(payload, schema);
       expect(result.isValid).toBe(false);
-      expect(result.errors?.['cart.items[1].quantity']).toContain('greater than or equal to 1');
+      expect(result.errors?.['cart.items[1].quantity']).toBe('Value must be at least 1');
     });
 
     it('should fail and generate bracket-notation paths for arrays of primitives', () => {
@@ -78,7 +78,7 @@ describe('VibeShield Phase 3.5: Recursive Validation & Logging Engine', () => {
       };
       const result = validatePayload(payload, schema);
       expect(result.isValid).toBe(false);
-      expect(result.errors?.['tags[1]']).toContain('at least 2 characters');
+      expect(result.errors?.['tags[1]']).toBe('Length must be at least 2');
     });
 
     it('should fail on type mismatches in deep objects', () => {
@@ -87,7 +87,7 @@ describe('VibeShield Phase 3.5: Recursive Validation & Logging Engine', () => {
       };
       const result = validatePayload(payload, schema);
       expect(result.isValid).toBe(false);
-      expect(result.errors?.['user.profile.email']).toContain('Expected type \'string\'');
+      expect(result.errors?.['user.profile.email']).toBe('Expected type string, got number');
     });
 
     it('should enforce array length constraints on root arrays', () => {
