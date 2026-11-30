@@ -223,13 +223,35 @@ After:  at [PROJECT_ROOT]/src/db.ts:42 [REDACTED_DB_INFO]
 ```
 
 #### 🔐 JWT Security Validator
-Detects weak, hardcoded, or low-entropy JWT secrets with **Shannon entropy analysis**.
+Checks that an HMAC signing secret is long enough for HS256 and not guessable. Secrets produced by a CSPRNG
+(`openssl rand -base64 48`, `openssl rand -hex 32`, UUIDs, raw bytes) pass; the rules are identical in both languages
+and pinned by `test-vectors/jwt-secret.json`.
 
-- ❌ Hardcoded: `"secret"`, `"password"`, `"changeme"`
-- ❌ Short secrets (< 10 chars)
-- ❌ Low entropy (Shannon < 3.5)
-- ❌ Repetitive patterns (`aaaaaa`, `123123`)
-- ❌ Sequential patterns (`abc`, `qwerty`, `123`)
+- ❌ Shorter than 32 bytes (256 bits), longer than 4096 characters, or not a string / byte array
+- ❌ Built from defaults and placeholders (`secret`, `changeme`, `your-256-bit-secret`, `super-secret-jwt-key-change-me`), also when padded with glue words, digits and separators
+- ❌ Mostly made of common passwords (`dragon-monkey-football-...`)
+- ❌ Low diversity: fewer than 10 distinct characters, one character making up more than half, a repeated unit
+- ❌ Keyboard walks and ascending/descending runs of 8 or more
+- ❌ Estimated strength below 128 bits (a warning below 256); `estimatedBits` / `estimated_bits` is `length × log2(character pool)`, an upper bound and not a measure of guessability
+
+```typescript
+import { enforceJwtSecurity, validateJwtSecret } from 'vibeshield-core';
+
+validateJwtSecret(process.env.JWT_SECRET); // { valid, errors, warnings, estimatedBits }
+enforceJwtSecurity(process.env.JWT_SECRET); // throws VibeShieldJwtSecurityError in production
+```
+
+```python
+from vibeshield import enforce_jwt_security, validate_jwt_secret
+
+validate_jwt_secret(os.environ.get("JWT_SECRET"))   # {"valid", "errors", "warnings", "estimated_bits"}
+enforce_jwt_security(os.environ.get("JWT_SECRET"))  # raises VibeShieldJwtSecurityError in production
+```
+
+- `enforceJwtSecurity` / `enforce_jwt_security` **throws in production** and returns `{ allowed: false }` (logging once) in development; override with `throwOnInsecure` / `throw_on_insecure`.
+- The process is production unless `VIBESHIELD_ENV`, `NODE_ENV`, `PYTHON_ENV` or `ENV` is `development`, `dev`, `test` or `local` (case-insensitive). Unset means production.
+- The secret is never part of a message, log line or error.
+- It is a heuristic and cannot prove randomness: a long passphrase of words it does not know passes. Generate secrets, do not invent them.
 
 #### 🌐 CORS Security Validator
 Blocks insecure CORS configurations AI assistants commonly produce:
@@ -478,13 +500,37 @@ const canDelete = checkPermission('moderator', 'posts', 'delete', customMatrix);
 ```
 
 #### 🔒 Weak Password Policy Protector
-Enterprise password validation with **embedded blacklist** of top 200 common passwords.
+Password policy with an embedded list of widely used passwords and the base words they are built from. The rules are
+identical in both languages and pinned by `test-vectors/password.json`.
 
-- 📊 Shannon entropy calculation
-- 📊 Strength scoring (0-100)
-- 🚫 **Context-aware:** Rejects passwords containing username, email, name, birthdate
-- 🚫 Blocks repetitive & sequential patterns
-- 🚫 Configurable complexity rules
+- 🚫 **Common passwords and their variations:** matched after lower-casing and leetspeak folding, with digits, symbols and years as decoration (`Password123!`, `P@ssw0rd1234`, `Welcome2025!`, `Summer2025!!`)
+- 🚫 **Repetition and sequences are errors:** one dominating character, a repeated unit (`Aa1Aa1Aa1Aa1`), a sequence or keyboard walk of 6 or more, or such patterns covering half of the password. Isolated short runs (`abc`, `aaa`) are warnings
+- 🚫 **Context-aware:** rejects passwords containing the username, the e-mail local part, name tokens or the birth year (tokens of 4 or more characters; also in leetspeak, reversed or without separators)
+- 📊 Strength score (0-100) derived from the estimated bits (`length × log2(character pool)`), capped for rejected passwords; Shannon entropy is reported in bits per character
+- ⚙️ Options: `minLength` (8-128, default 12), `maxLength` (up to 1024, default 128), `requireComplexity` (3 of 4 character groups, Unicode-aware, default on). Invalid options throw at setup
+- Length is counted in characters (code points); a non-string password is rejected, never thrown on
+
+```typescript
+import { validatePassword, validatePasswordMiddleware } from 'vibeshield-core';
+
+validatePassword('Welcome2025!', { username: 'john_doe', email: 'john@example.com' }); // valid: false
+
+// Express (after express.json() / express.urlencoded()) or Next.js route handlers
+app.post('/register', validatePasswordMiddleware(), handler);
+export const POST = validatePasswordMiddleware({ field: 'newPassword', contextFields: ['username', 'email'] })(handler);
+```
+
+```python
+from vibeshield import validate_password, validate_password_policy
+
+@app.post("/register")                      # FastAPI (async or sync) and Flask
+@validate_password_policy(field="password", context_fields=("username", "email", "name"))
+async def register(request: Request): ...
+```
+
+The middleware / decorator reads JSON and URL-encoded bodies, compares the password only with the request's own
+fields named by `contextFields` / `context_fields` (a client-supplied `context` object is ignored) and answers `400`
+for a rejected password, a wrong type or a body that is not an object.
 
 ---
 

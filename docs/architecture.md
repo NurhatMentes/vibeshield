@@ -44,7 +44,7 @@ Both checks run in CI and as part of the unit suites (`tests/architecture.test.t
 | `core/crypto` | HMAC helpers, password hashing, AES-256-GCM field encryption. |
 | `core/ai` | Prompt-injection shield and canary tokens, daily request/cost budget tracker. |
 | `core/exec` | Shell-input sanitizing and `safeExec`, safe JSON/deserialization helpers. |
-| `core/errors` | Error masking, stack-trace sanitizing, audit and performance logging. |
+| `core/errors` | Error masking, stack-trace sanitizing, audit and performance logging, production/development detection (`environment`). |
 | `core/cache` | In-memory response cache with TTL. |
 | `core/scanners` | Heuristic static code scanners (RCE patterns). They are best-effort, not proofs. |
 | `adapters/next` (TS) | `vibeShield()` wrapper for Next.js App Router handlers. |
