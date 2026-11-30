@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import {
   generateHMAC,
@@ -39,6 +40,22 @@ describe('VibeShield Crypto Engine (TypeScript)', () => {
     
     const decrypted = decryptAES(cipherText, secretKey);
     expect(decrypted).toBe(plainText);
+  });
+
+  it('should round-trip multi-byte UTF-8 text (Turkish, emoji, long payloads)', () => {
+    const plainText = 'Şifreli çağrı: ığüşöç İĞÜŞÖÇ 🛡️🔐 '.repeat(200);
+    expect(decryptAES(encryptAES(plainText, secretKey), secretKey)).toBe(plainText);
+  });
+
+  it('should decrypt the legacy 5-part format (SHA-256 derived key)', () => {
+    const plainText = 'eski biçim: çok baytlı veri 🔑';
+    const key = crypto.createHash('sha256').update(secretKey).digest();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const encrypted = Buffer.concat([cipher.update(plainText, 'utf8'), cipher.final()]);
+    const legacy = `gcm:enc:${encrypted.toString('base64')}:${iv.toString('base64')}:${cipher.getAuthTag().toString('base64')}`;
+
+    expect(decryptAES(legacy, secretKey)).toBe(plainText);
   });
 
   it('should recursively encrypt specified fields in an object', () => {

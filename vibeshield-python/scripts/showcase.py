@@ -3,9 +3,9 @@ import time
 import json
 import httpx
 from fastapi import FastAPI, Request
-from src.core import VibeShieldASGIMiddleware
-from src.budget import global_budget_tracker
-from src.fetch import vibe_fetch
+from vibeshield.core import VibeShieldASGIMiddleware
+from vibeshield.budget import global_budget_tracker
+from vibeshield.fetch import vibe_fetch
 
 # ==========================================
 # 1. MOCK HANDLERS FOR SECURITY SHOWCASE

@@ -56,6 +56,11 @@ export function encryptAES(text: string, secret: string): string {
   return `gcm:enc:${salt.toString('base64')}:${encrypted}:${iv.toString('base64')}:${authTag}`;
 }
 
+// Çözülen parçaları Buffer olarak birleştirir; çok baytlı UTF-8 karakterler bölünmez.
+function finalizeDecryption(decipher: crypto.DecipherGCM, encrypted: Buffer): string {
+  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+}
+
 export function decryptAES(cipherText: string, secret: string): string {
   try {
     if (typeof cipherText !== 'string') return cipherText;
@@ -74,9 +79,7 @@ export function decryptAES(cipherText: string, secret: string): string {
       const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
       decipher.setAuthTag(authTag);
       
-      let decrypted = decipher.update(encrypted);
-      decrypted += decipher.final();
-      return decrypted.toString('utf8');
+      return finalizeDecryption(decipher, encrypted);
     }
     
     // Support old base64 format: gcm:enc:base64(ciphertext):base64(iv):base64(tag) -> length 5
@@ -90,9 +93,7 @@ export function decryptAES(cipherText: string, secret: string): string {
       const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
       decipher.setAuthTag(authTag);
       
-      let decrypted = decipher.update(encrypted);
-      decrypted += decipher.final();
-      return decrypted.toString('utf8');
+      return finalizeDecryption(decipher, encrypted);
     }
 
     // Support old hex format: gcm:ivHex:authTagHex:encryptedHex -> length 4

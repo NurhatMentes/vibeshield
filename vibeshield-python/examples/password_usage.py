@@ -14,10 +14,10 @@ import sys
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-# Allow importing from src/
+# Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src import (
+from vibeshield import (
     validate_password,
     calculate_shannon_entropy,
     generate_password_policy_report,

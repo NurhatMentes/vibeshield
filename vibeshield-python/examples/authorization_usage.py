@@ -10,10 +10,10 @@ import os
 import sys
 import asyncio
 
-# Allow importing from src/
+# Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src import (
+from vibeshield import (
     check_permission,
     validate_resource_ownership,
     detect_missing_auth_middleware,
