@@ -1,6 +1,7 @@
 import ast
 import errno
 import json
+import gc
 import os
 import re
 import subprocess
@@ -83,6 +84,8 @@ def wait_until_gone(pid):
 
 
 def open_fds():
+    # Önceki testlerden kalan, henüz toplanmamış nesnelerin tanıtıcıları ölçümü bozmasın.
+    gc.collect()
     return len(os.listdir("/proc/self/fd"))
 
 
@@ -496,7 +499,7 @@ class TestSafeExecRealProcesses:
         for pid in pids:
             wait_until_gone(pid)
         assert threading.active_count() == threads_before
-        assert open_fds() == fds_before
+        assert open_fds() <= fds_before
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
     def test_child_runs_in_its_own_process_group_m2(self):
@@ -566,7 +569,7 @@ class TestSafeExecRealProcesses:
         assert time.monotonic() - started < 2.0
         assert len(created) == 1 and created[0].returncode is not None
         assert threading.active_count() == threads_before
-        assert open_fds() == fds_before
+        assert open_fds() <= fds_before
 
     def test_none_means_the_default_everywhere_l5(self):
         policy = {PYTHON: dict(PYTHON_POLICY[PYTHON], timeout_ms=None, min_positionals=None, default_flags=None)}
