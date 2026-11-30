@@ -1,15 +1,47 @@
+export type AuthorizationStatus = 401 | 403;
+
 export class VibeShieldAuthorizationError extends Error {
-  constructor(message: string) {
+  /** HTTP durum kodu: 401 = kimlik yok, 403 = yetki yok. Express `err.status` alanını okur. */
+  public readonly status: AuthorizationStatus;
+  public readonly statusCode: AuthorizationStatus;
+
+  constructor(message: string, status: AuthorizationStatus = 403) {
     super(`[VibeShield] Authorization Protection: ${message}`);
     this.name = 'VibeShieldAuthorizationError';
+    this.status = status;
+    this.statusCode = status;
     Object.setPrototypeOf(this, VibeShieldAuthorizationError.prototype);
   }
 }
 
 export interface UserContext {
   id: string | number;
-  role: 'admin' | 'user' | 'guest';
-  permissions: string[];
+  role: string;
+  permissions?: string[];
+}
+
+/** Prototip zincirine yazılmasına yol açan anahtarlar; matris birleştirirken atlanır. */
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Kimlik olarak yalnızca boş olmayan metin ve sonlu sayı kabul edilir. */
+export function isValidIdentifier(value: unknown): value is string | number | bigint {
+  if (typeof value === 'string') return value.length > 0;
+  if (typeof value === 'number') return Number.isFinite(value);
+  return typeof value === 'bigint';
+}
+
+/**
+ * `resource:action` biçimindeki izni ayrıştırır. Biçim tam olarak iki dolu parça değilse
+ * hata fırlatır; aksi halde `files:read:all` gibi bir gereksinim sessizce `files:read`e düşerdi.
+ */
+export function parsePermission(permission: string): { resource: string; action: string } {
+  const parts = typeof permission === 'string' ? permission.split(':') : [];
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    throw new VibeShieldAuthorizationError(
+      `Invalid permission format "${String(permission)}". Expected "resource:action".`
+    );
+  }
+  return { resource: parts[0], action: parts[1] };
 }
 
 export interface Finding {
@@ -51,18 +83,22 @@ export const PERMISSION_MATRIX = DEFAULT_PERMISSION_MATRIX;
 
 export function createPermissionMatrix(customMatrix: PermissionMatrix): PermissionMatrix {
   const merged: PermissionMatrix = {};
-  
-  for (const [role, resources] of Object.entries(DEFAULT_PERMISSION_MATRIX)) {
-    merged[role] = { ...resources };
-  }
-  
-  for (const [role, resources] of Object.entries(customMatrix)) {
-    merged[role] = {
-      ...(merged[role] || {}),
-      ...resources,
-    };
-  }
-  
+
+  // Diziler kopyalanır: dönen matrisi değiştirmek varsayılan matrisi etkilememeli.
+  const mergeInto = (source: PermissionMatrix) => {
+    for (const [role, resources] of Object.entries(source || {})) {
+      if (UNSAFE_KEYS.has(role) || !resources || typeof resources !== 'object') continue;
+      const target = Object.hasOwn(merged, role) ? merged[role] : (merged[role] = {});
+      for (const [resource, actions] of Object.entries(resources)) {
+        if (UNSAFE_KEYS.has(resource) || !Array.isArray(actions)) continue;
+        target[resource] = [...actions];
+      }
+    }
+  };
+
+  mergeInto(DEFAULT_PERMISSION_MATRIX);
+  mergeInto(customMatrix);
+
   return merged;
 }
 
@@ -72,16 +108,19 @@ export function checkPermission(
   action: string,
   matrix: PermissionMatrix = DEFAULT_PERMISSION_MATRIX
 ): boolean {
-  let userRole: string;
+  let userRole: unknown;
   let permissions: string[] = [];
 
   if (typeof userOrRole === 'object' && userOrRole !== null) {
     userRole = userOrRole.role;
-    permissions = userOrRole.permissions || [];
+    // Dizi olmayan izinler (ör. OAuth `scope` metni) yok sayılır; metinde `.includes`
+    // alt dizi eşleştirir ve `reposts:delete-own` değeri `posts:delete` iznini verirdi.
+    permissions = Array.isArray(userOrRole.permissions) ? userOrRole.permissions : [];
   } else {
     userRole = userOrRole;
   }
 
+  if (typeof userRole !== 'string' || !userRole) return false;
   if (userRole === 'admin') return true;
 
   if (permissions.length > 0) {
@@ -96,22 +135,30 @@ export function checkPermission(
     }
   }
 
+  // Yalnızca nesnenin kendi anahtarları: `constructor`, `toString` gibi kalıtılan adlar eşleşmemeli.
+  if (!matrix || !Object.hasOwn(matrix, userRole)) return false;
   const rolePermissions = matrix[userRole];
-  if (!rolePermissions) return false;
-  
+  if (!rolePermissions || !Object.hasOwn(rolePermissions, resource)) return false;
+
   const resourcePermissions = rolePermissions[resource];
-  if (!resourcePermissions) return false;
-  
+  if (!Array.isArray(resourcePermissions)) return false;
+
   return resourcePermissions.includes(action) || resourcePermissions.includes('admin');
 }
 
+/**
+ * Kullanıcının kaynağın sahibi olup olmadığını döndürür. `resourceOwnerId` her zaman
+ * sunucu tarafından (veritabanı, oturum) belirlenmelidir; istemciden gelen bir değer verilmemelidir.
+ * Kimliklerden biri eksik ya da geçersizse sonuç `false` olur (fail-closed).
+ */
 export function validateResourceOwnership(
-  userId: string | number,
-  resourceId: string | number,
-  resourceOwnerId: string | number,
+  userId: unknown,
+  _resourceId: unknown,
+  resourceOwnerId: unknown,
   userRole?: string
 ): boolean {
   if (userRole === 'admin') return true;
+  if (!isValidIdentifier(userId) || !isValidIdentifier(resourceOwnerId)) return false;
   return String(userId) === String(resourceOwnerId);
 }
 

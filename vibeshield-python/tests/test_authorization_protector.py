@@ -272,12 +272,27 @@ async def test_decorator_require_permission_async():
         await save_settings(user={"role": "user"})
 
 
-def test_decorator_require_ownership_success_kwargs():
+def test_decorator_require_ownership_ignores_client_owner_id():
+    # Sahip istekten gelen bir parametreden okunmaz: yapılandırma yoksa reddedilir.
     @require_ownership("post_id")
-    def get_post(post_id: int, user: Dict[str, Any], owner_id: int):
+    def get_post(post_id: int, user: Dict[str, Any], owner_id: int = None, resource_owner_id: int = None):
         return "post-content"
 
-    assert get_post(post_id=123, user={"id": 42}, owner_id=42) == "post-content"
+    with pytest.raises(VibeShieldAuthorizationError):
+        get_post(post_id=123, user={"id": 42}, owner_id=42)
+    with pytest.raises(VibeShieldAuthorizationError):
+        get_post(post_id=123, user={"id": 42}, resource_owner_id=42)
+
+
+def test_decorator_require_ownership_resource_is_owner():
+    @require_ownership("user_id", resource_is_owner=True)
+    def get_profile(user_id: int, user: Dict[str, Any]):
+        return "profile"
+
+    assert get_profile(user_id=42, user={"id": 42}) == "profile"
+    assert get_profile(user_id="42", user={"id": 42}) == "profile"
+    with pytest.raises(VibeShieldAuthorizationError):
+        get_profile(user_id=43, user={"id": 42})
 
 
 def test_decorator_require_ownership_success_extractor():
@@ -292,24 +307,85 @@ def test_decorator_require_ownership_success_extractor():
 
 
 def test_decorator_require_ownership_fail():
-    @require_ownership("post_id")
-    def get_post(post_id: int, user: Dict[str, Any], owner_id: int):
+    @require_ownership("post_id", owner_id_extractor=lambda resource_id: 43)
+    def get_post(post_id: int, user: Dict[str, Any]):
         return "post-content"
 
     with pytest.raises(VibeShieldAuthorizationError):
-        get_post(post_id=123, user={"id": 42}, owner_id=43)
+        get_post(post_id=123, user={"id": 42})
+
+
+def test_decorator_require_ownership_fails_closed():
+    owners = {"doc-1": "u1"}
+
+    @require_ownership("doc_id", owner_id_extractor=owners.get)
+    def get_doc(doc_id: str = None, user: Dict[str, Any] = None):
+        return "doc"
+
+    assert get_doc(doc_id="doc-1", user={"id": "u1"}) == "doc"
+    # Bilinmeyen kaynak (sahip None), kimliksiz kullanıcı ve eksik kaynak kimliği reddedilir.
+    with pytest.raises(VibeShieldAuthorizationError):
+        get_doc(doc_id="doc-404", user={"id": "u1"})
+    with pytest.raises(VibeShieldAuthorizationError):
+        get_doc(doc_id="doc-404", user={"sub": "u1", "role": "user"})
+    with pytest.raises(VibeShieldAuthorizationError):
+        get_doc(user={"id": "u1"})
+
+
+def test_decorator_require_ownership_extractor_error_is_denied():
+    def broken(resource_id):
+        raise RuntimeError("db password=hunter2")
+
+    @require_ownership("doc_id", owner_id_extractor=broken)
+    def get_doc(doc_id: str, user: Dict[str, Any]):
+        return "doc"
+
+    with pytest.raises(VibeShieldAuthorizationError) as exc_info:
+        get_doc(doc_id="d", user={"id": "u1"})
+    assert "hunter2" not in str(exc_info.value)
+
+
+def test_decorator_require_ownership_admin_bypass():
+    @require_ownership("doc_id")
+    def get_doc(doc_id: str, user: Dict[str, Any]):
+        return "doc"
+
+    assert get_doc(doc_id="d", user={"id": "a", "role": "admin"}) == "doc"
+
+
+def test_decorator_require_ownership_zero_user_id():
+    @require_ownership("doc_id", owner_id_extractor=lambda resource_id: 0)
+    def get_doc(doc_id: str, user: Dict[str, Any]):
+        return "doc"
+
+    assert get_doc(doc_id="d", user={"id": 0}) == "doc"
 
 
 @pytest.mark.asyncio
 async def test_decorator_require_ownership_async():
-    @require_ownership("resource_id")
-    async def delete_item(resource_id: str, user: Dict[str, Any], owner_id: str):
+    async def owner_of(resource_id):
+        return {"item55": "u1"}.get(resource_id)
+
+    @require_ownership("resource_id", owner_id_extractor=owner_of)
+    async def delete_item(resource_id: str, user: Dict[str, Any]):
         return "deleted"
 
-    assert await delete_item(resource_id="item55", user={"id": "u1"}, owner_id="u1") == "deleted"
+    assert await delete_item(resource_id="item55", user={"id": "u1"}) == "deleted"
 
     with pytest.raises(VibeShieldAuthorizationError):
-        await delete_item(resource_id="item55", user={"id": "u1"}, owner_id="u2")
+        await delete_item(resource_id="item55", user={"id": "u2"})
+
+
+def test_decorator_require_ownership_async_extractor_in_sync_handler_is_denied():
+    async def owner_of(resource_id):
+        return "u1"
+
+    @require_ownership("resource_id", owner_id_extractor=owner_of)
+    def delete_item(resource_id: str, user: Dict[str, Any]):
+        return "deleted"
+
+    with pytest.raises(VibeShieldAuthorizationError):
+        delete_item(resource_id="item55", user={"id": "u1"})
 
 
 def test_decorator_require_auth_combined_success():
@@ -336,11 +412,13 @@ def test_decorator_require_auth_combined_fail():
 
 @pytest.mark.asyncio
 async def test_decorator_require_auth_combined_async():
-    @require_auth(roles=["user"], ownership={"resource_id_key": "pid"})
-    async def edit_post_async(pid: int, user: Dict[str, Any], owner_id: int):
+    @require_auth(roles=["user"], ownership={"resource_id_key": "pid", "owner_id_extractor": lambda pid: 5})
+    async def edit_post_async(pid: int, user: Dict[str, Any]):
         return "async-success"
 
-    assert await edit_post_async(pid=10, user={"role": "user", "id": 5}, owner_id=5) == "async-success"
+    assert await edit_post_async(pid=10, user={"role": "user", "id": 5}) == "async-success"
+    with pytest.raises(VibeShieldAuthorizationError):
+        await edit_post_async(pid=10, user={"role": "user", "id": 6})
 
 
 def test_decorator_missing_user_context():
@@ -365,12 +443,12 @@ def test_fastapi_request_user_extraction():
 
 
 def test_fastapi_request_ownership_extraction():
-    @require_ownership("post_id")
-    def my_view(request, owner_id=None):
+    @require_ownership("post_id", owner_id_extractor=lambda post_id: 10 if post_id == 50 else None)
+    def my_view(request):
         return "ok"
 
     req = MockRequest(user={"id": 10}, path_params={"post_id": 50})
-    assert my_view(request=req, owner_id=10) == "ok"
+    assert my_view(request=req) == "ok"
 
 
 def test_flask_request_g_extraction():
@@ -458,3 +536,121 @@ def test_check_permission_custom_matrix():
     assert check_permission("moderator", "posts", "delete", custom) is True
     assert check_permission("moderator", "users", "read", custom) is False
     assert check_permission("user", "posts", "write", custom) is True
+
+
+# --- Hardening / regression tests ---
+
+def test_ownership_rejects_missing_or_invalid_ids():
+    assert validate_resource_ownership(None, 1, None) is False
+    assert validate_resource_ownership(None, 1, "None") is False
+    assert validate_resource_ownership("", 1, "") is False
+    assert validate_resource_ownership(True, 1, "True") is False
+    assert validate_resource_ownership({"a": 1}, 1, {"a": 1}) is False
+    assert validate_resource_ownership(0, 1, "0") is True
+
+
+def test_check_permission_does_not_substring_match_string_permissions():
+    user = {"role": "none", "permissions": "reposts:delete-own users:readonly"}
+    assert check_permission(user, "posts", "delete") is False
+    assert check_permission(user, "users", "read") is False
+
+
+def test_check_permission_rejects_non_string_roles():
+    assert check_permission({"role": ["user"]}, "posts", "read") is False
+    assert check_permission(None, "posts", "read") is False
+
+
+def test_create_permission_matrix_does_not_share_default_lists():
+    from vibeshield.authorization_protector import create_permission_matrix
+    matrix = create_permission_matrix({})
+    matrix["guest"]["posts"].append("delete")
+    assert check_permission("guest", "posts", "delete") is False
+
+
+def test_malformed_permission_requirement_is_not_weakened():
+    @require_auth(permissions=["files:read:all"])
+    def view(user):
+        return "ok"
+
+    with pytest.raises(VibeShieldAuthorizationError):
+        view(user={"role": "none", "permissions": ["files:read"]})
+
+
+def test_authorization_error_status_codes():
+    assert VibeShieldAuthorizationError("x").status_code == 403
+
+    @require_role("user")
+    def view():
+        return "ok"
+
+    with pytest.raises(VibeShieldAuthorizationError) as exc_info:
+        view()
+    assert exc_info.value.status_code == 401
+
+
+def test_fastapi_integration_returns_401_and_403():
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+
+    owners = {"1": "alice", "2": "bob"}
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def fake_session(request: Request, call_next):
+        name = request.headers.get("x-test-user")
+        if name:
+            request.state.user = {"id": name, "role": request.headers.get("x-test-role", "user")}
+        return await call_next(request)
+
+    @app.get("/docs/{doc_id}")
+    @require_ownership("doc_id", owner_id_extractor=owners.get)
+    async def get_doc(request: Request, doc_id: str):
+        return {"doc": doc_id}
+
+    @app.get("/unconfigured/{doc_id}")
+    @require_ownership("doc_id")
+    async def unconfigured(request: Request, doc_id: str, owner_id: str = None):
+        return {"doc": doc_id}
+
+    @app.get("/admin")
+    @require_role("admin")
+    def admin(request: Request):
+        return {"ok": True}
+
+    client = TestClient(app)
+    assert client.get("/docs/1").status_code == 401
+    assert client.get("/docs/1", headers={"x-test-user": "alice"}).status_code == 200
+    assert client.get("/docs/2", headers={"x-test-user": "alice"}).status_code == 403
+    assert client.get("/docs/999", headers={"x-test-user": "alice"}).status_code == 403
+    # İstemcinin gönderdiği owner_id sorgu parametresi sahipliği kanıtlamaz.
+    assert client.get("/unconfigured/2?owner_id=alice", headers={"x-test-user": "alice"}).status_code == 403
+    assert client.get("/admin", headers={"x-test-user": "alice"}).status_code == 403
+    assert client.get("/admin", headers={"x-test-user": "root", "x-test-role": "admin"}).status_code == 200
+
+
+def test_flask_integration_returns_401_and_403():
+    from flask import Flask, g, request as flask_request
+
+    owners = {"1": "alice", "2": "bob"}
+    app = Flask(__name__)
+
+    @app.before_request
+    def fake_session():
+        name = flask_request.headers.get("x-test-user")
+        g.user = {"id": name, "role": "user"} if name else None
+
+    @app.route("/docs/<doc_id>")
+    @require_ownership("doc_id", owner_id_extractor=owners.get)
+    def get_doc(doc_id):
+        return {"doc": doc_id}
+
+    @app.route("/sub/<doc_id>")
+    @require_ownership("doc_id")
+    def no_extractor(doc_id):
+        return {"doc": doc_id}
+
+    client = app.test_client()
+    assert client.get("/docs/1").status_code == 401
+    assert client.get("/docs/1", headers={"x-test-user": "alice"}).status_code == 200
+    assert client.get("/docs/2", headers={"x-test-user": "alice"}).status_code == 403
+    assert client.get("/sub/1", headers={"x-test-user": "alice"}).status_code == 403
