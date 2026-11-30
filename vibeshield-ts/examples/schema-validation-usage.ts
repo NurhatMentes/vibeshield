@@ -127,39 +127,38 @@ console.log('Sanitized Express Request Body:', mockReq.body);
 console.log();
 
 console.log('--- CASE 6: Next.js API Route Wrapper Demo ---');
-const nextWrapper = validateRequest(registrationSchema);
+// Each source is validated against its own schema; they are never merged.
+const nextWrapper = validateRequest({
+  body: registrationSchema,
+  query: { invite: { type: 'string', required: true }, page: { type: 'number', min: 1 } },
+});
 
-const mockNextHandler = async (req: any) => {
+const nextHandler = async (_req: Request, ctx: any) => {
   console.log('[Next.js] Inner handler invoked!');
-  console.log('[Next.js] Sanitized Body:', req.sanitizedBody);
+  console.log('[Next.js] Validated body:', ctx.validated.body);
+  console.log('[Next.js] Validated query (coerced, unknown keys dropped):', ctx.validated.query);
   return new Response(JSON.stringify({ success: true }));
 };
 
-const wrappedNextHandler = nextWrapper(mockNextHandler);
+const wrappedNextHandler = nextWrapper(nextHandler);
 
-// Mocking standard Web Request
-const mockNextRequest: any = {
-  url: 'https://example.com/api/register',
-  clone() {
-    return {
-      json: async () => ({
-        username: 'bob_next',
-        email: 'bob@next.js',
-        role: 'guest',
-        profile: { age: 21 }
-      })
-    };
-  },
-  json: async () => ({
-    username: 'bob_next',
-    email: 'bob@next.js',
-    role: 'guest',
-    profile: { age: 21 }
-  })
+const registerRequest = (query: string, body: string) =>
+  new Request(`https://example.com/api/register${query}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+  });
+
+const validBody = JSON.stringify({ username: 'bob_next', email: 'bob@next.dev', role: 'guest', profile: { age: 21 } });
+
+const printResponse = async (label: string, response: Response) => {
+  console.log(`[Next.js] ${label} -> Status: ${response.status}`);
+  console.log(`[Next.js] ${label} -> Body: ${await response.text()}`);
 };
 
-wrappedNextHandler(mockNextRequest).then(async (response: any) => {
-  const bodyText = await response.text();
-  console.log(`[Next.js] Response Status: ${response.status}`);
-  console.log(`[Next.js] Response Body: ${bodyText}`);
-});
+(async () => {
+  await printResponse('valid request', await wrappedNextHandler(registerRequest('?invite=abc&page=2&utm_source=mail', validBody)));
+  await printResponse('bad query', await wrappedNextHandler(registerRequest('?page=0', validBody)));
+  // Fail closed: a body that cannot be parsed is rejected, the handler never runs.
+  await printResponse('malformed JSON', await wrappedNextHandler(registerRequest('?invite=abc', '{"username": "bob"')));
+})();

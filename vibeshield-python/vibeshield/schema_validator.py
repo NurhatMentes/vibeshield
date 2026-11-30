@@ -1,222 +1,349 @@
+"""
+Tek doğrulama motoru: `validate_schema`, ara katmanların `validation_schema` / `query_schema`
+seçenekleri ve `@validate_request` aynı kuralları buradan uygular.
+
+İlkeler:
+- Fail-closed: bilinmeyen `type`, `format` ya da kural anahtarı şema hatasıdır (sessizce atlanmaz).
+- Hata kayıtları gönderilen değeri taşımaz (alan yolu + mesaj); 400 yanıtına ve loglara sır sızmaz.
+- Mesajlar ve kararlar TypeScript `schema-validator.ts` ile aynıdır
+  (`test-vectors/schema-validator.json`).
+
+Kural adları camelCase (`allowNull`, `elementSchema`) ya da snake_case (`allow_null`,
+`element_schema`) yazılabilir.
+"""
+
+import functools
 import math
 import re
-from datetime import datetime
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional
 
-def is_valid_date(val: str) -> bool:
-    if not isinstance(val, str):
+from .formats import FORMAT_VALIDATORS, is_date
+from .sanitizer import DEFAULT_MAX_DEPTH
+
+
+class VibeShieldSchemaError(ValueError):
+    """Uygulanamayan şema: bilinmeyen tip/biçim, yanlış yerdeki kural ya da yanlış yazılmış kural adı."""
+
+    def __init__(self, message: str):
+        super().__init__(f"[VibeShield] Schema: {message}")
+        self.message = message
+
+
+# Geriye dönük uyumluluk: eski ad.
+is_valid_date = is_date
+
+# Hangi kural hangi tipte anlamlıdır: yanlış yere yazılan kural sessizce yok sayılmaz.
+_RULES_BY_TYPE = {
+    "string": frozenset({"min", "max", "format", "pattern", "enum", "trim"}),
+    "number": frozenset({"min", "max", "enum"}),
+    "boolean": frozenset({"enum"}),
+    "object": frozenset({"schema"}),
+    "array": frozenset({"min", "max", "elementSchema"}),
+}
+_COMMON_RULES = frozenset({"type", "required", "allowNull"})
+_ALIASES = {"allow_null": "allowNull", "element_schema": "elementSchema"}
+_REQUIRED = "Field is required"
+
+# JavaScript `String.prototype.trim()` ile aynı küme (`str.strip()` farklı karakterleri kırpar).
+_TRIM_CHARS = (
+    "\t\n\v\f\r              "
+    "    　﻿"
+)
+
+
+def _rule(field_schema: Dict[str, Any], name: str, default: Any = None) -> Any:
+    """Kuralı okur; snake_case eş adı da kabul edilir."""
+    if name in field_schema:
+        return field_schema[name]
+    for alias, canonical in _ALIASES.items():
+        if canonical == name and alias in field_schema:
+            return field_schema[alias]
+    return default
+
+
+def _is_finite_number(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
-    # Validate date structure: YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS...
-    if not re.match(r"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$", val):
-        return False
-    for fmt in ('%Y-%m-%d', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%dT%H:%M:%S.%fZ', '%Y-%m-%dT%H:%M:%SZ'):
-        try:
-            datetime.strptime(val, fmt)
+    return not isinstance(value, float) or math.isfinite(value)
+
+
+def _type_name(value: Any) -> str:
+    """JSON tip adı: hata mesajlarında iki dilde de aynı sözcükler kullanılır."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, float) and not math.isfinite(value):
+        return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, dict):
+        return "object"
+    if isinstance(value, (list, tuple)):
+        return "array"
+    return type(value).__name__
+
+
+def _format_scalar(value: Any) -> str:
+    """Değerleri mesajlarda JavaScript `String(value)` ile aynı biçimde yazar."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _enum_contains(values: List[Any], value: Any) -> bool:
+    """Katı eşitlik: `True`, `1` ile; `"1"`, `1` ile eşleşmez (Python'da `True == 1` doğrudur)."""
+    for item in values:
+        if isinstance(item, bool) or isinstance(value, bool):
+            if item is value:
+                return True
+        elif isinstance(item, (int, float)) and isinstance(value, (int, float)):
+            if item == value:
+                return True
+        elif type(item) is type(value) and item == value:
             return True
-        except ValueError:
-            pass
-    # Support fromisoformat for tz-aware strings
-    try:
-        datetime.fromisoformat(val.replace('Z', '+00:00'))
-        return True
-    except ValueError:
-        pass
     return False
 
-def validate_schema(data: Any, schema: Dict[str, Any]) -> Dict[str, Any]:
-    errors = []
-    if data is None or not isinstance(data, dict):
-        return {
-            "valid": False,
-            "errors": [{"field": "", "message": "Root data must be a dictionary"}],
-            "sanitized_data": None
-        }
 
-    sanitized_data = {}
+def _anchor_dollar(source: str) -> str:
+    """
+    `$` işaretini `\\Z` yapar: Python'da `$` sondaki satır sonundan önce de eşleşir, böylece
+    `^[a-z]+$` deseni "abc\\n" değerini kabul ederdi. Kaçışlı (`\\$`) ve sınıf içindeki (`[$]`)
+    işaretlere dokunulmaz.
+    """
+    result = []
+    in_class = False
+    index = 0
+    while index < len(source):
+        char = source[index]
+        if char == "\\" and index + 1 < len(source):
+            result.append(source[index:index + 2])
+            index += 2
+            continue
+        if char == "[":
+            in_class = True
+        elif char == "]":
+            in_class = False
+        result.append("\\Z" if char == "$" and not in_class else char)
+        index += 1
+    return "".join(result)
 
-    # Strict whitelist check at root level
-    for key in data.keys():
-        if key not in schema:
-            errors.append({
-                "field": key,
-                "message": f'Unknown field "{key}" is not allowed',
-                "value": data[key]
-            })
 
-    # Validate defined fields
+@functools.lru_cache(maxsize=256)
+def _compile_source(source: str, flags: int) -> "re.Pattern":
+    # Çok satırlı kipte `$` bilinçli olarak satır sonudur; o desenler olduğu gibi derlenir.
+    if flags & re.MULTILINE or "(?m" in source:
+        return re.compile(source, flags)
+    return re.compile(_anchor_dollar(source), flags)
+
+
+def _compile_pattern(pattern: Any) -> "re.Pattern":
+    if isinstance(pattern, str):
+        return _compile_source(pattern, 0)
+    return _compile_source(pattern.pattern, pattern.flags)
+
+
+def _assert_valid_rule(rule: Any, path: str) -> None:
+    if not isinstance(rule, dict):
+        raise VibeShieldSchemaError(f'rule for "{path}" must be a dict')
+    field_type = rule.get("type")
+    if not isinstance(field_type, str) or field_type not in _RULES_BY_TYPE:
+        raise VibeShieldSchemaError(f'"{path}" has an unknown type {field_type!r}')
+    allowed = _RULES_BY_TYPE[field_type]
+    for key, value in rule.items():
+        canonical = _ALIASES.get(key, key)
+        if value is not None and canonical not in _COMMON_RULES and canonical not in allowed:
+            raise VibeShieldSchemaError(f'"{path}" has rule "{key}" which is not supported for type "{field_type}"')
+    for flag in ("required", "allowNull", "trim"):
+        value = _rule(rule, flag)
+        if value is not None and not isinstance(value, bool):
+            raise VibeShieldSchemaError(f'"{path}.{flag}" must be a boolean')
+    for bound in ("min", "max"):
+        value = rule.get(bound)
+        if value is not None and not _is_finite_number(value):
+            raise VibeShieldSchemaError(f'"{path}.{bound}" must be a finite number')
+    format_rule = rule.get("format")
+    if format_rule is not None and not (isinstance(format_rule, str) and format_rule in FORMAT_VALIDATORS):
+        raise VibeShieldSchemaError(f'"{path}" has an unknown format {format_rule!r}')
+    pattern = rule.get("pattern")
+    if pattern is not None:
+        if not isinstance(pattern, (str, re.Pattern)) or isinstance(getattr(pattern, "pattern", ""), bytes):
+            raise VibeShieldSchemaError(f'"{path}.pattern" must be a str or a compiled str pattern')
+        try:
+            _compile_pattern(pattern)
+        except re.error:
+            raise VibeShieldSchemaError(f'"{path}.pattern" is not a valid regular expression') from None
+    enum_values = rule.get("enum")
+    if enum_values is not None:
+        if not isinstance(enum_values, (list, tuple)) or not all(
+            isinstance(item, (str, bool, int, float)) for item in enum_values
+        ):
+            raise VibeShieldSchemaError(f'"{path}.enum" must be a list of strings, numbers or booleans')
+    if rule.get("schema") is not None:
+        assert_valid_schema(rule["schema"], path)
+    element_schema = _rule(rule, "elementSchema")
+    if element_schema is not None:
+        _assert_valid_rule(element_schema, f"{path}[]")
+
+
+def assert_valid_schema(schema: Any, path: str = "") -> None:
+    """
+    Şema yazıldığı gibi uygulanamıyorsa `VibeShieldSchemaError` fırlatır. Ara katmanlar ve
+    `@validate_request` bunu kurulumda bir kez çağırır; hatalar uygulama açılırken görünür.
+    """
+    if not isinstance(schema, dict):
+        target = f'"{path}.schema"' if path else "schema"
+        raise VibeShieldSchemaError(f"{target} must be a dict of field rules")
+    for key, rule in schema.items():
+        _assert_valid_rule(rule, f"{path}.{key}" if path else str(key))
+
+
+def _clone_freeform(value: Any, path: str, depth: int, errors: List[Dict[str, Any]]) -> Any:
+    """Şeması olmayan `object` / `array` değerlerini kopyalar."""
+    is_array = isinstance(value, (list, tuple))
+    if not is_array and not isinstance(value, dict):
+        return value
+    if depth >= DEFAULT_MAX_DEPTH:
+        errors.append({"field": path, "message": f"Nesting exceeds the maximum depth of {DEFAULT_MAX_DEPTH}"})
+        return None
+    if is_array:
+        return [_clone_freeform(item, f"{path}[{index}]", depth + 1, errors) for index, item in enumerate(value)]
+    return {key: _clone_freeform(item, f"{path}.{key}", depth + 1, errors) for key, item in value.items()}
+
+
+_ABSENT = object()
+
+
+def _validate_object(data: Dict[str, Any], schema: Dict[str, Any], path: str, errors: List[Dict[str, Any]], reject_unknown: bool) -> Dict[str, Any]:
+    sanitized: Dict[str, Any] = {}
+
+    def child_path(key: Any) -> str:
+        return f"{path}.{key}" if path else str(key)
+
+    if reject_unknown:
+        for key in data:
+            if key not in schema:
+                errors.append({"field": child_path(key), "message": f'Unknown field "{key}" is not allowed'})
+
     for key, field_schema in schema.items():
-        value = data.get(key)
-        # Check if key is actually in data (differentiating between None and missing)
-        value_exists = key in data
-        validate_field(
-            value if value_exists else None,
-            value_exists,
-            field_schema,
-            key,
-            errors,
-            sanitized_data,
-            key
-        )
+        result = _validate_field(data[key] if key in data else _ABSENT, field_schema, child_path(key), errors, reject_unknown)
+        if result is not _ABSENT:
+            sanitized[key] = result
+    return sanitized
 
-    return {
-        "valid": len(errors) == 0,
-        "errors": errors,
-        "sanitized_data": sanitized_data if len(errors) == 0 else None
-    }
 
-def validate_field(
-    value: Any,
-    exists: bool,
-    field_schema: Dict[str, Any],
-    path: str,
-    errors: List[Dict[str, Any]],
-    parent_sanitized: Dict[str, Any],
-    key: str
-) -> None:
-    # Get configuration keys supporting both camelCase and snake_case
-    required = field_schema.get("required", False)
-    allow_null = field_schema.get("allowNull", field_schema.get("allow_null", False))
-    trim = field_schema.get("trim", False)
-    field_type = field_schema.get("type")
-    field_min = field_schema.get("min")
-    field_max = field_schema.get("max")
-    format_rule = field_schema.get("format")
-    pattern = field_schema.get("pattern")
-    enum_values = field_schema.get("enum")
-    sub_schema = field_schema.get("schema")
-    element_schema = field_schema.get("elementSchema", field_schema.get("element_schema"))
+def _validate_field(value: Any, rule: Dict[str, Any], path: str, errors: List[Dict[str, Any]], reject_unknown: bool) -> Any:
+    """Değeri doğrular; temizlenmiş değeri ya da alan çıktıya yazılmayacaksa `_ABSENT` döner."""
+    field_type = rule.get("type")
+    required = bool(_rule(rule, "required", False))
 
-    # 1. Required & Nullability checks
-    if not exists:
+    if value is _ABSENT:
         if required:
-            errors.append({"field": path, "message": "Field is required", "expected": field_type})
-        return
-
+            errors.append({"field": path, "message": _REQUIRED, "expected": field_type})
+        return _ABSENT
     if value is None:
-        if allow_null:
-            parent_sanitized[key] = None
-        else:
-            errors.append({"field": path, "message": "Value cannot be null", "value": value, "expected": field_type})
-        return
+        if _rule(rule, "allowNull", False):
+            return None
+        errors.append({"field": path, "message": "Value cannot be null", "expected": field_type})
+        return _ABSENT
 
-    # 2. Strict Type Checking
+    def type_error() -> Any:
+        errors.append({"field": path, "message": f"Expected type {field_type}, got {_type_name(value)}", "expected": field_type})
+        return _ABSENT
+
+    error_count_before = len(errors)
+    field_min = rule.get("min")
+    field_max = rule.get("max")
+
     if field_type == "string":
         if not isinstance(value, str):
-            errors.append({"field": path, "message": f"Expected type string, got {type(value).__name__}", "value": value, "expected": "string"})
-            return
-        if trim:
-            value = value.strip()
+            return type_error()
+        if rule.get("trim"):
+            value = value.strip(_TRIM_CHARS)
+        # Zorunlu bir metin boş olamaz ("   " kırpıldıktan sonra da boştur).
+        if required and value == "":
+            errors.append({"field": path, "message": _REQUIRED, "expected": field_type})
+            return _ABSENT
+        if field_min is not None and len(value) < field_min:
+            errors.append({"field": path, "message": f"Length must be at least {_format_scalar(field_min)}"})
+        if field_max is not None and len(value) > field_max:
+            errors.append({"field": path, "message": f"Length must be at most {_format_scalar(field_max)}"})
+        format_rule = rule.get("format")
+        if format_rule is not None and not FORMAT_VALIDATORS[format_rule](value):
+            errors.append({"field": path, "message": f"Invalid {format_rule} format"})
+        pattern = rule.get("pattern")
+        if pattern is not None and not _compile_pattern(pattern).search(value):
+            errors.append({"field": path, "message": "Value does not match pattern"})
     elif field_type == "number":
-        # Reject bool (bool is subclass of int in python)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or (isinstance(value, float) and math.isnan(value)):
-            errors.append({"field": path, "message": f"Expected type number, got {type(value).__name__}", "value": value, "expected": "number"})
-            return
+        if not _is_finite_number(value):
+            return type_error()
+        if field_min is not None and value < field_min:
+            errors.append({"field": path, "message": f"Value must be at least {_format_scalar(field_min)}"})
+        if field_max is not None and value > field_max:
+            errors.append({"field": path, "message": f"Value must be at most {_format_scalar(field_max)}"})
     elif field_type == "boolean":
         if not isinstance(value, bool):
-            errors.append({"field": path, "message": f"Expected type boolean, got {type(value).__name__}", "value": value, "expected": "boolean"})
-            return
+            return type_error()
     elif field_type == "object":
         if not isinstance(value, dict):
-            errors.append({"field": path, "message": f"Expected type object, got {type(value).__name__}", "value": value, "expected": "object"})
-            return
+            return type_error()
+        sub_schema = rule.get("schema")
+        if sub_schema is not None:
+            value = _validate_object(value, sub_schema, path, errors, reject_unknown)
+        else:
+            value = _clone_freeform(value, path, 0, errors)
     elif field_type == "array":
         if not isinstance(value, (list, tuple)):
-            errors.append({"field": path, "message": f"Expected type array, got {type(value).__name__}", "value": value, "expected": "array"})
-            return
-        # Normalize to list
-        value = list(value)
-
-    # 3. Min/Max Checks
-    if field_type == "string":
+            return type_error()
         if field_min is not None and len(value) < field_min:
-            errors.append({"field": path, "message": f"Length must be at least {field_min}", "value": value})
+            errors.append({"field": path, "message": f"Array must contain at least {_format_scalar(field_min)} items"})
         if field_max is not None and len(value) > field_max:
-            errors.append({"field": path, "message": f"Length must be at most {field_max}", "value": value})
-    elif field_type == "number":
-        if field_min is not None and value < field_min:
-            errors.append({"field": path, "message": f"Value must be at least {field_min}", "value": value})
-        if field_max is not None and value > field_max:
-            errors.append({"field": path, "message": f"Value must be at most {field_max}", "value": value})
-    elif field_type == "array":
-        if field_min is not None and len(value) < field_min:
-            errors.append({"field": path, "message": f"Array must contain at least {field_min} items", "value": value})
-        if field_max is not None and len(value) > field_max:
-            errors.append({"field": path, "message": f"Array must contain at most {field_max} items", "value": value})
-
-    # 4. Format Checks
-    if field_type == "string" and format_rule:
-        valid = True
-        if format_rule == "email":
-            valid = bool(re.match(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$", value))
-        elif format_rule == "uuid":
-            valid = bool(re.match(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", value, re.IGNORECASE))
-        elif format_rule == "url":
-            valid = bool(re.match(r"^https?://[^\s/$.?#].[^\s]*$", value, re.IGNORECASE))
-        elif format_rule == "ipv4":
-            valid = bool(re.match(r"^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$", value))
-        elif format_rule == "ipv6":
-            valid = bool(re.match(r"^(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$", value))
-        elif format_rule == "phone":
-            valid = bool(re.match(r"^\+?[1-9]\d{1,14}$", value))
-        elif format_rule == "date":
-            valid = is_valid_date(value)
-        if not valid:
-            errors.append({"field": path, "message": f"Invalid {format_rule} format", "value": value})
-
-    # 5. Pattern Check
-    if field_type == "string" and pattern:
-        # pattern can be string or regex pattern object
-        compiled = re.compile(pattern) if isinstance(pattern, str) else pattern
-        if not compiled.search(value):
-            # Try full match or search
-            if not compiled.match(value):
-                errors.append({"field": path, "message": f"Value does not match pattern: {pattern}", "value": value})
-
-    # 6. Enum Check
-    if enum_values is not None:
-        if value not in enum_values:
-            errors.append({"field": path, "message": f"Value must be one of: {enum_values}", "value": value})
-
-    # 7. Recursive Object Validation
-    if field_type == "object":
-        if sub_schema:
-            sub_sanitized = {}
-            for sub_key in value.keys():
-                if sub_key not in sub_schema:
-                    errors.append({
-                        "field": f"{path}.{sub_key}",
-                        "message": f'Unknown field "{sub_key}" is not allowed',
-                        "value": value[sub_key]
-                    })
-            for sub_key, sub_field_schema in sub_schema.items():
-                sub_value_exists = sub_key in value
-                validate_field(
-                    value.get(sub_key) if sub_value_exists else None,
-                    sub_value_exists,
-                    sub_field_schema,
-                    f"{path}.{sub_key}",
-                    errors,
-                    sub_sanitized,
-                    sub_key
-                )
-            parent_sanitized[key] = sub_sanitized
+            errors.append({"field": path, "message": f"Array must contain at most {_format_scalar(field_max)} items"})
+        element_rule = _rule(rule, "elementSchema")
+        if element_rule is not None:
+            items = []
+            for index, element in enumerate(value):
+                item = _validate_field(element, element_rule, f"{path}[{index}]", errors, reject_unknown)
+                if item is not _ABSENT:
+                    items.append(item)
+            value = items
         else:
-            parent_sanitized[key] = dict(value)
-        return
+            value = _clone_freeform(value, path, 0, errors)
+    else:
+        raise VibeShieldSchemaError(f'"{path}" has an unknown type {field_type!r}')
 
-    # 8. Recursive Array Element Validation
-    if field_type == "array":
-        if element_schema:
-            sub_sanitized = []
-            for i, element_value in enumerate(value):
-                element_path = f"{path}[{i}]"
-                temp_parent = {}
-                validate_field(element_value, True, element_schema, element_path, errors, temp_parent, "element")
-                if "element" in temp_parent:
-                    sub_sanitized.append(temp_parent["element"])
-            parent_sanitized[key] = sub_sanitized
-        else:
-            parent_sanitized[key] = list(value)
-        return
+    enum_values = rule.get("enum")
+    if enum_values is not None and not _enum_contains(enum_values, value):
+        listed = ", ".join(_format_scalar(item) for item in enum_values)
+        errors.append({"field": path, "message": f"Value must be one of: [{listed}]"})
 
-    parent_sanitized[key] = value
+    return value if len(errors) == error_count_before else _ABSENT
+
+
+def validate_schema(data: Any, schema: Dict[str, Any], options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """
+    `data` değerini tip dönüştürmeden doğrular; geçerliyse beyaz listelenmiş kopyayı
+    `sanitized_data` içinde döner. Uygulanamayan şema için `VibeShieldSchemaError` fırlatır.
+
+    Seçenekler: `unknown_fields` — `"reject"` (varsayılan; şemada olmayan alan hatadır) ya da
+    `"strip"` (sessizce atılır).
+    """
+    assert_valid_schema(schema)
+
+    if not isinstance(data, dict):
+        return {
+            "valid": False,
+            "errors": [{"field": "", "message": "Root data must be an object"}],
+            "sanitized_data": None,
+        }
+
+    options = options or {}
+    unknown_fields = options.get("unknown_fields", options.get("unknownFields", "reject"))
+    errors: List[Dict[str, Any]] = []
+    sanitized_data = _validate_object(data, schema, "", errors, unknown_fields != "strip")
+    valid = len(errors) == 0
+    return {"valid": valid, "errors": errors, "sanitized_data": sanitized_data if valid else None}

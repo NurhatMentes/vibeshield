@@ -16,9 +16,13 @@ export { safeExec } from './middleware/safe-exec.js';
 export * from './types/index.js';
 export { safeJsonParse, detectUnsafeDeserialization, VibeShieldDeserializationError } from './core/deserialization-protector.js';
 export { enforceSafeJson } from './middleware/safe-parser.js';
-export { validateSchema } from './core/schema-validator.js';
+export { validateSchema, assertValidSchema, VibeShieldSchemaError } from './core/schema-validator.js';
 export { validateRequest } from './middleware/request-validator.js';
-export type { ValidationError, ValidationResult, SchemaDefinition, FieldSchema } from './core/schema-validator.js';
+export { validateQueryPairs, isJsonContentType } from './core/request-validation.js';
+export { isEmail, isUuid, isUrl, isIpv4, isIpv6, isDate, isPhone } from './core/formats.js';
+export type { ValidationError, ValidationResult, SchemaDefinition, FieldSchema, FieldType, ValidateSchemaOptions } from './core/schema-validator.js';
+export type { SourceSchemas, ValidatedSources, RequestValidationError, RequestSource } from './core/request-validation.js';
+export type { FormatName } from './core/formats.js';
 
 export { 
   VibeShieldAuthorizationError, 
