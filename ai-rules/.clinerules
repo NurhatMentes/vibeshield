@@ -1,4 +1,5 @@
 # Cline Rules — VibeShield Security
 Context: Security-focused project using VibeShield runtime protection.
 Blocked Patterns: `JSON.parse()` without wrapper, `fetch()` without SSRF check, `eval/exec/pickle`, hardcoded secrets, routes without auth.
-Preferred Patterns: Always use `safeJsonParse`, `enforceSafeUrl`, `safeExec`, and `vibeShield()` wrappers. Default to restrictive settings (strict schema, auth required).
+Preferred Patterns: Always use `safeJsonParse`, `enforceSafeUrl`, and `vibeShield()` wrappers; start external programs only through `safeExec` / `safe_exec`. Default to restrictive settings (strict schema, auth required).
+Note: `safeExec` / `safe_exec` runs an allow-listed external program (default: ping, nslookup, dig, host, whois; others need an explicit argument policy) with validated arguments and no shell. It is not a way to evaluate code and not a replacement for `eval()` / `exec()`. Nothing makes `eval`/`exec` safe.

@@ -6,7 +6,7 @@ This document serves as a contextual guide for LLMs and AI coding assistants (li
 
 VibeShield is an Aspect-Oriented Programming (AOP) styled middleware interceptor layer for Next.js App Router API Routes (`route.ts`). It automatically performs:
 1. **Input Sanitization**: Cleanses request body, request query, and dynamic route parameters of HTML tags (XSS), SQLi strings, and NoSQL operator scripts (e.g., MongoDB `$gt`).
-2. **GET Response Caching**: In-memory LRU cache limited to 500 records and a maximum TTL of 60 seconds.
+2. **GET Response Caching**: Optional in-memory LRU cache, one per `vibeShield()` call. Only complete, fresh `200` responses without `Set-Cookie` / `Cache-Control: no-store | private | no-cache` are stored; requests with a credential header (`Authorization`, `Cookie`, `X-Api-Key`, ... see `cache.credentialHeaders`) bypass it unless `cache.varyByCredentials` is set. Do not enable it on routes that set cookies.
 3. **Global Exception Masking**: Intercepts unhandled errors, logs the sanitized stack trace to the console, and returns a safe `VS-XXXXXXXX` tracking code to the user.
 
 ---
@@ -47,9 +47,13 @@ export interface VibeShieldOptions {
   };
   cache?: {
     enabled?: boolean;        // Enable LRU cache. Defaults to false.
-    ttl?: number;             // TTL in seconds. Max 60. Defaults to 60.
-    limit?: number;           // Max record capacity. Max 500. Defaults to 500.
-    keyGenerator?: (req: Request) => string; // Optional custom key builder.
+    ttl?: number;             // TTL in seconds (positive, at most one year). Defaults to 60.
+    limit?: number;           // Max entries (positive integer). Defaults to 500.
+    maxEntryBytes?: number;   // Largest cached body. Defaults to 1 MiB.
+    varyByCredentials?: boolean; // Cache requests with a credential header per credential instead of bypassing. Defaults to false.
+    credentialHeaders?: string[]; // Headers that identify the caller. Defaults to authorization, cookie, proxy-authorization, x-api-key, x-auth-token, x-csrf-token.
+    keyGenerator?: (req: Request) => string; // Optional custom key builder (default: method + host + path + sorted query).
+    store?: VibeShieldCache;  // Share one cache between handlers (default: one cache per vibeShield() call).
   };
   errors?: {
     maskErrors?: boolean;     // Mask error output with standard JSON. Defaults to true.
