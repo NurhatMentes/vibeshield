@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — repository layout
+- The repository is now a monorepo: `vibeshield-ts/` moved to `packages/typescript/` and `vibeshield-python/` to `packages/python/` (history preserved with `git mv`). The package-root public API of both packages is unchanged; deep import paths changed (neither package was published yet).
+- Both implementations share one domain tree: `core/{sanitization,validation,auth,network,crypto,ai,exec,errors,cache,scanners}` for pure logic and `adapters/` for framework-facing code. `core` never imports `adapters`; the rule is enforced by `dependency-cruiser` (TypeScript, `npm run lint:arch`) and `import-linter` (Python, `lint-imports`) and guarded by an architecture test in each suite.
+- TypeScript: `middleware/ssrf-security`, `safe-exec` and `safe-parser` moved into `core/network` and `core/exec`; `core/security/crypto` became `core/crypto/crypto`; the depth constants moved to `core/sanitization/limits.ts` to remove an import cycle. `package.json` gained an `exports` map, `engines` (Node >= 20), `repository`/`bugs` metadata and a `typecheck` script that also type-checks tests, examples and scripts.
+- Python: src layout (`packages/python/src/vibeshield`), `requires-python >= 3.10`, trove classifiers, `py.typed`, SPDX license. `vibeshield.core` (ASGI/WSGI middleware) is now `vibeshield.adapters.middleware`, `vibeshield.logging` is `vibeshield.core.errors.audit_log`, `vibeshield.security` is `vibeshield.core.crypto`, and `vibeshield.middleware.*` split into `vibeshield.adapters.*` (decorators) and `vibeshield.core.{network,exec}` (pure helpers).
+- AI assistant rule templates moved from the repository root to `ai-rules/` (see `ai-rules/README.md` for where to copy each file). The repository root `CLAUDE.md` / `AGENTS.md` now describe how to contribute.
+- Added `CONTRIBUTING.md`, `SECURITY.md`, `docs/architecture.md`, issue and pull request templates, `.editorconfig`; the CI workflow is now `ci.yml` (Node 20/22, Python 3.10-3.13).
+
 ### Security — request validation and wrapper (TypeScript + Python)
 - **One validation engine.** `validationSchema` (`vibeShield`) and `validation_schema` (Python middlewares) used a second, weaker validator that ignored `format` (except `email`), `pattern`, `enum`, `allowNull` and `trim`, accepted unknown fields, `NaN` and null array elements. They now run the strict schema validator; `validatePayload` / `validate_payload` remain only as a thin wrapper over it.
 - **Fail closed.** With a schema configured, a body that is malformed JSON, not a JSON object, sent with a non-JSON content type, missing on `POST`/`PUT`/`PATCH` or already consumed is answered with `400`; the handler no longer runs unvalidated. `validateRequest` / `@validate_request` used to validate `{}` in these cases.

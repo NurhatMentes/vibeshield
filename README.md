@@ -8,8 +8,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
-[![Python](https://img.shields.io/badge/Python-3.9+-green.svg)](https://www.python.org/)
-[![CI](https://github.com/NurhatMentes/vibeshield/actions/workflows/test.yml/badge.svg)](https://github.com/NurhatMentes/vibeshield/actions)
+[![Python](https://img.shields.io/badge/Python-3.10+-green.svg)](https://www.python.org/)
+[![CI](https://github.com/NurhatMentes/vibeshield/actions/workflows/ci.yml/badge.svg)](https://github.com/NurhatMentes/vibeshield/actions)
 [![Dual Stack](https://img.shields.io/badge/Stack-TS%20%2B%20Python-purple.svg)]()
 
 ---
@@ -123,7 +123,7 @@ Since the package is not yet published to PyPI, clone the repository and install
 
 ```bash
 git clone https://github.com/NurhatMentes/vibeshield.git
-cd vibeshield/vibeshield-python
+cd vibeshield/packages/python
 
 # Create virtual environment
 python -m venv .venv
@@ -637,9 +637,9 @@ cache: {
 
 ## 🤖 AI Assistant Integration
 
-VibeShield ships with **native rules files** for every major AI coding assistant. Drop these into your project root and your AI tools will automatically generate secure, VibeShield-protected code.
+VibeShield ships with **native rules files** for every major AI coding assistant. Copy them from [`ai-rules/`](./ai-rules) into your project (the table shows the target path) and your AI tools will automatically generate secure, VibeShield-protected code.
 
-| AI Assistant | Rules File | Location |
+| AI Assistant | Rules File (in `ai-rules/`) | Copy to (in your project) |
 |--------------|-----------|----------|
 | 🖱️ **Cursor** | `.cursorrules` / `.cursor/rules/vibeshield.mdc` | Project root |
 | 🟣 **Claude Code** | `CLAUDE.md` | Project root |
@@ -661,7 +661,7 @@ VibeShield ships with **native rules files** for every major AI coding assistant
 - ✅ Schema validation for all inputs
 - ✅ SSRF/RCE/Deserialization avoidance patterns
 
-👉 **Ready-to-use rule files live in the repository root** (`CLAUDE.md`, `AGENTS.md`, `CODEX.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, and the `.cursor/`, `.kiro/`, `.trae/`, `.aider/`, `.amazonq/`, `.codex/` folders).
+👉 **Ready-to-use rule files live in [`ai-rules/`](./ai-rules)** (`CLAUDE.md`, `AGENTS.md`, `CODEX.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, the `.cursor/`, `.kiro/`, `.trae/`, `.aider/`, `.amazonq/`, `.codex/` folders and `typescript/`). See [`ai-rules/README.md`](./ai-rules/README.md) for where each file goes.
 
 ---
 
@@ -673,10 +673,10 @@ Behaviour that must be identical in both languages is pinned by shared vectors i
 
 ```bash
 # TypeScript
-cd vibeshield-ts && npm test
+cd packages/typescript && npm test
 
 # Python
-cd vibeshield-python && pytest
+cd packages/python && pytest
 ```
 
 ---
@@ -685,36 +685,39 @@ cd vibeshield-python && pytest
 
 ```
 vibeshield/
-├── vibeshield-ts/                    # TypeScript stack
-│   ├── src/
-│   │   ├── core/                     # 11 security modules
-│   │   │   ├── stack-sanitizer.ts
-│   │   │   ├── jwt-validator.ts
-│   │   │   ├── cors-validator.ts
-│   │   │   ├── rce-detector.ts
-│   │   │   ├── ssrf-protector.ts
-│   │   │   ├── command-sanitizer.ts
-│   │   │   ├── deserialization-protector.ts
-│   │   │   ├── schema-validator.ts   # the one validation engine (+ formats.ts, request-validation.ts)
-│   │   │   ├── authorization-protector.ts
-│   │   │   ├── password-protector.ts
-│   │   │   └── prompt-shield.ts
-│   │   └── middleware/               # Integration wrappers
-│   └── tests/                        # Vitest tests
-│
-├── vibeshield-python/                # Python stack
-│   ├── vibeshield/                   # Mirror of TS modules (import name: vibeshield)
-│   │   ├── prompt_shield.py
-│   │   └── middleware/
-│   │       └── prompt_shield_middleware.py
-│   └── tests/                        # pytest tests
-│
-└── (repository root)                 # AI assistant integration rules
-    ├── CLAUDE.md, AGENTS.md, CODEX.md
-    ├── .cursorrules, .windsurfrules, .clinerules
-    ├── .github/copilot-instructions.md
-    └── .cursor/, .kiro/, .trae/, .aider/, .amazonq/, .codex/
+├── packages/
+│   ├── typescript/                   # npm package `vibeshield-core` (zero runtime dependencies)
+│   │   ├── src/
+│   │   │   ├── core/                 # pure logic, grouped by domain; never imports adapters
+│   │   │   │   ├── sanitization/     # sanitizer
+│   │   │   │   ├── validation/       # schema-validator, formats, request-validation, validation
+│   │   │   │   ├── auth/             # authorization, JWT, password protection
+│   │   │   │   ├── network/          # SSRF, CORS, vibeFetch
+│   │   │   │   ├── crypto/           # HMAC, AES-GCM field encryption
+│   │   │   │   ├── ai/               # prompt shield, budget circuit-breaker
+│   │   │   │   ├── exec/             # command sanitizer, safeExec, safe deserialization
+│   │   │   │   ├── errors/           # error masking, stack sanitizer, audit logging
+│   │   │   │   ├── cache/            # response cache
+│   │   │   │   └── scanners/         # heuristic static scanners (RCE)
+│   │   │   ├── adapters/             # framework-facing code; may import core
+│   │   │   │   ├── next/             # vibeShield() wrapper
+│   │   │   │   └── http/             # Express/Next middlewares
+│   │   │   ├── types/
+│   │   │   └── index.ts              # public API
+│   │   └── tests/  examples/  scripts/
+│   └── python/                       # PyPI package `vibeshield-core` (import name: vibeshield)
+│       ├── src/vibeshield/
+│       │   ├── core/<domain>/        # same domain tree as TypeScript
+│       │   └── adapters/             # ASGI/WSGI middleware and framework decorators
+│       └── tests/  examples/  scripts/
+├── test-vectors/                     # shared JSON vectors both implementations must satisfy
+├── ai-rules/                         # rule templates for AI assistants, to copy into YOUR project
+├── docs/                             # architecture notes
+└── .github/                          # CI, issue and PR templates
 ```
+
+The dependency rule (`adapters` -> `core`, never the reverse) is enforced mechanically in both
+languages; see [docs/architecture.md](docs/architecture.md).
 
 ---
 
@@ -781,7 +784,7 @@ Python middlewares (`VibeShieldASGIMiddleware`, `VibeShieldWSGIMiddleware`, `pro
 
 ## 🤝 Contributing
 
-Contributions are welcome! Please:
+Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) first and:
 
 1. Fork the repository
 2. Create a feature branch: `git checkout -b feature/amazing-feature`
@@ -793,12 +796,12 @@ Contributions are welcome! Please:
 
 ```bash
 # TypeScript
-cd vibeshield-ts && npm install && npm run build && npm test
+cd packages/typescript && npm ci && npm run typecheck && npm run lint:arch && npm test
 
 # Python
-cd vibeshield-python
+cd packages/python
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]" && pytest
+pip install -e ".[dev]" && lint-imports && pytest
 ```
 
 ---
