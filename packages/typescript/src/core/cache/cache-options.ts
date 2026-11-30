@@ -1,6 +1,14 @@
 import type { CacheOptions } from '../../types/index.js';
 import { VibeShieldCache } from './cache.js';
-import { assertPositiveInteger, assertPositiveNumber, DEFAULT_CACHE_LIMIT, DEFAULT_CACHE_TTL_SECONDS, DEFAULT_MAX_ENTRY_BYTES } from './cache-policy.js';
+import {
+  assertCacheTtl,
+  assertPositiveInteger,
+  DEFAULT_CACHE_LIMIT,
+  DEFAULT_CACHE_TTL_SECONDS,
+  DEFAULT_CREDENTIAL_HEADERS,
+  DEFAULT_MAX_ENTRY_BYTES,
+  normalizeCredentialHeaders,
+} from './cache-policy.js';
 
 /** Kurulumda bir kez doğrulanmış önbellek ayarları. */
 export interface CacheSettings {
@@ -9,10 +17,21 @@ export interface CacheSettings {
   ttl: number | undefined;
   maxEntryBytes: number;
   varyByCredentials: boolean;
+  /** Küçük harfli, tekil, sıralı adlar. */
+  credentialHeaders: string[];
   keyGenerator: ((req: Request) => string) | undefined;
 }
 
-const KNOWN_OPTIONS: ReadonlySet<string> = new Set(['enabled', 'ttl', 'limit', 'maxEntryBytes', 'varyByCredentials', 'keyGenerator', 'store']);
+const KNOWN_OPTIONS: ReadonlySet<string> = new Set([
+  'enabled',
+  'ttl',
+  'limit',
+  'maxEntryBytes',
+  'varyByCredentials',
+  'credentialHeaders',
+  'keyGenerator',
+  'store',
+]);
 
 function assertBoolean(value: unknown, name: string): void {
   if (value !== undefined && typeof value !== 'boolean') throw new TypeError(`[VibeShield] ${name} must be a boolean`);
@@ -23,7 +42,7 @@ function assertBoolean(value: unknown, name: string): void {
  *
  * Her çağrı kendi deposunu kurar: bir işleyicinin yanıtı, aynı yolu kullanan başka bir işleyiciye
  * sunulamaz. Paylaşım yalnızca açıkça verilen `store` ile olur. Uygulanamayan seçenek (bilinmeyen ad,
- * `NaN` / negatif süre, sıfır sınır ...) sessizce yok sayılmaz, `TypeError` fırlatır.
+ * `NaN` / negatif / bir yıldan uzun süre, sıfır sınır ...) sessizce yok sayılmaz, `TypeError` fırlatır.
  */
 export function resolveCacheSettings(options: CacheOptions | undefined): CacheSettings | null {
   if (options === undefined) return null;
@@ -33,10 +52,10 @@ export function resolveCacheSettings(options: CacheOptions | undefined): CacheSe
   for (const name of Object.keys(options)) {
     if (!KNOWN_OPTIONS.has(name)) throw new TypeError('[VibeShield] cache has an unknown option');
   }
-  const { enabled, ttl, limit, maxEntryBytes, varyByCredentials, keyGenerator, store } = options;
+  const { enabled, ttl, limit, maxEntryBytes, varyByCredentials, credentialHeaders, keyGenerator, store } = options;
   assertBoolean(enabled, 'cache.enabled');
   assertBoolean(varyByCredentials, 'cache.varyByCredentials');
-  if (ttl !== undefined) assertPositiveNumber(ttl, 'cache.ttl');
+  if (ttl !== undefined) assertCacheTtl(ttl, 'cache.ttl');
   if (limit !== undefined) assertPositiveInteger(limit, 'cache.limit');
   if (maxEntryBytes !== undefined) assertPositiveInteger(maxEntryBytes, 'cache.maxEntryBytes');
   if (keyGenerator !== undefined && typeof keyGenerator !== 'function') {
@@ -48,6 +67,7 @@ export function resolveCacheSettings(options: CacheOptions | undefined): CacheSe
   if (store !== undefined && limit !== undefined) {
     throw new TypeError('[VibeShield] cache.limit cannot be combined with cache.store (the store has its own limit)');
   }
+  const credentialNames = normalizeCredentialHeaders(credentialHeaders ?? DEFAULT_CREDENTIAL_HEADERS, 'cache.credentialHeaders');
   if (enabled !== true) return null;
 
   return {
@@ -55,6 +75,7 @@ export function resolveCacheSettings(options: CacheOptions | undefined): CacheSe
     ttl,
     maxEntryBytes: maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES,
     varyByCredentials: varyByCredentials === true,
+    credentialHeaders: credentialNames,
     keyGenerator,
   };
 }

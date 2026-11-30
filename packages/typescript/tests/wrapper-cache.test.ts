@@ -219,6 +219,142 @@ describe('credentials (cache key ignored Authorization / Cookie)', () => {
   });
 });
 
+describe('credentials in other headers (M2)', () => {
+  const who = (req: Request) => new Response(`data of ${req.headers.get('x-api-key') ?? req.headers.get('x-tenant') ?? 'nobody'}`);
+  const url = 'http://localhost/api/data';
+
+  it.each(['X-Api-Key', 'X-Auth-Token', 'X-CSRF-Token', 'Proxy-Authorization'])('%s is a credential header by default', async (header) => {
+    const { state, handler } = countingHandler();
+    const wrapped = vibeShield(handler, { cache: { enabled: true } });
+    await fetchText(wrapped, get(url, { [header]: 'alice' }));
+    await fetchText(wrapped, get(url, { [header]: 'bob' }));
+    expect(state.calls).toBe(2);
+    expect(await fetchText(wrapped, get(url))).toBe('call 3 ');
+    expect(await fetchText(wrapped, get(url))).toBe('call 3 ');
+  });
+
+  it('an X-Api-Key response is not served to another key or to anonymous callers', async () => {
+    const wrapped = vibeShield(who, { cache: { enabled: true } });
+    expect(await fetchText(wrapped, get(url, { 'X-Api-Key': 'alice' }))).toBe('data of alice');
+    expect(await fetchText(wrapped, get(url, { 'X-Api-Key': 'bob' }))).toBe('data of bob');
+    expect(await fetchText(wrapped, get(url))).toBe('data of nobody');
+  });
+
+  it('varyByCredentials caches per API key', async () => {
+    let calls = 0;
+    const wrapped = vibeShield((req: Request) => (calls++, who(req)), { cache: { enabled: true, varyByCredentials: true } });
+    for (let round = 0; round < 2; round++) {
+      expect(await fetchText(wrapped, get(url, { 'X-Api-Key': 'alice' }))).toBe('data of alice');
+      expect(await fetchText(wrapped, get(url, { 'X-Api-Key': 'bob' }))).toBe('data of bob');
+      expect(await fetchText(wrapped, get(url))).toBe('data of nobody');
+    }
+    expect(calls).toBe(3);
+  });
+
+  it('credentialHeaders adds an application-specific header (names are case-insensitive)', async () => {
+    const options = { enabled: true, credentialHeaders: ['Authorization', 'X-Tenant'] };
+    const bypass = vibeShield(who, { cache: options });
+    expect(await fetchText(bypass, get(url, { 'x-tenant': 'acme' }))).toBe('data of acme');
+    expect(await fetchText(bypass, get(url, { 'x-tenant': 'globex' }))).toBe('data of globex');
+    expect(await fetchText(bypass, get(url))).toBe('data of nobody');
+
+    let calls = 0;
+    const perTenant = vibeShield((req: Request) => (calls++, who(req)), { cache: { ...options, varyByCredentials: true } });
+    for (let round = 0; round < 2; round++) {
+      expect(await fetchText(perTenant, get(url, { 'X-Tenant': 'acme' }))).toBe('data of acme');
+      expect(await fetchText(perTenant, get(url, { 'X-Tenant': 'globex' }))).toBe('data of globex');
+    }
+    expect(calls).toBe(2);
+  });
+});
+
+describe('requests that must not be answered from the cache (L4, L8)', () => {
+  const url = 'http://localhost/api/file';
+
+  it.each([
+    ['Range', 'bytes=0-3'],
+    ['If-Range', '"v1"'],
+    ['If-None-Match', '"v1"'],
+    ['If-Modified-Since', 'Sun, 06 Nov 1994 08:49:37 GMT'],
+    ['If-Match', '"v1"'],
+    ['If-Unmodified-Since', 'Sun, 06 Nov 1994 08:49:37 GMT'],
+  ])('a %s request bypasses a primed entry and is not stored', async (header, value) => {
+    let calls = 0;
+    const handler = (req: Request) => {
+      calls++;
+      if (req.headers.has('range')) return new Response('0123', { status: 206, headers: { 'Content-Range': 'bytes 0-3/10' } });
+      if (req.headers.has('if-none-match') || req.headers.has('if-modified-since')) return new Response(null, { status: 304 });
+      return new Response('0123456789');
+    };
+    const wrapped = vibeShield(handler, { cache: { enabled: true } });
+    expect(await fetchText(wrapped, get(url))).toBe('0123456789');
+    expect(calls).toBe(1);
+
+    const conditional = await wrapped(get(url, { [header]: value }));
+    await conditional.text();
+    expect(calls).toBe(2); // önbellekteki tam 200 ile yanıtlanmadı
+    if (header === 'Range') expect(conditional.status).toBe(206);
+    if (header === 'If-None-Match') expect(conditional.status).toBe(304);
+
+    await fetchText(wrapped, get(url, { [header]: value }));
+    expect(calls).toBe(3); // saklanmadı
+    expect(await fetchText(wrapped, get(url))).toBe('0123456789');
+    expect(calls).toBe(3); // özgün girdi duruyor
+  });
+
+  it.each([
+    ['Content-Length', '2'],
+    ['Transfer-Encoding', 'chunked'],
+  ])('a GET that declares a body (%s) bypasses the cache', async (header, value) => {
+    const { state, handler } = countingHandler();
+    const wrapped = vibeShield(handler, { cache: { enabled: true } });
+    await fetchText(wrapped, get(url));
+    const withBody = get(url, { [header]: value });
+    expect(withBody.headers.get(header)).toBe(value);
+    await fetchText(wrapped, withBody);
+    await fetchText(wrapped, get(url, { [header]: value }));
+    expect(state.calls).toBe(3);
+  });
+});
+
+describe('the cache never breaks or taints a response (M3, L7)', () => {
+  it('a handler streaming non-Uint8Array chunks still answers every request', async () => {
+    const handler = () =>
+      new Response(
+        new ReadableStream<unknown>({
+          start(controller) {
+            controller.enqueue(new DataView(new TextEncoder().encode('data').buffer));
+            controller.close();
+          },
+        }) as ReadableStream<Uint8Array>
+      );
+    const wrapped = vibeShield(handler, { cache: { enabled: true } });
+    for (let index = 0; index < 2; index++) {
+      const response = await wrapped(get('http://localhost/api/odd'));
+      expect(response.status).toBe(200);
+      const reader = (response.body as ReadableStream<unknown>).getReader();
+      expect((await reader.read()).value).toBeInstanceOf(DataView);
+      expect((await reader.read()).done).toBe(true);
+    }
+  });
+
+  it('a Set-Cookie the handler appends after returning is not replayed to other callers', async () => {
+    let calls = 0;
+    const handler = () => {
+      const response = new Response(`call ${++calls}`);
+      setTimeout(() => response.headers.append('Set-Cookie', `session=user${calls}-secret`), 0);
+      return response;
+    };
+    const wrapped = vibeShield(handler, { cache: { enabled: true } });
+    const first = await wrapped(get('http://localhost/api/late'));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await first.text()).toBe('call 1');
+    const second = await wrapped(get('http://localhost/api/late'));
+    expect(await second.text()).toBe('call 2');
+    expect(second.headers.get('set-cookie')).toBeNull();
+  });
+});
+
 describe('scope: one cache per vibeShield() call', () => {
   it('another handler on the same path is not served the first handler\'s response', async () => {
     const appOne = vibeShield(() => new Response('app one'), { cache: { enabled: true } });
@@ -381,6 +517,12 @@ describe('options are validated at setup (C-06, G-11)', () => {
     ['ttl zero', { enabled: true, ttl: 0 }],
     ['ttl Infinity', { enabled: true, ttl: Infinity }],
     ['ttl string', { enabled: true, ttl: '10' }],
+    ['ttl with an infinite deadline', { enabled: true, ttl: 1e306 }],
+    ['ttl above one year', { enabled: true, ttl: 31_536_001 }],
+    ['credentialHeaders empty', { enabled: true, credentialHeaders: [] }],
+    ['credentialHeaders not a list', { enabled: true, credentialHeaders: 'authorization' }],
+    ['credentialHeaders with an invalid name', { enabled: true, credentialHeaders: ['x api key'] }],
+    ['credentialHeaders with a non-string', { enabled: true, credentialHeaders: [1] }],
     ['ttl invalid while disabled', { enabled: false, ttl: NaN }],
     ['limit zero', { enabled: true, limit: 0 }],
     ['limit fractional', { enabled: true, limit: 2.5 }],
@@ -406,7 +548,7 @@ describe('options are validated at setup (C-06, G-11)', () => {
   });
 
   it('a TTL above 60 seconds is honoured', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.useFakeTimers({ toFake: ['performance'] });
     try {
       const { state, handler: counted } = countingHandler();
       const wrapped = vibeShield(counted, { cache: { enabled: true, ttl: 3600 } });
