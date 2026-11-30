@@ -1,0 +1,46 @@
+export { vibeShield } from './adapters/next/wrapper.js';
+export { sanitize, sanitizeString, sanitizeUrl, escapeHtml, stripHtmlTags, VibeShieldSanitizationError, DEFAULT_SKIP_FIELDS } from './core/sanitization/sanitizer.js';
+export { VibeShieldCache, globalCache } from './core/cache/cache.js';
+export { handleError } from './core/errors/errorHandler.js';
+export { vibeFetch } from './core/network/fetch.js';
+export { sanitizeStackTrace } from './core/errors/stack-sanitizer.js';
+export { validateJwtSecret } from './core/auth/jwt-validator.js';
+export { enforceJwtSecurity } from './core/auth/jwt-security.js';
+export { validateCorsConfig } from './core/network/cors-validator.js';
+export { enforceCorsPolicy } from './core/network/cors-security.js';
+export { detectRcePatterns } from './core/scanners/rce-detector.js';
+export { validateUrl } from './core/network/ssrf-protector.js';
+export { enforceSafeUrl, VibeShieldSSRFError } from './core/network/ssrf-security.js';
+export { sanitizeShellInput, validateSafeCommand, VibeShieldCommandInjectionError } from './core/exec/command-sanitizer.js';
+export { safeExec } from './core/exec/safe-exec.js';
+export * from './types/index.js';
+export { safeJsonParse, detectUnsafeDeserialization, VibeShieldDeserializationError } from './core/exec/deserialization-protector.js';
+export { enforceSafeJson } from './core/exec/safe-parser.js';
+export { validateSchema, assertValidSchema, VibeShieldSchemaError } from './core/validation/schema-validator.js';
+export { validateRequest } from './adapters/http/request-validator.js';
+export { validateQueryPairs, isJsonContentType } from './core/validation/request-validation.js';
+export { isEmail, isUuid, isUrl, isIpv4, isIpv6, isDate, isPhone } from './core/validation/formats.js';
+export type { ValidationError, ValidationResult, SchemaDefinition, FieldSchema, FieldType, ValidateSchemaOptions } from './core/validation/schema-validator.js';
+export type { SourceSchemas, ValidatedSources, RequestValidationError, RequestSource } from './core/validation/request-validation.js';
+export type { FormatName } from './core/validation/formats.js';
+
+export { 
+  VibeShieldAuthorizationError, 
+  checkPermission, 
+  validateResourceOwnership, 
+  detectMissingAuthMiddleware,
+  createPermissionMatrix
+} from './core/auth/authorization-protector.js';
+export { requireAuth, requireRole, requirePermission, requireOwnership } from './adapters/http/authorization.js';
+export type { UserContext } from './core/auth/authorization-protector.js';
+export type { AuthOptions } from './adapters/http/authorization.js';
+
+export { validatePassword, calculateShannonEntropy, generatePasswordPolicyReport, COMMON_PASSWORDS } from './core/auth/password-protector.js';
+export { validatePasswordMiddleware } from './adapters/http/password-validator.js';
+export type { PasswordContext, PasswordValidationResult, PasswordPolicyOptions } from './core/auth/password-protector.js';
+
+export { detectPromptInjection, sanitizeForLLM, detectPromptLeak, detectJailbreak, generateCanaryToken, PromptShield } from './core/ai/prompt-shield.js';
+export type { PromptShieldResult, PromptShieldOptions, CanaryToken } from './core/ai/prompt-shield.js';
+export { promptShieldMiddleware } from './adapters/http/prompt-shield-middleware.js';
+export type { PromptShieldMiddlewareOptions } from './adapters/http/prompt-shield-middleware.js';
+
