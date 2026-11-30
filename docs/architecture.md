@@ -41,7 +41,7 @@ Both checks run in CI and as part of the unit suites (`tests/architecture.test.t
 | `core/validation` | The one schema validator, format checks, per-source request validation. |
 | `core/auth` | Authorization checks and permission matrices, JWT secret validation and enforcement, password policy. |
 | `core/network` | SSRF protection and `enforceSafeUrl`, CORS validation and enforcement, budget-guarded `vibeFetch`. |
-| `core/crypto` | HMAC helpers, password hashing, AES-256-GCM field encryption. |
+| `core/crypto` | HMAC helpers, password hashing, AES-256-GCM value and field encryption (ciphertext format `vs2:`, pinned by `test-vectors/crypto.json`). |
 | `core/ai` | Prompt-injection shield and canary tokens, daily request/cost budget tracker. |
 | `core/exec` | Command allow-list with per-command argument policies, `safeExec` (bounded execution of an allow-listed program), safe JSON/deserialization helpers. |
 | `core/errors` | Error masking, stack-trace sanitizing, audit and performance logging. |
