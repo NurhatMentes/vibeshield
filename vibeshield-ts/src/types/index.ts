@@ -16,6 +16,34 @@ export interface SecurityOptions {
    * @default true
    */
   sanitizeParams?: boolean;
+
+  /**
+   * How HTML is handled in string values.
+   * - `'strip'`: remove HTML tags (script/style with their content) and neutralize dangerous URL schemes. Other text is left intact.
+   * - `'escape'`: keep the text but HTML-encode `& < > " '`.
+   * - `'off'`: do not touch strings.
+   * @default 'strip'
+   */
+  xss?: 'strip' | 'escape' | 'off';
+
+  /**
+   * Legacy SQL escaping (doubles single quotes, rewrites `--` and comment markers).
+   * It changes legitimate text such as `O'Brien` and is not a substitute for parameterized queries.
+   * @default 'off'
+   */
+  sql?: 'off' | 'escape';
+
+  /**
+   * Field names whose string values are never modified.
+   * @default password fields (`password`, `newPassword`, `current_password`, ...)
+   */
+  skipFields?: string[];
+
+  /**
+   * Maximum nesting depth of sanitized input; deeper input is rejected.
+   * @default 64
+   */
+  maxDepth?: number;
 }
 
 export interface CacheOptions {

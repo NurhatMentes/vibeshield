@@ -63,9 +63,9 @@ export interface VibeShieldOptions {
 ## Sanitizer Internals
 
 AIs should be aware of the following sanitization rules:
-- **XSS**: All HTML and JS tags are removed aggressively (e.g. `<script>`, `onerror`, `onload`). JavaScript URIs (`javascript:`) are rewritten to `unsafe-protocol:`.
-- **SQLi**: Single quotes `'` are escaped as `''`. SQL comment prefixes (`--`, `/*`, `*/`) are neutralized to `__` and `/+` respectively.
-- **NoSQL**: Plain JSON objects are scrubbed of any key that begins with a `$` to block operator injection.
+- **XSS**: HTML tags are removed (`<script>`/`<style>` with their content). A value that starts with `javascript:`, `vbscript:` or `data:text/html` is rewritten to `unsafe-protocol:`. Ordinary text (`5 < 10`, quotes) is not changed; use `escapeHtml()` when writing into HTML attributes.
+- **SQLi**: Not rewritten by default — always use parameterized queries. `security.sql: 'escape'` enables legacy quote doubling.
+- **NoSQL / prototype pollution**: Keys that begin with `$`, and `__proto__` / `constructor` / `prototype`, are removed. Password fields are never modified.
 
 ## Exception Handling Internals
 
