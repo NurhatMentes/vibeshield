@@ -19,7 +19,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 from .formats import FORMAT_VALIDATORS, is_date
-from .sanitizer import DEFAULT_MAX_DEPTH
+from ..sanitization.sanitizer import DEFAULT_MAX_DEPTH
 
 
 class VibeShieldSchemaError(ValueError):

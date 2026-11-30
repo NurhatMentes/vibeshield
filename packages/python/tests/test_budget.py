@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import patch, MagicMock
-from vibeshield.budget import global_budget_tracker
-from vibeshield.fetch import vibe_fetch
+from vibeshield.core.ai.budget import global_budget_tracker
+from vibeshield.core.network.fetch import vibe_fetch
 
 @pytest.fixture(autouse=True)
 def reset_budget_state():

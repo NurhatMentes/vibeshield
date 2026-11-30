@@ -2,7 +2,7 @@ import functools
 import inspect
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
-from ..authorization_protector import (
+from ..core.auth.authorization_protector import (
     VibeShieldAuthorizationError,
     check_permission,
     is_valid_identifier,

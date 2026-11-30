@@ -18,7 +18,7 @@ import io
 import sys
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional
 
-from .cache import CachedResponse
+from ..core.cache.cache import CachedResponse
 from .request_pipeline import (
     BUFFER,
     DEFAULT_MAX_BODY_BYTES,
@@ -48,8 +48,8 @@ from .request_pipeline import (
     rejection_for,
     with_content_length,
 )
-from .request_validation import is_json_content_type
-from .sanitizer import sanitize
+from ..core.validation.request_validation import is_json_content_type
+from ..core.sanitization.sanitizer import sanitize
 
 __all__ = [
     "VibeShieldASGIMiddleware",

@@ -1,4 +1,4 @@
-from ..deserialization_protector import safe_json_parse
+from .deserialization_protector import safe_json_parse
 
 def enforce_safe_json(body_text: str, max_depth: int = 64) -> dict:
     """

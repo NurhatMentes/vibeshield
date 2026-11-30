@@ -11,10 +11,10 @@ import os
 import sys
 
 # Allow importing from vibeshield/
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from vibeshield.jwt_validator import validate_jwt_secret
-from vibeshield.jwt_security import enforce_jwt_security
+from vibeshield.core.auth.jwt_validator import validate_jwt_secret
+from vibeshield.core.auth.jwt_security import enforce_jwt_security
 
 
 print("=============================================================")

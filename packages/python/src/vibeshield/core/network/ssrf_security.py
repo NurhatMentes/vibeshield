@@ -5,7 +5,7 @@ Enforces SSRF URL validation safety checks and raises custom exceptions.
 """
 
 import logging
-from ..ssrf_protector import validate_url
+from .ssrf_protector import validate_url
 
 logger = logging.getLogger("VibeShield")
 

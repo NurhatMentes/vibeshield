@@ -4,7 +4,7 @@ import json
 import asyncio
 from typing import Tuple, Dict, Any, Optional
 
-from .budget import global_budget_tracker
+from ..ai.budget import global_budget_tracker
 
 async def vibe_fetch(url: str, options: dict = None, **kwargs) -> Tuple[int, Dict[str, str], bytes]:
     """

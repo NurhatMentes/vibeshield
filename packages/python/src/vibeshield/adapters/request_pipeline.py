@@ -15,10 +15,10 @@ import json
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import parse_qsl, urlencode
 
-from .cache import VibeShieldCache
-from .errors import handle_exception
-from .logging import end_audit_timer, log_audit, log_performance_warning, start_audit_timer
-from .request_validation import (
+from ..core.cache.cache import VibeShieldCache
+from ..core.errors.errors import handle_exception
+from ..core.errors.audit_log import end_audit_timer, log_audit, log_performance_warning, start_audit_timer
+from ..core.validation.request_validation import (
     INVALID_JSON_BODY,
     JsonBody,
     assert_valid_source_schemas,
@@ -30,8 +30,8 @@ from .request_validation import (
     validate_sources,
     validation_error_body,
 )
-from .sanitizer import VibeShieldSanitizationError, sanitize, sanitize_query_pairs
-from .security.crypto import process_crypto_fields
+from ..core.sanitization.sanitizer import VibeShieldSanitizationError, sanitize, sanitize_query_pairs
+from ..core.crypto.crypto import process_crypto_fields
 
 DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024
 

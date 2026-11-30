@@ -1,6 +1,6 @@
 import subprocess
 import logging
-from ..command_sanitizer import sanitize_shell_input, validate_safe_command
+from .command_sanitizer import sanitize_shell_input, validate_safe_command
 
 logger = logging.getLogger("VibeShield")
 

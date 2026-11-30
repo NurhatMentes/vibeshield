@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from flask import Flask, request as flask_request, jsonify
 from httpx import AsyncClient
 
-from vibeshield.core import VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware, global_cache
+from vibeshield.adapters.middleware import VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware, global_cache
 
 # ==========================================
 # 1. FASTAPI (ASGI) INTEGRATION TESTS

@@ -6,8 +6,8 @@ Comprehensive tests for CORS configuration validation and enforcement.
 
 import re
 import pytest
-from vibeshield.cors_validator import validate_cors_config
-from vibeshield.cors_security import enforce_cors_policy
+from vibeshield.core.network.cors_validator import validate_cors_config
+from vibeshield.core.network.cors_security import enforce_cors_policy
 
 
 # ==========================================

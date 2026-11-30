@@ -2,7 +2,7 @@ import functools
 import inspect
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from ..request_validation import (
+from ..core.validation.request_validation import (
     INVALID_JSON_BODY,
     JsonBody,
     assert_valid_source_schemas,

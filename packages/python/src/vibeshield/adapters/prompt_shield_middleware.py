@@ -2,7 +2,7 @@ import functools
 import inspect
 import re
 from typing import Any, Callable, Dict, List, Optional
-from ..prompt_shield import detect_prompt_injection, generate_canary_token
+from ..core.ai.prompt_shield import detect_prompt_injection, generate_canary_token
 
 def prompt_shield(
     fields: Optional[List[str]] = None,

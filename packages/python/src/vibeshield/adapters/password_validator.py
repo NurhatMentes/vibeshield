@@ -1,7 +1,7 @@
 import functools
 import inspect
 from typing import Any, Callable, Dict, Optional
-from ..password_protector import validate_password
+from ..core.auth.password_protector import validate_password
 
 def validate_password_policy(
     min_length: int = 12,

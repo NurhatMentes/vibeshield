@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 
 from vibeshield import VibeShieldSchemaError, assert_valid_schema, validate_query_pairs, validate_schema
-from vibeshield.formats import is_date, is_email, is_ipv4, is_ipv6, is_phone, is_url, is_uuid
-from vibeshield.request_validation import is_json_content_type, pairs_to_record, parse_json_strict
-from vibeshield.validation import validate_payload
+from vibeshield.core.validation.formats import is_date, is_email, is_ipv4, is_ipv6, is_phone, is_url, is_uuid
+from vibeshield.core.validation.request_validation import is_json_content_type, pairs_to_record, parse_json_strict
+from vibeshield.core.validation.validation import validate_payload
 
 VECTORS = json.loads(
     (Path(__file__).resolve().parents[3] / "test-vectors" / "schema-validator.json").read_text(encoding="utf-8")

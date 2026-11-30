@@ -1,5 +1,5 @@
 import json
-from vibeshield.prompt_shield import (
+from vibeshield.core.ai.prompt_shield import (
     detect_prompt_injection,
     sanitize_for_llm,
     detect_prompt_leak,
