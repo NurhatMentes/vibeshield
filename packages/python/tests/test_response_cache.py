@@ -1153,3 +1153,37 @@ def test_flask_session_cookie_is_not_cached_and_plain_json_is():
     assert client.get("/data").get_json() == {"n": 3}
     assert calls == ["login", "login", "data"]
     assert middleware.options.cache.size() == 1
+
+
+def test_asgi_mounted_sub_applications_keep_separate_entries_without_doubling_the_prefix():
+    """Starlette `Mount`, `path` içinde öneki zaten taşır: anahtar `/a/a/me` olmamalı, önekler de karışmamalı."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    seen_paths = []
+
+    def make_sub(name):
+        sub = FastAPI()
+
+        @sub.get("/me")
+        async def me():
+            return {"app": name}
+
+        return sub
+
+    def record_key(request):
+        seen_paths.append(request["path"])
+        return None
+
+    root = FastAPI()
+    for name in ("a", "b"):
+        root.mount(f"/{name}", VibeShieldASGIMiddleware(make_sub(name), cache_enabled=True))
+    client = TestClient(root)
+    assert client.get("/a/me").json() == {"app": "a"}
+    assert client.get("/b/me").json() == {"app": "b"}
+    assert client.get("/a/me").json() == {"app": "a"}
+
+    probe = FastAPI()
+    probe.mount("/tenant", VibeShieldASGIMiddleware(make_sub("t"), cache_enabled=True, key_generator=record_key))
+    TestClient(probe).get("/tenant/me")
+    assert seen_paths == ["/tenant/me"]
