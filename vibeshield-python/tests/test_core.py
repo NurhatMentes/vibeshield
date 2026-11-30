@@ -32,7 +32,7 @@ async def test_fastapi_sanitization():
         payload = {"username": "admin' OR '1'='1", "password": {"$ne": "pwd"}}
         res = await ac.post("/login", json=payload)
         assert res.status_code == 200
-        assert res.json()["data"]["username"] == "admin'' OR ''1''=''1"
+        assert res.json()["data"]["username"] == "admin' OR '1'='1"  # text is not rewritten: SQL safety comes from parameterized queries
         assert res.json()["data"]["password"] == {}
 
         # Check Query String Sanitization (XSS)
@@ -108,7 +108,7 @@ def test_flask_sanitization():
     payload = {"username": "admin' OR '1'='1", "password": {"$ne": "pwd"}}
     res = client.post("/login", json=payload)
     assert res.status_code == 200
-    assert res.json["data"]["username"] == "admin'' OR ''1''=''1"
+    assert res.json["data"]["username"] == "admin' OR '1'='1"  # text is not rewritten: SQL safety comes from parameterized queries
     assert res.json["data"]["password"] == {}
 
     # Check Query String Sanitization (XSS)

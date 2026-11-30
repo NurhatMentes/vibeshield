@@ -1,0 +1,579 @@
+{
+  "description": "Shared sanitize() vectors. Both the TypeScript and the Python implementation must produce `expected` for `input` (options use camelCase names).",
+  "cases": [
+    {
+      "input": "hello",
+      "expected": "hello"
+    },
+    {
+      "input": "",
+      "expected": ""
+    },
+    {
+      "input": "O'Brien",
+      "expected": "O'Brien"
+    },
+    {
+      "input": "Ankara'da yaşıyorum",
+      "expected": "Ankara'da yaşıyorum"
+    },
+    {
+      "input": "He said \"hi\"",
+      "expected": "He said \"hi\""
+    },
+    {
+      "input": "a -- b /* c */",
+      "expected": "a -- b /* c */"
+    },
+    {
+      "input": "R&D",
+      "expected": "R&D"
+    },
+    {
+      "input": "R&#38;D report",
+      "expected": "R&#38;D report"
+    },
+    {
+      "input": "if price < 100 then buy, else wait for 5 > 3",
+      "expected": "if price < 100 then buy, else wait for 5 > 3"
+    },
+    {
+      "input": "x <3 you",
+      "expected": "x <3 you"
+    },
+    {
+      "input": "1 <2",
+      "expected": "1 <2"
+    },
+    {
+      "input": "trailing <",
+      "expected": "trailing <"
+    },
+    {
+      "input": "a<b",
+      "expected": "ab"
+    },
+    {
+      "input": "a<b and c>d",
+      "expected": "ad"
+    },
+    {
+      "input": "<script>alert(1)</script>",
+      "expected": ""
+    },
+    {
+      "input": "Hello <script>alert(\"xss\")</script> World",
+      "expected": "Hello  World"
+    },
+    {
+      "input": "<SCRIPT src=x>evil()</ScRiPt >after",
+      "expected": "after"
+    },
+    {
+      "input": "safe<script>alert(1)",
+      "expected": "safe"
+    },
+    {
+      "input": "a<style>body{}</style>b",
+      "expected": "ab"
+    },
+    {
+      "input": "<div>Hello <b>World</b></div>",
+      "expected": "Hello World"
+    },
+    {
+      "input": "<img src=x onerror=alert(1)>",
+      "expected": ""
+    },
+    {
+      "input": "<img src=x onerror=alert(1)",
+      "expected": "img src=x onerror=alert(1)"
+    },
+    {
+      "input": "<!-- c --><?php x ?>ok",
+      "expected": "ok"
+    },
+    {
+      "input": "<scr<script>ipt>alert(1)</scr</script>ipt>",
+      "expected": "ipt>alert(1)ipt>"
+    },
+    {
+      "input": "<<b>script>alert(1)<</b>/script>",
+      "expected": "script>alert(1)/script>"
+    },
+    {
+      "input": "<<b",
+      "expected": "b"
+    },
+    {
+      "input": "<<<a>b>",
+      "expected": "b>"
+    },
+    {
+      "input": "İstanbul <b>İyi</b> ŞĞÜ",
+      "expected": "İstanbul İyi ŞĞÜ"
+    },
+    {
+      "input": "<İ>x",
+      "expected": "<İ>x"
+    },
+    {
+      "input": "😀<b>😀</b>",
+      "expected": "😀😀"
+    },
+    {
+      "input": "javascript:alert(1)",
+      "expected": "unsafe-protocol:alert(1)"
+    },
+    {
+      "input": "  JaVaScRiPt:alert(1)",
+      "expected": "unsafe-protocol:alert(1)"
+    },
+    {
+      "input": "vbscript:msgbox(1)",
+      "expected": "unsafe-protocol:msgbox(1)"
+    },
+    {
+      "input": "data:text/html;base64,PHNjcmlwdD4=",
+      "expected": "unsafe-protocol:text/html;base64,PHNjcmlwdD4="
+    },
+    {
+      "input": "data:image/png;base64,AAAA",
+      "expected": "data:image/png;base64,AAAA"
+    },
+    {
+      "input": "java\tscript:alert(1)",
+      "expected": "unsafe-protocol:alert(1)"
+    },
+    {
+      "input": "java\nscript:alert(1)",
+      "expected": "unsafe-protocol:alert(1)"
+    },
+    {
+      "input": "javascript :alert(1)",
+      "expected": "unsafe-protocol:alert(1)"
+    },
+    {
+      "input": "jav&#x61;script:alert(1)",
+      "expected": "unsafe-protocol:jav&#x61;script:alert(1)"
+    },
+    {
+      "input": "&#106;avascript:alert(1)",
+      "expected": "unsafe-protocol:&#106;avascript:alert(1)"
+    },
+    {
+      "input": "javascript&colon;alert(1)",
+      "expected": "unsafe-protocol:javascript&colon;alert(1)"
+    },
+    {
+      "input": "java&Tab;script:alert(1)",
+      "expected": "unsafe-protocol:java&Tab;script:alert(1)"
+    },
+    {
+      "input": "I love javascript: it's great",
+      "expected": "I love javascript: it's great"
+    },
+    {
+      "input": "&#106;avascript:&#60;img src=x onerror=alert(1)&#62;",
+      "expected": "unsafe-protocol:&#106;avascript:&#60;img src=x onerror=alert(1)&#62;"
+    },
+    {
+      "input": "jav&#x61;script:&#60;script&#62;alert(1)&#60;/script&#62;",
+      "expected": "unsafe-protocol:jav&#x61;script:&#60;script&#62;alert(1)&#60;/script&#62;"
+    },
+    {
+      "input": "JavaScript developer",
+      "expected": "JavaScript developer"
+    },
+    {
+      "input": "Javascript",
+      "expected": "Javascript"
+    },
+    {
+      "input": "Java Script 101",
+      "expected": "Java Script 101"
+    },
+    {
+      "input": "vbscript",
+      "expected": "vbscript"
+    },
+    {
+      "input": "data",
+      "expected": "data"
+    },
+    {
+      "input": "data:text/plain,hi",
+      "expected": "data:text/plain,hi"
+    },
+    {
+      "input": "&#00000106;avascript:alert(1)",
+      "expected": "unsafe-protocol:&#00000106;avascript:alert(1)"
+    },
+    {
+      "input": "&#x000006a;avascript:alert(1)",
+      "expected": "unsafe-protocol:&#x000006a;avascript:alert(1)"
+    },
+    {
+      "input": "data:text&sol;html;base64,PHNjcmlwdD4=",
+      "expected": "unsafe-protocol:data:text&sol;html;base64,PHNjcmlwdD4="
+    },
+    {
+      "input": "&newlıne; x",
+      "expected": "&newlıne; x"
+    },
+    {
+      "input": "javaſcript:alert(1)",
+      "expected": "javaſcript:alert(1)"
+    },
+    {
+      "input": "javascrıpt:alert(1)",
+      "expected": "javascrıpt:alert(1)"
+    },
+    {
+      "input": "JAVASCRİPT:alert(1)",
+      "expected": "JAVASCRİPT:alert(1)"
+    },
+    {
+      "input": "jav&#x61;script:&#xD800;",
+      "expected": "unsafe-protocol:jav&#x61;script:&#xD800;"
+    },
+    {
+      "input": "jav&#x61;script:R&#38;D &amp; &#60;3",
+      "expected": "unsafe-protocol:jav&#x61;script:R&#38;D &amp; &#60;3"
+    },
+    {
+      "input": "data&#38;colon;text/html,x",
+      "expected": "data&#38;colon;text/html,x"
+    },
+    {
+      "input": "unsafe-protocol:javascript:alert(1)",
+      "expected": "unsafe-protocol:javascript:alert(1)"
+    },
+    {
+      "input": "<a<a<a",
+      "expected": "aaa"
+    },
+    {
+      "input": "<script <script <script",
+      "expected": "script script script"
+    },
+    {
+      "input": "&#xD800;x",
+      "expected": "&#xD800;x"
+    },
+    {
+      "input": "&#0;javascript:1",
+      "expected": "&#0;javascript:1"
+    },
+    {
+      "input": "1' OR 1=1 --",
+      "expected": "1' OR 1=1 --"
+    },
+    {
+      "input": "https://example.com/?a=1&b=2",
+      "expected": "https://example.com/?a=1&b=2"
+    },
+    {
+      "input": "1' OR 1=1 --",
+      "options": {
+        "sql": "escape"
+      },
+      "expected": "1'' OR 1=1 __"
+    },
+    {
+      "input": "1' OR 1=1 --",
+      "options": {
+        "xss": "escape"
+      },
+      "expected": "1&#39; OR 1=1 --"
+    },
+    {
+      "input": "1' OR 1=1 --",
+      "options": {
+        "xss": "off"
+      },
+      "expected": "1' OR 1=1 --"
+    },
+    {
+      "input": "SELECT /* inline */ 1",
+      "options": {
+        "sql": "escape"
+      },
+      "expected": "SELECT /+ inline +/ 1"
+    },
+    {
+      "input": "SELECT /* inline */ 1",
+      "options": {
+        "xss": "escape"
+      },
+      "expected": "SELECT /* inline */ 1"
+    },
+    {
+      "input": "SELECT /* inline */ 1",
+      "options": {
+        "xss": "off"
+      },
+      "expected": "SELECT /* inline */ 1"
+    },
+    {
+      "input": "<b>\"O'Brien\" & co</b>",
+      "options": {
+        "sql": "escape"
+      },
+      "expected": "\"O''Brien\" & co"
+    },
+    {
+      "input": "<b>\"O'Brien\" & co</b>",
+      "options": {
+        "xss": "escape"
+      },
+      "expected": "&lt;b&gt;&quot;O&#39;Brien&quot; &amp; co&lt;/b&gt;"
+    },
+    {
+      "input": "<b>\"O'Brien\" & co</b>",
+      "options": {
+        "xss": "off"
+      },
+      "expected": "<b>\"O'Brien\" & co</b>"
+    },
+    {
+      "input": "<b>x</b>",
+      "options": {
+        "sql": "escape"
+      },
+      "expected": "x"
+    },
+    {
+      "input": "<b>x</b>",
+      "options": {
+        "xss": "escape"
+      },
+      "expected": "&lt;b&gt;x&lt;/b&gt;"
+    },
+    {
+      "input": "<b>x</b>",
+      "options": {
+        "xss": "off"
+      },
+      "expected": "<b>x</b>"
+    },
+    {
+      "input": {
+        "name": "<b>John</b>",
+        "hobbies": [
+          "<script>alert(1)</script>",
+          "reading"
+        ],
+        "nested": {
+          "bio": "I'm a developer"
+        }
+      },
+      "expected": {
+        "name": "John",
+        "hobbies": [
+          "",
+          "reading"
+        ],
+        "nested": {
+          "bio": "I'm a developer"
+        }
+      }
+    },
+    {
+      "input": {
+        "username": "john",
+        "credentials": {
+          "$ne": "secret"
+        },
+        "profile": {
+          "name": "John",
+          "$where": "js"
+        }
+      },
+      "expected": {
+        "username": "john",
+        "credentials": {},
+        "profile": {
+          "name": "John"
+        }
+      }
+    },
+    {
+      "input": {
+        "<b>$where": "sleep(5000)",
+        "filter": {
+          "<x>$ne": null
+        },
+        "<i>__proto__</i>": {
+          "a": 1
+        }
+      },
+      "expected": {
+        "filter": {}
+      }
+    },
+    {
+      "input": {
+        "role": "user",
+        "<b>role": "admin"
+      },
+      "expected": {
+        "role": "user"
+      }
+    },
+    {
+      "input": {
+        "user": "bob",
+        "__proto__": {
+          "isAdmin": true
+        },
+        "constructor": {
+          "prototype": {
+            "x": 1
+          }
+        },
+        "prototype": 1
+      },
+      "expected": {
+        "user": "bob"
+      }
+    },
+    {
+      "input": {
+        "password": "p<a>ss'--\"w0rd<script>",
+        "new_password": "<b>p</b>",
+        "newPassword": "<b>p</b>",
+        "note": "<b>x</b>"
+      },
+      "expected": {
+        "password": "p<a>ss'--\"w0rd<script>",
+        "new_password": "<b>p</b>",
+        "newPassword": "<b>p</b>",
+        "note": "x"
+      }
+    },
+    {
+      "input": {
+        "html": "<p>kept</p>",
+        "password": "<b>p</b>"
+      },
+      "options": {
+        "skipFields": [
+          "html"
+        ]
+      },
+      "expected": {
+        "html": "<p>kept</p>",
+        "password": "p"
+      }
+    },
+    {
+      "input": [
+        1,
+        true,
+        null,
+        2.5,
+        "x<i>y</i>",
+        [
+          [
+            "<b>deep</b>"
+          ]
+        ],
+        {
+          "a": {
+            "b": 1
+          }
+        }
+      ],
+      "expected": [
+        1,
+        true,
+        null,
+        2.5,
+        "xy",
+        [
+          [
+            "deep"
+          ]
+        ],
+        {
+          "a": {
+            "b": 1
+          }
+        }
+      ]
+    },
+    {
+      "input": {
+        "a": {
+          "b": 1
+        }
+      },
+      "options": {
+        "maxDepth": 2
+      },
+      "expected": {
+        "a": {
+          "b": 1
+        }
+      }
+    },
+    {
+      "input": {
+        "javascript": true,
+        "JavaScriptEnabled": 1,
+        "vbscriptFoo": 3,
+        "javascript:x": 1
+      },
+      "expected": {
+        "javascript": true,
+        "JavaScriptEnabled": 1,
+        "vbscriptFoo": 3
+      }
+    },
+    {
+      "input": "<b>x",
+      "options": {
+        "xss": "Strip"
+      },
+      "expected": "x"
+    },
+    {
+      "input": "<b>x",
+      "options": {
+        "xss": ""
+      },
+      "expected": "x"
+    },
+    {
+      "input": "<b>x",
+      "options": {
+        "xss": false
+      },
+      "expected": "x"
+    },
+    {
+      "input": [
+        [
+          [
+            [
+              "<b>x</b>"
+            ]
+          ]
+        ]
+      ],
+      "options": {
+        "maxDepth": 2.5
+      },
+      "expected": [
+        [
+          [
+            [
+              "x"
+            ]
+          ]
+        ]
+      ]
+    }
+  ]
+}
