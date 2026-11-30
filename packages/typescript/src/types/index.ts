@@ -1,4 +1,5 @@
 import type { FieldSchema, FieldType, SchemaDefinition } from '../core/validation/schema-validator.js';
+import type { VibeShieldCache } from '../core/cache/cache.js';
 
 export interface SecurityOptions {
   /**
@@ -50,27 +51,53 @@ export interface SecurityOptions {
 
 export interface CacheOptions {
   /**
-   * Enable in-memory caching for GET requests.
+   * Enable in-memory caching of `GET` responses. Only complete `200` responses without `Set-Cookie`,
+   * without `Cache-Control: no-store | private | no-cache`, without `Vary: *` and other than
+   * `text/event-stream` are stored.
    * @default false
    */
   enabled?: boolean;
 
   /**
-   * Time-To-Live in seconds for cached responses. Max limit is 60 seconds.
+   * Time-To-Live in seconds for cached responses. Must be a positive finite number.
    * @default 60
    */
   ttl?: number;
 
   /**
-   * Maximum number of items in the in-memory cache. Max limit is 500 records.
+   * Maximum number of entries; the least recently used entry is evicted. Must be a positive integer.
+   * Cannot be combined with `store` (the store has its own limit).
    * @default 500
    */
   limit?: number;
 
   /**
-   * Custom cache key generator. Falls back to default `method:url` key.
+   * Largest response body (in bytes) that is stored. Larger and streaming bodies are passed on to
+   * the client untouched and are not cached. Must be a positive integer.
+   * @default 1048576 (1 MiB)
+   */
+  maxEntryBytes?: number;
+
+  /**
+   * How requests that carry an `Authorization` or `Cookie` header are treated.
+   * - `false`: they are never cached and never answered from the cache.
+   * - `true`: they are cached per credential (the key includes a SHA-256 digest of both header values).
+   * @default false
+   */
+  varyByCredentials?: boolean;
+
+  /**
+   * Custom cache key generator. The default key is method + host + path + the query parameters sorted
+   * by name. A generator that throws or returns an empty / non-string key makes the request uncached.
+   * The credential rule (`varyByCredentials`) applies in addition to it.
    */
   keyGenerator?: (req: Request) => string;
+
+  /**
+   * The cache instance to use. By default every `vibeShield(...)` call gets its own cache; pass the
+   * same `VibeShieldCache` (for example `globalCache`) to several handlers to share entries.
+   */
+  store?: VibeShieldCache;
 }
 
 export interface ErrorOptions {

@@ -1,6 +1,7 @@
 import { VibeShieldOptions, SecurityOptions } from '../../types/index.js';
 import { sanitize, sanitizeString, sanitizeUrl, isUnsafeQueryKey, VibeShieldSanitizationError } from '../../core/sanitization/sanitizer.js';
-import { globalCache } from '../../core/cache/cache.js';
+import { resolveCacheSettings } from '../../core/cache/cache-options.js';
+import { buildCacheKey, HeaderLookup, requestCacheKey } from '../../core/cache/cache-policy.js';
 import { handleError } from '../../core/errors/errorHandler.js';
 import { processCryptoFields } from '../../core/crypto/crypto.js';
 import {
@@ -186,16 +187,11 @@ function createSanitizedRequest(target: Request, options: VibeShieldOptions | un
   });
 }
 
-const defaultKeyGenerator = (req: Request): string => {
-  const url = new URL(req.url);
-  // Sort query parameters for consistent keys
-  const sortedParams = Array.from(url.searchParams.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([k, v]) => `${k}=${v}`)
-    .join('&');
-
-  return `${req.method}:${url.pathname}${sortedParams ? '?' + sortedParams : ''}`;
-};
+/** Varsayılan anahtar, işleyicinin göreceği (temizlenmiş, şemadan geçmiş) URL üzerinden kurulur. */
+function defaultCacheKey(url: string): string {
+  const parsed = new URL(url);
+  return buildCacheKey('GET', parsed.host, parsed.pathname, parsed.search.slice(1));
+}
 
 /** Next.js'in dinamik işleme / istemci tarafına geçiş için fırlattığı, `NEXT_` ile başlamayan özetler. */
 const CONTROL_FLOW_DIGESTS: ReadonlySet<string> = new Set(['DYNAMIC_SERVER_USAGE', 'BAILOUT_TO_CLIENT_SIDE_RENDERING']);
@@ -244,7 +240,10 @@ function assertUsableCryptoOptions(crypto: VibeShieldOptions['crypto']): void {
  *
  * Throws at setup when the options cannot be enforced as written: `VibeShieldSchemaError` for
  * `validationSchema` / `querySchema` (unknown type or format, misplaced rule) and `TypeError`
- * for `crypto.encryptFields` without a usable `crypto.secretKey`.
+ * for `crypto.encryptFields` without a usable `crypto.secretKey` or an invalid `cache` option.
+ *
+ * With `cache.enabled`, each call owns its cache: entries are never shared with another wrapped
+ * handler unless both are given the same `cache.store`.
  */
 export function vibeShield(
   handler: (req: Request, context?: any) => Promise<Response> | Response,
@@ -253,6 +252,7 @@ export function vibeShield(
   const schemas: SourceSchemas = { body: options?.validationSchema, query: options?.querySchema };
   assertValidSourceSchemas(schemas);
   assertUsableCryptoOptions(options?.crypto);
+  const cache = resolveCacheSettings(options?.cache);
   const securityOpts = options?.security;
 
   return async (req: Request, context?: any): Promise<Response> => {
@@ -271,9 +271,9 @@ export function vibeShield(
       return response;
     };
 
-    const cacheEnabled = options?.cache?.enabled === true;
-    const isGet = req.method.toUpperCase() === 'GET';
-    let cacheKey = '';
+    const requestHeaders: HeaderLookup = (name) => req.headers.get(name);
+    // `null`: bu istek ne önbellekten yanıtlanır ne de önbelleğe yazılır.
+    let cacheKey: string | null = null;
 
     try {
       const state: RequestState = { source: req };
@@ -288,17 +288,15 @@ export function vibeShield(
       }
 
       // 1. In-Memory Cache Lookup (Only for GET routes)
-      if (cacheEnabled && isGet) {
-        try {
-          const generator = options?.cache?.keyGenerator || defaultKeyGenerator;
-          cacheKey = generator(req);
-          const cachedResponse = globalCache.get(cacheKey);
-          if (cachedResponse) {
-            return cachedResponse;
-          }
-        } catch (e) {
-          // Fallback silently if cache lookup or key generation fails
-        }
+      if (cache && req.method.toUpperCase() === 'GET') {
+        cacheKey = requestCacheKey({
+          baseKey: () => (cache.keyGenerator ? cache.keyGenerator(req) : defaultCacheKey(effectiveUrl(state, securityOpts))),
+          headers: requestHeaders,
+          varyByCredentials: cache.varyByCredentials,
+        });
+        const cachedResponse = cacheKey === null ? null : cache.store.get(cacheKey, requestHeaders);
+        // İsabet de denetim/performans kaydından geçer.
+        if (cachedResponse) return finish(cachedResponse);
       }
 
       // 2. Route Params Sanitization (Next.js 13/14 object vs Next.js 15 Promise resolution)
@@ -354,10 +352,14 @@ export function vibeShield(
         }
       }
 
-      // 5. In-Memory Cache Write (Only for successful GET responses)
-      if (cacheEnabled && isGet && response.ok) {
-        // Run cache write asynchronously without blocking client transmission
-        globalCache.set(cacheKey, response, options?.cache?.ttl).catch(() => {});
+      // 5. In-Memory Cache Write: gövde önceden okunmaz; istemci okudukça kopyalanır ve yalnızca
+      //    eksiksiz, sınırı aşmayan, paylaşılabilir 200 yanıtı saklanır.
+      if (cache && cacheKey !== null) {
+        response = cache.store.capture(cacheKey, response, {
+          ttl: cache.ttl,
+          maxEntryBytes: cache.maxEntryBytes,
+          requestHeaders,
+        });
       }
 
       return finish(response);
