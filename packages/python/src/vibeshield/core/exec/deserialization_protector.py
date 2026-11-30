@@ -1,7 +1,8 @@
 import json
 import logging
+import math
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 logger = logging.getLogger("VibeShield")
 
@@ -11,82 +12,204 @@ class VibeShieldDeserializationError(ValueError):
         super().__init__(f"[VibeShield] Deserialization Protection: {message}")
         self.message = message
 
+DEFAULT_JSON_MAX_DEPTH = 64
+#: Upper clamp for ``max_depth``: beyond this the parser's own recursion would become the limit.
+JSON_MAX_DEPTH_LIMIT = 256
+DEFAULT_JSON_MAX_BYTES = 1024 * 1024
+
+# Bir dize (kapanmamış olabilir) ya da tek bir parantez. Alternatifler ayrık olduğundan doğrusal çalışır.
+_JSON_STRUCTURE = re.compile(r'"(?:[^"\\]|\\.)*"?|[\[\]{}]', re.DOTALL)
+_JSON_BLANK = re.compile(r'[ \t\n\r]*')
+# Bir double en çok 309 basamaklıdır; daha uzun bir tam sayı TypeScript'te Infinity olur.
+_MAX_FINITE_INT_DIGITS = 400
+
+
+# JavaScript'in güvenli tam sayı sınırı: aynı değerler iki dilde de kabul ya da reddedilsin.
+_MAX_SAFE_INTEGER = 2 ** 53 - 1
+
+
+def _is_positive_int(value: Any) -> bool:
+    # bool, int'in alt sınıfıdır; True bir sınır değeri olarak kabul edilmez.
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= _MAX_SAFE_INTEGER
+
+
+def _check_json_input(text: Any, max_depth: Any, max_bytes: Any) -> Tuple[str, int]:
+    """
+    Validates the options, the input type and the size, in that order.
+
+    Returns the decoded text and the effective depth limit. ``bytes`` / ``bytearray`` are decoded
+    as UTF-8 here so that every later check runs on text (a depth check that compares characters
+    never matches anything in a bytes object).
+    """
+    # None "ayarlanmadı, varsayılanı kullan" demektir (TypeScript'teki null / undefined gibi).
+    if max_depth is None:
+        max_depth = DEFAULT_JSON_MAX_DEPTH
+    if max_bytes is None:
+        max_bytes = DEFAULT_JSON_MAX_BYTES
+    if not _is_positive_int(max_depth):
+        raise VibeShieldDeserializationError("max_depth must be a positive integer.")
+    if not _is_positive_int(max_bytes):
+        raise VibeShieldDeserializationError("max_bytes must be a positive integer.")
+    if isinstance(text, (bytes, bytearray)):
+        if len(text) > max_bytes:
+            raise VibeShieldDeserializationError(f"Payload exceeds the maximum size of {max_bytes} bytes.")
+        decoded = None
+        try:
+            decoded = bytes(text).decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        if decoded is None:
+            # except bloğunun dışında yükseltilir: UnicodeDecodeError (.object ile tüm gövdeyi taşır)
+            # __context__ olarak erişilebilir kalmaz.
+            raise VibeShieldDeserializationError("Input is not valid UTF-8.")
+        text = decoded
+    elif isinstance(text, str):
+        if len(text) > max_bytes or len(text.encode("utf-8", errors="surrogatepass")) > max_bytes:
+            raise VibeShieldDeserializationError(f"Payload exceeds the maximum size of {max_bytes} bytes.")
+    else:
+        raise VibeShieldDeserializationError("Input must be a string.")
+    return text, min(max_depth, JSON_MAX_DEPTH_LIMIT)
+
+
 def _check_json_depth(text: str, max_depth: int) -> None:
     """
-    Iteratively checks the nesting depth of a JSON string without parsing it completely.
-
-    Args:
-        text: The raw JSON string.
-        max_depth: The maximum nesting depth allowed.
+    Checks the nesting depth of a JSON text without parsing it.
 
     Raises:
         VibeShieldDeserializationError: If the maximum depth is exceeded.
     """
     depth = 0
-    max_reached = 0
-    in_string = False
-    escape = False
-    i = 0
-    n = len(text)
-    while i < n:
-        c = text[i]
-        if in_string:
-            if escape:
-                escape = False
-            elif c == '\\':
-                escape = True
-            elif c == '"':
-                in_string = False
-        else:
-            if c == '"':
-                in_string = True
-            elif c in ('{', '['):
-                depth += 1
-                if depth > max_reached:
-                    max_reached = depth
-                if max_reached > max_depth:
-                    raise VibeShieldDeserializationError(f"Maximum JSON depth of {max_depth} exceeded.")
-            elif c in ('}', ']'):
-                depth -= 1
-        i += 1
+    for match in _JSON_STRUCTURE.finditer(text):
+        token = match.group()
+        if token in ("{", "["):
+            depth += 1
+            if depth > max_depth:
+                raise VibeShieldDeserializationError(f"Maximum JSON depth of {max_depth} exceeded.")
+        elif token in ("}", "]"):
+            depth -= 1
 
-def safe_json_parse(text: str, max_depth: int = 64) -> Any:
+
+def _reject_constant(_name: str) -> Any:
+    # NaN / Infinity / -Infinity JSON değildir; JSON.parse gibi sözdizimi hatası sayılır.
+    raise ValueError("non-standard JSON constant")
+
+
+def _parse_json_int(digits: str) -> Any:
+    # Double aralığını aşan tam sayı TypeScript'te Infinity olur; burada da sonsuz olarak işaretlenir
+    # ve temizleme aşamasında reddedilir (çok uzun bir sayı int() dönüşüm sınırına da takılmaz).
+    if len(digits) > _MAX_FINITE_INT_DIGITS:
+        return float("-inf") if digits[0] == "-" else float("inf")
+    value = int(digits)
+    try:
+        float(value)
+    except OverflowError:
+        return float("-inf") if value < 0 else float("inf")
+    return value
+
+
+def _clean_json_scalar(value: Any) -> Any:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise VibeShieldDeserializationError("Non-finite numbers are not allowed.")
+    return value
+
+
+def _clean_json_value(value: Any) -> Any:
     """
-    Safely parses JSON string with depth validation and key sanitisation.
+    Copies a parsed value into fresh containers. ``__proto__`` keys are dropped (they would become
+    a prototype in a JavaScript consumer); every other key, including ``constructor`` and
+    ``prototype``, is ordinary data and is kept. Non-finite numbers (``1e999``) are rejected.
+
+    Iterative on purpose: it must not add Python frames on top of a caller that is already deep.
+    """
+    if not isinstance(value, (list, dict)):
+        return _clean_json_scalar(value)
+    root: Any = [] if isinstance(value, list) else {}
+    pending = [(value, root)]
+    while pending:
+        source, target = pending.pop()
+        is_list = isinstance(source, list)
+        for key, item in (enumerate(source) if is_list else source.items()):
+            if not is_list and key == "__proto__":
+                continue
+            if isinstance(item, (list, dict)):
+                cleaned: Any = [] if isinstance(item, list) else {}
+                pending.append((item, cleaned))
+            else:
+                cleaned = _clean_json_scalar(item)
+            if is_list:
+                target.append(cleaned)
+            else:
+                target[key] = cleaned
+    return root
+
+
+def _parse_checked_json(text: str, max_depth: int) -> Any:
+    _check_json_depth(text, max_depth)
+    failure = None
+    parsed = None
+    try:
+        parsed = json.loads(text, parse_constant=_reject_constant, parse_int=_parse_json_int)
+    except RecursionError:
+        # Çağıranın yığını zaten derinse sınırın altında da taşabilir; kapalı tarafta kal.
+        failure = f"Maximum JSON depth of {max_depth} exceeded."
+    except ValueError:
+        failure = "Malformed JSON payload."
+    if failure is not None:
+        # except bloğunun dışında yükseltilir: JSONDecodeError (.doc ile tüm gövdeyi taşır) ne mesajda
+        # ne de __context__ / __cause__ üzerinden erişilebilir kalır.
+        raise VibeShieldDeserializationError(failure)
+    return _clean_json_value(parsed)
+
+
+def safe_json_parse(text: Union[str, bytes, bytearray], max_depth: Optional[int] = DEFAULT_JSON_MAX_DEPTH,
+                    max_bytes: Optional[int] = DEFAULT_JSON_MAX_BYTES) -> Any:
+    """
+    Safely parses JSON: size and nesting limits, no ``__proto__`` keys, no ``NaN`` / ``Infinity``
+    and no numbers outside the double range.
+
+    Keys named ``constructor`` or ``prototype`` are ordinary data and are preserved.
 
     Args:
-        text: The JSON string to parse.
-        max_depth: The maximum nesting depth allowed.
+        text: The JSON text as ``str``, or UTF-8 encoded ``bytes`` / ``bytearray``.
+        max_depth: Maximum nesting depth (default 64; values above 256 are clamped to 256). ``None`` means the default.
+        max_bytes: Maximum size of the UTF-8 encoded text in bytes (default 1 MiB).
 
     Returns:
-        The deserialized and sanitized JSON payload.
+        The deserialized and sanitized JSON value.
 
     Raises:
-        VibeShieldDeserializationError: If depth limit is exceeded or parsing fails.
+        VibeShieldDeserializationError: On any other input type, an invalid option, a limit or malformed JSON.
     """
-    _check_json_depth(text, max_depth)
-    try:
-        parsed = json.loads(text)
-        
-        # Parity guard: clean up key words
-        def clean_object(obj: Any) -> Any:
-            if obj is None or not isinstance(obj, (dict, list)):
-                return obj
-            if isinstance(obj, list):
-                return [clean_object(item) for item in obj]
-            
-            clean = {}
-            for k, v in obj.items():
-                if str(k) in ('__proto__', 'constructor', 'prototype'):
-                    continue
-                clean[k] = clean_object(v)
-            return clean
+    decoded, depth_limit = _check_json_input(text, max_depth, max_bytes)
+    return _parse_checked_json(decoded, depth_limit)
 
-        return clean_object(parsed)
-    except Exception as e:
-        if isinstance(e, VibeShieldDeserializationError):
-            raise e
-        raise VibeShieldDeserializationError(f"Malformed JSON payload: {str(e)}")
+
+def enforce_safe_json(body_text: Union[str, bytes, bytearray], max_depth: Optional[int] = DEFAULT_JSON_MAX_DEPTH,
+                      max_bytes: Optional[int] = DEFAULT_JSON_MAX_BYTES) -> Dict[str, Any]:
+    """
+    Parses an HTTP request body with the safe JSON limits.
+
+    Args:
+        body_text: The raw request body as ``str``, or UTF-8 encoded ``bytes`` / ``bytearray``.
+        max_depth: Maximum nesting depth (default 64; values above 256 are clamped to 256). ``None`` means the default.
+        max_bytes: Maximum size of the body in bytes (default 1 MiB).
+
+    Returns:
+        The parsed JSON object; ``{}`` when the body is empty or JSON whitespace.
+
+    Raises:
+        VibeShieldDeserializationError: If the body is of another type, breaks a limit, is malformed,
+            or is JSON that is not an object (``null``, an array, a number, a string).
+    """
+    decoded, depth_limit = _check_json_input(body_text, max_depth, max_bytes)
+    # Yalnızca JSON boşlukları "boş gövde" sayılır (str.strip() başka karakterleri de siler).
+    if _JSON_BLANK.fullmatch(decoded):
+        return {}
+    parsed = _parse_checked_json(decoded, depth_limit)
+    if not isinstance(parsed, dict):
+        raise VibeShieldDeserializationError("JSON body must be an object.")
+    return parsed
+
 
 def detect_unsafe_deserialization(code: str) -> Dict[str, Any]:
     """

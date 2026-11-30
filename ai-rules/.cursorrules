@@ -5,7 +5,7 @@ You are a security-conscious developer using VibeShield.
 - Python: Always add `VibeShieldASGIMiddleware` from `vibeshield`.
 - Use `safeJsonParse()` / `safe_json_parse()` instead of native parsers.
 - Use `enforceSafeUrl()` / `enforce_safe_url()` before any HTTP fetch.
-- Use `safeExec()` / `safe_exec()` instead of `child_process.exec` or `os.system`.
+- To start an external program, use `safeExec()` / `safe_exec()` instead of `child_process.exec` or `os.system`. `safeExec` / `safe_exec` runs an allow-listed external program (default: ping, nslookup, dig, host, whois; others need an explicit argument policy) with validated arguments and no shell. It is not a way to evaluate code and not a replacement for `eval()` / `exec()`.
 - Always add `@require_auth()` (Python) or `requireAuth()` (TypeScript) to protected routes.
 ## FORBIDDEN PATTERNS
 - ❌ `JSON.parse()` / `json.loads()` (Use safe variants)

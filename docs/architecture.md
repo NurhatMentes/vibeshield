@@ -43,7 +43,7 @@ Both checks run in CI and as part of the unit suites (`tests/architecture.test.t
 | `core/network` | SSRF protection and `enforceSafeUrl`, CORS validation and enforcement, budget-guarded `vibeFetch`. |
 | `core/crypto` | HMAC helpers, password hashing, AES-256-GCM field encryption. |
 | `core/ai` | Prompt-injection shield and canary tokens, daily request/cost budget tracker. |
-| `core/exec` | Shell-input sanitizing and `safeExec`, safe JSON/deserialization helpers. |
+| `core/exec` | Command allow-list with per-command argument policies, `safeExec` (bounded execution of an allow-listed program), safe JSON/deserialization helpers. |
 | `core/errors` | Error masking, stack-trace sanitizing, audit and performance logging. |
 | `core/cache` | In-memory response cache with TTL (`cache`), and its framework-independent decisions: key, credential rule, `Vary`, what may be stored (`cache-policy` / `cache_policy`). |
 | `core/scanners` | Heuristic static code scanners (RCE patterns). They are best-effort, not proofs. |
