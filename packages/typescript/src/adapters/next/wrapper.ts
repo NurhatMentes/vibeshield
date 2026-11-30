@@ -293,6 +293,7 @@ export function vibeShield(
           baseKey: () => (cache.keyGenerator ? cache.keyGenerator(req) : defaultCacheKey(effectiveUrl(state, securityOpts))),
           headers: requestHeaders,
           varyByCredentials: cache.varyByCredentials,
+          credentialHeaders: cache.credentialHeaders,
         });
         const cachedResponse = cacheKey === null ? null : cache.store.get(cacheKey, requestHeaders);
         // İsabet de denetim/performans kaydından geçer.

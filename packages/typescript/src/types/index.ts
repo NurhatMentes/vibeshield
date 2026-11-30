@@ -53,13 +53,14 @@ export interface CacheOptions {
   /**
    * Enable in-memory caching of `GET` responses. Only complete `200` responses without `Set-Cookie`,
    * without `Cache-Control: no-store | private | no-cache`, without `Vary: *` and other than
-   * `text/event-stream` are stored.
+   * `text/event-stream` are stored. Requests with a body, `Range` or a conditional header
+   * (`If-None-Match`, `If-Modified-Since`, ...) bypass the cache.
    * @default false
    */
   enabled?: boolean;
 
   /**
-   * Time-To-Live in seconds for cached responses. Must be a positive finite number.
+   * Time-To-Live in seconds for cached responses. Must be a positive number of at most one year (31536000).
    * @default 60
    */
   ttl?: number;
@@ -79,12 +80,20 @@ export interface CacheOptions {
   maxEntryBytes?: number;
 
   /**
-   * How requests that carry an `Authorization` or `Cookie` header are treated.
+   * How requests that carry a credential header (see `credentialHeaders`) are treated.
    * - `false`: they are never cached and never answered from the cache.
-   * - `true`: they are cached per credential (the key includes a SHA-256 digest of both header values).
+   * - `true`: they are cached per credential (the key includes a SHA-256 digest of the header values).
    * @default false
    */
   varyByCredentials?: boolean;
+
+  /**
+   * Request headers that identify the caller (case-insensitive names). Replaces the default list.
+   * Any other request header that changes the response must be listed here, announced by the
+   * response through `Vary`, or be part of a custom `keyGenerator`.
+   * @default ['authorization', 'cookie', 'proxy-authorization', 'x-api-key', 'x-auth-token', 'x-csrf-token']
+   */
+  credentialHeaders?: string[];
 
   /**
    * Custom cache key generator. The default key is method + host + path + the query parameters sorted
