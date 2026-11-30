@@ -2,7 +2,7 @@
 
 **Runtime security engine for AI-generated applications**
 
-> 🚀 **Zero-dependency, enterprise-grade protection layer for Next.js (TypeScript) and Python (FastAPI/Flask)**
+> 🚀 **Lightweight, enterprise-grade protection layer for Next.js (TypeScript) and Python (FastAPI/Flask)**
 >
 > Harden AI-generated code before those mistakes reach production.
 
@@ -30,7 +30,7 @@ Modern AI coding assistants (Cursor, Claude, GitHub Copilot, Windsurf) can gener
 | 💸 **Cost Explosions** | Recursive API loops, runaway AI calls, unbounded queries |
 | ⚙️ **Misconfigs** | Wildcard CORS, shell=True execution, permissive schemas |
 
-**VibeShield** is a zero-dependency runtime protection layer that detects and blocks all of these — while also multiplying your performance and keeping costs under control.
+**VibeShield** is a lightweight runtime protection layer (zero runtime dependencies in TypeScript, only `cryptography` in Python) that detects and blocks all of these — while also multiplying your performance and keeping costs under control.
 
 ---
 
@@ -45,8 +45,10 @@ Unlike libraries that use direct SHA-256 hashing, VibeShield uses **HKDF (HMAC-b
 Detect when AI models leak system prompts by injecting **canary tokens** into prompts. If the canary appears in the response, you know the prompt was leaked.
 
 ```typescript
-const shield = new PromptShield({ canaryToken: 'SECRET_CANARY_12345' });
-const result = shield.checkLeakage(response, 'SECRET_CANARY_12345');
+import { generateCanaryToken, detectPromptLeak } from 'vibeshield-core';
+
+const canary = generateCanaryToken();          // embed this in your system prompt
+const result = detectPromptLeak(llmResponse, [canary]);
 if (result.leaked) {
   console.error('⚠️ Prompt leak detected!');
 }
@@ -59,17 +61,22 @@ Prevent timing attacks with constant-time HMAC comparison. Unlike `===` comparis
 Track endpoint performance with nanosecond precision using `process.hrtime.bigint()`. Identify slow endpoints before they impact users.
 
 ### 💸 Financial Circuit-Breaker
-Automatically stop runaway AI costs with VibeBudgeter. Set daily spending limits and get alerts before you exceed them.
+Automatically stop runaway AI costs with VibeBudgeter. Set a daily request or dollar limit; once it is reached, `vibeFetch` blocks further outbound calls until the next UTC day.
 
 ```typescript
-budget: {
-  enabled: true,
-  maxDailyCost: 10.00, // USD
-  alertThreshold: 0.80 // Alert at 80% of budget
-}
+import { vibeFetch } from 'vibeshield-core';
+
+await vibeFetch('https://api.example.com/v1/chat', init, {
+  budget: {
+    enabled: true,
+    maxDailyRequests: 1000,
+    dailyDollarLimit: 10.00,        // USD per UTC day
+    estimatedCostPerToken: 0.00001  // read from the response's usage.total_tokens
+  }
+});
 ```
 
-These features are typically found only in enterprise security platforms, now available in a zero-dependency, open-source package.
+These features are typically found only in enterprise security platforms, now available in a lightweight, open-source package.
 
 ---
 
@@ -91,11 +98,11 @@ These features are typically found only in enterprise security platforms, now av
 ### TypeScript / Next.js
 
 ```bash
-npm install @vibeshield/core
+npm install vibeshield-core
 # or
-pnpm add @vibeshield/core
+pnpm add vibeshield-core
 # or
-yarn add @vibeshield/core
+yarn add vibeshield-core
 ```
 
 ### Python / FastAPI-Flask
@@ -136,20 +143,15 @@ Dependencies are declared once in `pyproject.toml`; `requirements-dev.txt` simpl
 ### TypeScript — Next.js App Router
 
 ```typescript
-import { vibeShield } from '@vibeshield/core';
+import { vibeShield } from 'vibeshield-core';
 
 export const POST = vibeShield(async (req) => {
   const data = await req.json();
   await db.payment.create({ data });
   return Response.json({ status: 'success', data });
 }, {
-  security: {
-    sanitizeBody: true,
-    stackTraceProtection: true,
-    validateJwtSecret: true,
-    corsValidation: true,
-    detectRcePatterns: true
-  },
+  security: { sanitizeBody: true, sanitizeQuery: true, sanitizeParams: true },
+  errors: { maskErrors: true, logErrors: true },
   cache: { enabled: true, ttl: 60 },
   validationSchema: {
     email: { type: 'string', format: 'email', required: true },
@@ -159,13 +161,11 @@ export const POST = vibeShield(async (req) => {
     secretKey: process.env.VIBESHIELD_SECRET!,
     encryptFields: ['creditCard', 'ssn']
   },
-  budget: {
-    enabled: true,
-    maxDailyRequests: 1000,
-    maxDailyCost: 10.00
-  }
+  logging: { audit: true, performanceThresholdMs: 200 }
 });
 ```
+
+> JWT secret validation, CORS validation, RCE detection, SSRF, command, authorization, password and prompt protections are separate functions/middlewares (see **Security Modules** below) — they are not switched on through `vibeShield` options. The budget circuit-breaker is applied through `vibeFetch`.
 
 ### Python — FastAPI
 
@@ -177,23 +177,19 @@ app = FastAPI()
 
 app.add_middleware(
     VibeShieldASGIMiddleware,
-    sanitize_body=True,
-    stack_trace_protection=True,
-    validate_jwt_secret=True,
-    cors_validation=True,
-    detect_rce_patterns=True,
     cache_enabled=True,
     cache_ttl=60,
     validation_schema={
         "email": {"type": "string", "format": "email", "required": True},
         "amount": {"type": "number", "min": 1}
     },
-    secret_key="your-32-byte-secret-key",
-    encrypt_fields=["credit_card", "ssn"],
-    budget_enabled=True,
-    max_daily_requests=1000
+    crypto_secret="your-32-byte-secret-key",
+    crypto_fields=["credit_card", "ssn"],
+    logging={"audit": True, "performance_threshold_ms": 200}
 )
 ```
+
+Body and query sanitization and error masking are always on in the Python middleware. Flask apps use `VibeShieldWSGIMiddleware` with the same arguments.
 
 ---
 
@@ -333,7 +329,7 @@ Complete RBAC + IDOR protection with **static code analysis**:
 
 **Custom permission matrix:**
 ```typescript
-import { createPermissionMatrix, checkPermission } from '@vibeshield/core';
+import { createPermissionMatrix, checkPermission } from 'vibeshield-core';
 
 const customMatrix = createPermissionMatrix({
   moderator: {
@@ -370,7 +366,7 @@ Detects and blocks OWASP #1 LLM vulnerability: Prompt Injection, Jailbreaking, a
 Extend VibeShield's detection with your own patterns:
 
 ```typescript
-import { PromptShield } from '@vibeshield/core';
+import { PromptShield } from 'vibeshield-core';
 
 const shield = new PromptShield({
   customPatterns: {
@@ -394,7 +390,7 @@ New jailbreak patterns emerge monthly. Extend the default patterns with communit
 
 ##### TypeScript Example
 ```typescript
-import { promptShieldMiddleware } from '@vibeshield/core';
+import { promptShieldMiddleware } from 'vibeshield-core';
 
 // In Next.js / Express Route Handler
 app.post('/api/chat', promptShieldMiddleware(), (req, res) => {
@@ -449,16 +445,16 @@ def chat_endpoint():
 Stop runaway AI/API costs automatically.
 
 ```typescript
+// Passed as the third argument of vibeFetch (Python: vibe_fetch(url, options={"budget": {...}}))
 budget: {
   enabled: true,
   maxDailyRequests: 1000,
-  maxDailyCost: 10.00,  // USD
-  costPerRequest: 0.01
+  dailyDollarLimit: 10.00,        // USD per UTC day
+  estimatedCostPerToken: 0.00001
 }
 
-// Output when exceeded:
-// 🚨 [VIBESHIELD BUDGET EXCEEDED]
-// Daily threshold reached ($10.00). Request blocked automatically.
+// When exceeded, vibeFetch throws:
+// [VIBESHIELD BUDGET EXCEEDED] External API calls blocked to prevent unexpected cloud bills.
 ```
 
 ### 🔐 AES-256-GCM Transparent Encryption
@@ -610,19 +606,24 @@ vibeshield/
 
 | Option | Type | Description | Default |
 |--------|------|-------------|---------|
-| `security.sanitizeBody` | boolean | Input sanitization | `true` |
-| `security.stackTraceProtection` | boolean | Stack trace masking | `true` |
-| `security.validateJwtSecret` | boolean | JWT secret validation | `true` |
-| `security.corsValidation` | boolean | CORS config check | `true` |
-| `security.detectRcePatterns` | boolean | RCE pattern scan | `true` |
-| `cache.enabled` | boolean | Enable LRU cache | `false` |
-| `cache.ttl` | number | Cache TTL (seconds) | `60` |
-| `validationSchema` | object | Recursive schema | `null` |
-| `crypto.secretKey` | string | 32-byte key | `null` |
+| `security.sanitizeBody` | boolean | Deep-sanitize the request body | `true` |
+| `security.sanitizeQuery` | boolean | Sanitize URL query parameters | `true` |
+| `security.sanitizeParams` | boolean | Sanitize route parameters | `true` |
+| `errors.maskErrors` | boolean | Replace exceptions with a safe message + tracking code | `true` |
+| `errors.logErrors` | boolean | Log full stack traces server-side | `true` |
+| `cache.enabled` | boolean | Enable LRU cache for GET requests | `false` |
+| `cache.ttl` | number | Cache TTL in seconds (max 60) | `60` |
+| `cache.limit` | number | Max cached entries (max 500) | `500` |
+| `cache.keyGenerator` | function | Custom cache key | `method:url` |
+| `validationSchema` | object | Recursive request body schema | — |
+| `crypto.secretKey` | string | Secret for AES-256-GCM field encryption | — |
 | `crypto.encryptFields` | string[] | Fields to encrypt | `[]` |
-| `budget.enabled` | boolean | Budget control | `false` |
-| `budget.maxDailyCost` | number | Max USD/day | `10.00` |
-| `performanceThresholdMs` | number | Slow endpoint alert | `200` |
+| `logging.audit` | boolean | Log every request with its duration | `false` |
+| `logging.performanceThresholdMs` | number | Warn when a request is slower than this | — |
+| `budget.enabled` (`vibeFetch`) | boolean | Budget circuit-breaker | `false` |
+| `budget.maxDailyRequests` (`vibeFetch`) | number | Max outbound calls per UTC day | — |
+| `budget.dailyDollarLimit` (`vibeFetch`) | number | Max estimated USD per UTC day | — |
+| `budget.estimatedCostPerToken` (`vibeFetch`) | number | USD per token, for cost tracking | — |
 
 ---
 
@@ -630,7 +631,7 @@ vibeshield/
 
 ### ✅ Completed (Phases 1–5)
 - [x] Dual-stack runtime core (TS + Python)
-- [x] Zero-dependency architecture
+- [x] Zero-dependency TypeScript core (Python core: `cryptography` only)
 - [x] 15 security modules with 874 tests
 - [x] AI assistant rules for 11+ platforms
 - [x] AES-256-GCM encryption
