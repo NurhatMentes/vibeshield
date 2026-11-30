@@ -252,6 +252,14 @@ def test_encryption_failure_is_a_masked_500_and_never_forwards_plaintext(make):
     assert harness.calls == 0
 
 
+def test_lone_surrogate_in_a_rewritten_body_is_a_400_not_a_500(make):
+    harness = make()
+    status, data = post_json(harness, b'{"a": "\\ud800", "$where": 1}')
+    assert status == 400
+    assert data["errors"] == [{"source": "body", "field": "", "message": "Request body must be valid JSON"}]
+    assert harness.calls == 0
+
+
 def test_duplicate_keys_are_collapsed_before_forwarding(make):
     harness = make()
     status, data = post_json(harness, b'{"role": "admin", "role": "user"}')
