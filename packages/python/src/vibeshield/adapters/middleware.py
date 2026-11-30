@@ -208,7 +208,14 @@ def _asgi_host(scope, request_headers: Mapping[str, str]) -> str:
 def _asgi_full_path(scope, path: str) -> str:
     """Uygulamanın bağlandığı önek (`root_path`) anahtarın parçasıdır: iki önek aynı girdiyi paylaşamaz."""
     root_path = scope.get("root_path") or ""
-    return f"{root_path}{path}" if isinstance(root_path, str) else path
+    if not isinstance(root_path, str) or not root_path:
+        return path
+    # Güncel ASGI sunucuları (uvicorn, Starlette Mount) `path` içinde öneki zaten taşır; eski
+    # davranışta `path` önekten sonrasını verir. Önek iki kez eklenmemelidir.
+    prefix = root_path.rstrip("/")
+    if path == prefix or path.startswith(prefix + "/"):
+        return path
+    return f"{prefix}{path}"
 
 
 class _AsgiResponder:
