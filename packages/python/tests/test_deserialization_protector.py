@@ -78,16 +78,16 @@ class TestDeserializationProtector:
         assert result == {"a": 1}
 
     def test_safe_json_parse_constructor_sanitized(self):
-        """Should remove the constructor key from JSON objects."""
+        """`constructor` is an ordinary data key and is preserved (it used to be dropped silently, A28a)."""
         payload = '{"a": 1, "constructor": {"polluted": true}}'
         result = safe_json_parse(payload)
-        assert result == {"a": 1}
+        assert result == {"a": 1, "constructor": {"polluted": True}}
 
     def test_safe_json_parse_prototype_sanitized(self):
-        """Should remove the prototype key from JSON objects."""
+        """`prototype` is an ordinary data key and is preserved (it used to be dropped silently, A28a)."""
         payload = '{"a": 1, "prototype": {"polluted": true}}'
         result = safe_json_parse(payload)
-        assert result == {"a": 1}
+        assert result == {"a": 1, "prototype": {"polluted": True}}
 
     def test_safe_json_parse_nested_key_sanitized(self):
         """Should recursively remove forbidden keys from nested JSON objects."""
@@ -99,7 +99,7 @@ class TestDeserializationProtector:
         """Should recursively remove forbidden keys from JSON objects nested inside lists."""
         payload = '[{"__proto__": "danger", "safe": 1}, {"prototype": "danger", "safe": 2}]'
         result = safe_json_parse(payload)
-        assert result == [{"safe": 1}, {"safe": 2}]
+        assert result == [{"safe": 1}, {"prototype": "danger", "safe": 2}]
 
     def test_safe_json_parse_primitive_values(self):
         """Should parse primitive values correctly."""
@@ -111,7 +111,8 @@ class TestDeserializationProtector:
         """Should raise VibeShieldDeserializationError for malformed JSON payloads."""
         with pytest.raises(VibeShieldDeserializationError) as exc_info:
             safe_json_parse('{"invalid": json}')
-        assert "Malformed JSON payload:" in str(exc_info.value)
+        # The parser's own message (which quotes the input position) is no longer appended.
+        assert str(exc_info.value) == "[VibeShield] Deserialization Protection: Malformed JSON payload."
 
     # ── enforce_safe_json Middleware Tests ────────────────────────────────────
 
@@ -124,8 +125,9 @@ class TestDeserializationProtector:
         assert enforce_safe_json("   ") == {}
 
     def test_enforce_safe_json_none(self):
-        """Should return empty dict when request body is None."""
-        assert enforce_safe_json(None) == {}
+        """None is not a body: only str / bytes / bytearray are accepted (it used to return {})."""
+        with pytest.raises(VibeShieldDeserializationError):
+            enforce_safe_json(None)
 
     def test_enforce_safe_json_valid_body(self):
         """Should successfully parse a valid request body using middleware."""
