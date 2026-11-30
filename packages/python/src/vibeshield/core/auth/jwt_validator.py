@@ -1,193 +1,203 @@
 """
 VibeShield JWT Secret Key Validator (Python)
 
-Detects weak, hardcoded, or insecure JWT secret keys that AI code generators
-commonly produce. This module performs validation only — it does NOT encode
-or decode JWT tokens.
+Judges whether an HMAC signing secret is usable: long enough for HS256 and not
+guessable. It accepts essentially every cryptographically random secret of adequate
+length (base64, base64url, hex, UUIDs, raw bytes) and rejects defaults, placeholders,
+keyboard walks, sequences and low-diversity values.
 
-Zero external dependencies.
+It is a heuristic: it cannot prove that a secret is random. A long passphrase made of
+words this module does not know passes. Generate secrets with a CSPRNG.
+
+The secret, or any part of it, is never placed in a message. This module performs
+validation only; it does NOT encode or decode JWT tokens.
+
+Zero external dependencies. All checks are linear in the input length.
 """
 
-import math
-import re
-from typing import Optional
+from types import MappingProxyType
+from typing import Any, List, Optional, Sequence, Tuple
 
-# Well-known weak secrets that AI models frequently hardcode.
-# All comparisons are case-insensitive.
-HARDCODED_PATTERNS: list[str] = [
-    "secret",
-    "password",
-    "123456",
-    "1234567890",
-    "qwerty",
-    "admin",
-    "root",
-    "jwt_secret",
-    "jwt_key",
-    "token_secret",
-    "auth_secret",
-    "mysecret",
-    "my_secret",
-    "my-secret",
-    "supersecret",
-    "super_secret",
-    "changeme",
-    "change_me",
-    "test",
-    "testing",
-    "default",
-    "example",
-    "placeholder",
-    "your_secret_here",
-    "your-secret-here",
-    "replace_me",
-    "todo",
-    "fixme",
-    "key",
-    "apikey",
-    "api_key",
-]
+from .common_passwords import COMMON_PASSWORDS
+from .secret_heuristics import (
+    ascii_lower,
+    build_word_lookup,
+    estimate_strength_bits,
+    find_sequence_runs,
+    from_code_points,
+    repeats_short_unit,
+    symbol_statistics,
+    to_code_points,
+    word_coverage,
+)
 
-# Minimum acceptable secret length.
-MIN_SECRET_LENGTH = 10
+# HS256 needs a key of at least 256 bits (RFC 7518, section 3.2).
+JWT_MIN_SECRET_BYTES = 32
+# Longer inputs are rejected unread so every check stays cheap.
+JWT_MAX_SECRET_LENGTH = 4096
 
-# Minimum recommended secret length for strong security.
-RECOMMENDED_SECRET_LENGTH = 32
+_MIN_DISTINCT_SYMBOLS = 10
+_MIN_RUN_LENGTH = 8
+_MIN_RESIDUE_AFTER_DEFAULT_WORDS = 16
+_MIN_ERROR_FREE_BITS = 128
+_RECOMMENDED_BITS = 256
 
-
-def calculate_shannon_entropy(secret: str) -> float:
-    """Calculates Shannon entropy (bits per character) for a given string."""
-    if not secret:
-        return 0.0
-    
-    frequency: dict[str, int] = {}
-    for char in secret:
-        frequency[char] = frequency.get(char, 0) + 1
-    
-    entropy = 0.0
-    length = len(secret)
-    
-    for count in frequency.values():
-        probability = count / length
-        entropy -= probability * math.log2(probability)
-    
-    return entropy
+JWT_SECRET_MESSAGES = MappingProxyType({
+    "undefined": "JWT secret is undefined. Provide a secret via environment variable.",
+    "unsupported_type": "JWT secret must be a string or a byte array.",
+    "empty": "JWT secret is empty or contains only whitespace.",
+    "too_long": "JWT secret exceeds the maximum supported length of 4096 characters.",
+    "too_short": "JWT secret is too short. HS256 requires at least 32 bytes (256 bits) of key material.",
+    "default_value": (
+        "JWT secret is built from a well-known default or placeholder value. "
+        "Use a cryptographically random secret."
+    ),
+    "common_words": "JWT secret is mostly made of common words or passwords.",
+    "low_diversity": "JWT secret has too little character diversity.",
+    "repeated_unit": "JWT secret repeats a short unit.",
+    "sequence": "JWT secret contains a keyboard walk or a long sequential run.",
+    "low_strength": "JWT secret has an estimated strength below 128 bits.",
+    "below_recommended": (
+        "JWT secret has an estimated strength below 256 bits. "
+        "Prefer 32 or more random bytes, e.g. openssl rand -base64 48."
+    ),
+})
 
 
+def _by_length_descending(words: Sequence[str]) -> Tuple[str, ...]:
+    # Uzun kelimeler önce silinir; aksi halde "secret", "supersecret"i parçalar.
+    return tuple(sorted(words, key=lambda word: (-len(word), word)))
 
-def validate_jwt_secret(secret: Optional[str]) -> dict:
+
+# Defaults and placeholders that tutorials, libraries and AI code generators hardcode.
+# Compared after normalisation (ASCII lower case, separators removed), by containment.
+DEFAULT_SECRET_WORDS: Tuple[str, ...] = _by_length_descending([
+    "secret", "password", "passwd", "passphrase", "qwerty", "admin", "root",
+    "jwtsecret", "jwtkey", "tokensecret", "authsecret", "mysecret", "mysecretkey", "secretkey", "supersecret",
+    "topsecret", "notasecret", "changeme", "changeit", "changethis", "test", "testing", "default", "example",
+    "placeholder", "yoursecrethere", "yoursecretkey", "your256bitsecret", "replaceme", "replacethis", "todo",
+    "fixme", "apikey", "keyboardcat", "letmein", "welcome", "sample", "demo", "dummy", "insecure", "temp",
+    "foobar", "hunter2", "iloveyou", "lorem", "ipsum", "donotuse", "shhh", "whatever", "donttell",
+])
+
+# Glue words that add nothing once a default word is present. Only removed in that case.
+FILLER_WORDS: Tuple[str, ...] = _by_length_descending([
+    "jwt", "json", "web", "token", "tokens", "key", "keys", "my", "your", "our", "the", "this", "that", "is",
+    "it", "for", "and", "of", "to", "in", "on", "very", "long", "strong", "secure", "security", "random",
+    "string", "should", "must", "be", "at", "least", "bits", "bit", "bytes", "byte", "chars", "characters",
+    "char", "app", "application", "api", "prod", "production", "dev", "development", "staging", "local", "env",
+    "hs256", "hs384", "hs512", "hmac", "sha256", "signing", "sign", "signature", "auth", "authentication",
+    "please", "here", "value", "private", "public", "super", "ultra", "mega", "top", "new", "old", "use",
+    "used", "not", "do", "dont", "change", "me", "replace", "with", "real", "one", "generate", "generated",
+    "ever", "never", "guess", "nobody", "will", "can", "you", "project", "company", "server", "backend", "node",
+    "express", "django", "flask", "fastapi", "nextjs", "service", "user", "users", "session", "access",
+    "refresh", "encryption", "encrypt", "hash", "salt", "pepper", "code", "pass", "phrase", "word", "safe",
+    "unique", "enough", "hard", "impossible", "complex", "before", "deploy", "deployment", "later", "now",
+])
+
+_COMMON_WORD_LOOKUP = build_word_lookup(COMMON_PASSWORDS)
+
+_ASCII_WHITESPACE = frozenset({0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20})
+_WORD_REMOVED = " "
+
+
+def _remove_words(text: str, words: Sequence[str]) -> str:
+    for word in words:
+        if word in text:
+            text = text.replace(word, _WORD_REMOVED)
+    return text
+
+
+def _is_built_from_default_value(lower_code_points: Sequence[int]) -> bool:
+    """True when what is left after removing default words, glue words, digits and separators is too short."""
+    # Ayırıcılar (ASCII noktalama, boşluk, kontrol) atılır; harf, rakam ve ASCII dışı kalır.
+    compact = from_code_points(
+        [cp for cp in lower_code_points if cp > 0x7F or 0x61 <= cp <= 0x7A or 0x30 <= cp <= 0x39]
+    )
+    without_defaults = _remove_words(compact, DEFAULT_SECRET_WORDS)
+    if without_defaults == compact:
+        return False
+    without_fillers = _remove_words(without_defaults, FILLER_WORDS)
+    residue = sum(1 for ch in without_fillers if ch != _WORD_REMOVED and not ("0" <= ch <= "9"))
+    return residue < _MIN_RESIDUE_AFTER_DEFAULT_WORDS
+
+
+def _failure(message: str) -> dict:
+    return {"valid": False, "errors": [message], "warnings": [], "estimated_bits": 0}
+
+
+def _read_secret(secret: Any) -> Optional[Tuple[List[int], int, bool]]:
+    """Returns (symbols, byte length, is binary), or None for an over-long secret."""
+    if isinstance(secret, str):
+        if len(secret) > JWT_MAX_SECRET_LENGTH:
+            return None
+        # surrogatepass: eşleşmemiş vekil kod noktası hata fırlatmasın (JS de 3 bayt sayar).
+        return to_code_points(secret), len(secret.encode("utf-8", "surrogatepass")), False
+    if len(secret) > JWT_MAX_SECRET_LENGTH:
+        return None
+    code_points = list(bytes(secret))
+    return code_points, len(code_points), any(byte < 0x20 or byte > 0x7E for byte in code_points)
+
+
+def validate_jwt_secret(secret: Any) -> dict:
     """
-    Validates a JWT secret key for common security vulnerabilities.
+    Validates a JWT HMAC secret.
 
-    Checks for:
-    - Missing or empty secrets
-    - Known hardcoded/placeholder values
-    - Insufficient length
-    - Low character diversity (repeating chars, all-numeric, all-lowercase)
-    - Low Shannon entropy
-
-    Args:
-        secret: The JWT secret string to validate (may be None).
+    Rules (identical in the TypeScript implementation, pinned by ``test-vectors/jwt-secret.json``):
+    - ``str`` or bytes (``bytes`` / ``bytearray`` / ``memoryview``); any other type is a validation error,
+      never an exception
+    - at most 4096 characters; at least 32 bytes (UTF-8) of key material
+    - not built from a known default or placeholder value, not mostly made of common passwords
+    - at least 10 distinct symbols, no symbol making up more than half, no repeated unit
+    - no keyboard walk or ascending/descending run of 8 or more
+    - estimated strength of at least 128 bits (a warning below 256)
 
     Returns:
-        dict with keys: "valid" (bool), "errors" (list[str]), "warnings" (list[str])
+        dict with keys ``valid`` (bool), ``errors`` (list[str]), ``warnings`` (list[str]) and
+        ``estimated_bits`` (int: length x log2(character pool), an upper bound that does not
+        measure guessability). Messages never contain the secret.
     """
-    errors: list[str] = []
-    warnings: list[str] = []
-
-    # ── 1. None / Empty Check ──────────────────────────────────────────
     if secret is None:
-        errors.append("JWT secret is undefined. Provide a secret via environment variable.")
-        return {"valid": False, "errors": errors, "warnings": warnings}
+        return _failure(JWT_SECRET_MESSAGES["undefined"])
+    if not isinstance(secret, (str, bytes, bytearray, memoryview)):
+        return _failure(JWT_SECRET_MESSAGES["unsupported_type"])
 
-    trimmed = secret.strip()
-    if len(trimmed) == 0:
-        errors.append("JWT secret is empty or contains only whitespace.")
-        return {"valid": False, "errors": errors, "warnings": warnings}
+    read = _read_secret(secret)
+    if read is None:
+        return _failure(JWT_SECRET_MESSAGES["too_long"])
+    code_points, byte_length, binary = read
 
-    without_padding = trimmed.rstrip('=')
+    if all(cp in _ASCII_WHITESPACE for cp in code_points):
+        return _failure(JWT_SECRET_MESSAGES["empty"])
 
-    # ── 2. Hardcoded Pattern Detection ─────────────────────────────────
-    lower = trimmed.lower()
-    for pattern in HARDCODED_PATTERNS:
-        if lower == pattern:
-            errors.append(
-                f'JWT secret matches a well-known weak value: "{pattern}". '
-                f"Use a cryptographically random secret."
-            )
-            break
+    errors: List[str] = []
+    warnings: List[str] = []
+    estimated_bits = byte_length * 8 if binary else estimate_strength_bits(code_points)
+    lower = ascii_lower(code_points)
 
-    # ── 3. Length Check ────────────────────────────────────────────────
-    if len(trimmed) < MIN_SECRET_LENGTH:
-        errors.append(
-            f"JWT secret is too short ({len(trimmed)} chars). "
-            f"Minimum required: {MIN_SECRET_LENGTH} characters."
-        )
-    elif len(trimmed) < RECOMMENDED_SECRET_LENGTH:
-        warnings.append(
-            f"JWT secret is {len(trimmed)} chars. "
-            f"Recommended: {RECOMMENDED_SECRET_LENGTH}+ characters for production use."
-        )
+    if byte_length < JWT_MIN_SECRET_BYTES:
+        errors.append(JWT_SECRET_MESSAGES["too_short"])
+    if _is_built_from_default_value(lower):
+        errors.append(JWT_SECRET_MESSAGES["default_value"])
+    # Sık kullanılan parolaların art arda dizilmesi ("dragonmonkeyfootball...") uzun ama tahmin edilebilirdir.
+    if word_coverage(from_code_points(lower), _COMMON_WORD_LOOKUP) * 2 >= len(lower):
+        errors.append(JWT_SECRET_MESSAGES["common_words"])
 
-    # ── 4. Repeating Character / Pattern Check & Sequential Patterns ───
-    # Repetitive characters (aaa, 111)
-    if re.search(r'(.)\1{2,}', without_padding):
-        errors.append('Contains repetitive characters')
+    distinct, max_count = symbol_statistics(code_points)
+    if distinct < _MIN_DISTINCT_SYMBOLS or max_count * 2 > len(code_points):
+        errors.append(JWT_SECRET_MESSAGES["low_diversity"])
+    if repeats_short_unit(code_points):
+        errors.append(JWT_SECRET_MESSAGES["repeated_unit"])
 
-    # Repeated patterns (abcabc, 123123)
-    if re.search(r'(.+)\1+', without_padding):
-        errors.append('Contains repeated patterns')
+    runs = find_sequence_runs(
+        lower, {"alphabet": _MIN_RUN_LENGTH, "digits": _MIN_RUN_LENGTH, "keyboard": _MIN_RUN_LENGTH}
+    )
+    if runs:
+        errors.append(JWT_SECRET_MESSAGES["sequence"])
 
-    # Sequential patterns (abc, 123, qwerty)
-    sequential_patterns = [
-        r'abc|bcd|cde|def|efg|fgh|ghi|hij|ijk|jkl|klm|lmn|mno|nop|opq|pqr|qrs|rst|stu|tuv|uvw|vwx|wxy|xyz',
-        r'012|123|234|345|456|567|678|789|890',
-        r'qwerty|asdfgh|zxcvbn|qazwsx',
-    ]
+    if estimated_bits < _MIN_ERROR_FREE_BITS:
+        errors.append(JWT_SECRET_MESSAGES["low_strength"])
+    elif estimated_bits < _RECOMMENDED_BITS:
+        warnings.append(JWT_SECRET_MESSAGES["below_recommended"])
 
-    for pattern in sequential_patterns:
-        if re.search(pattern, without_padding, re.IGNORECASE):
-            errors.append('Contains sequential patterns')
-            break
-
-    # ── 5. Character Class Diversity ───────────────────────────────────
-    has_upper = bool(re.search(r"[A-Z]", trimmed))
-    has_lower = bool(re.search(r"[a-z]", trimmed))
-    has_digit = bool(re.search(r"\d", trimmed))
-    has_special = bool(re.search(r"[^A-Za-z0-9]", trimmed))
-
-    # All-numeric
-    if re.fullmatch(r"\d+", trimmed):
-        errors.append("JWT secret contains only digits. Use a mix of letters, numbers, and symbols.")
-
-    # All same-case letters
-    if re.fullmatch(r"[a-z]+", trimmed) and len(trimmed) >= MIN_SECRET_LENGTH:
-        warnings.append(
-            "JWT secret contains only lowercase letters. "
-            "Consider adding uppercase, digits, and symbols."
-        )
-    if re.fullmatch(r"[A-Z]+", trimmed) and len(trimmed) >= MIN_SECRET_LENGTH:
-        warnings.append(
-            "JWT secret contains only uppercase letters. "
-            "Consider adding lowercase, digits, and symbols."
-        )
-
-    # ── 6. Shannon Entropy Check ───────────────────────────────────────
-    entropy = calculate_shannon_entropy(without_padding)
-    if entropy < 3.5:
-        errors.append("Low entropy detected")
-        warnings.append(f"Low entropy detected (Shannon entropy: {entropy:.2f})")
-
-    # ── 7. Complexity recommendation ───────────────────────────────────
-    class_count = sum([has_upper, has_lower, has_digit, has_special])
-    if class_count < 3 and len(trimmed) >= MIN_SECRET_LENGTH and len(errors) == 0:
-        warnings.append(
-            "JWT secret uses fewer than 3 character classes. "
-            "Mix uppercase, lowercase, digits, and symbols."
-        )
-
-    return {
-        "valid": len(errors) == 0,
-        "errors": errors,
-        "warnings": warnings,
-    }
+    return {"valid": not errors, "errors": errors, "warnings": warnings, "estimated_bits": estimated_bits}
