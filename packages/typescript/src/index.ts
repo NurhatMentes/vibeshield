@@ -2,7 +2,8 @@ export { vibeShield } from './adapters/next/wrapper.js';
 export { sanitize, sanitizeString, sanitizeUrl, escapeHtml, stripHtmlTags, VibeShieldSanitizationError, DEFAULT_SKIP_FIELDS } from './core/sanitization/sanitizer.js';
 export { VibeShieldCache, globalCache } from './core/cache/cache.js';
 export { handleError } from './core/errors/errorHandler.js';
-export { vibeFetch } from './core/network/fetch.js';
+export { vibeFetch, VibeShieldFetchError } from './core/network/fetch.js';
+export { BudgetTracker, createBudgetTracker, globalBudgetTracker, VibeShieldBudgetError } from './core/ai/budget.js';
 export { sanitizeStackTrace } from './core/errors/stack-sanitizer.js';
 export { validateJwtSecret } from './core/auth/jwt-validator.js';
 export { enforceJwtSecurity } from './core/auth/jwt-security.js';
@@ -10,11 +11,20 @@ export { validateCorsConfig } from './core/network/cors-validator.js';
 export { enforceCorsPolicy } from './core/network/cors-security.js';
 export { detectRcePatterns } from './core/scanners/rce-detector.js';
 export { validateUrl } from './core/network/ssrf-protector.js';
-export { enforceSafeUrl, VibeShieldSSRFError } from './core/network/ssrf-security.js';
-export { sanitizeShellInput, validateSafeCommand, VibeShieldCommandInjectionError } from './core/exec/command-sanitizer.js';
-export { safeExec } from './core/exec/safe-exec.js';
+export { enforceSafeUrl, resolveAndValidateUrl, VibeShieldSSRFError } from './core/network/ssrf-security.js';
+export {
+  sanitizeShellInput,
+  validateSafeCommand,
+  DEFAULT_COMMAND_POLICIES,
+  VibeShieldCommandInjectionError,
+  VibeShieldCommandPolicyError
+} from './core/exec/command-sanitizer.js';
+export type { ArgumentKind, CommandPolicy, CommandPolicyMap, DefaultFlag, FlagWithValue, PatternSpec } from './core/exec/command-sanitizer.js';
+export { safeExec, VibeShieldExecLimitError, VibeShieldExecStartError } from './core/exec/safe-exec.js';
+export type { ExecResult, ExecStartErrorCode, SafeExecOptions } from './core/exec/safe-exec.js';
 export * from './types/index.js';
 export { safeJsonParse, detectUnsafeDeserialization, VibeShieldDeserializationError } from './core/exec/deserialization-protector.js';
+export type { SafeJsonOptions } from './core/exec/deserialization-protector.js';
 export { enforceSafeJson } from './core/exec/safe-parser.js';
 export { validateSchema, assertValidSchema, VibeShieldSchemaError } from './core/validation/schema-validator.js';
 export { validateRequest } from './adapters/http/request-validator.js';

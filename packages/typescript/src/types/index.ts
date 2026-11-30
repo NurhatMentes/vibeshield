@@ -1,4 +1,5 @@
 import type { FieldSchema, FieldType, SchemaDefinition } from '../core/validation/schema-validator.js';
+import type { VibeShieldCache } from '../core/cache/cache.js';
 
 export interface SecurityOptions {
   /**
@@ -50,27 +51,62 @@ export interface SecurityOptions {
 
 export interface CacheOptions {
   /**
-   * Enable in-memory caching for GET requests.
+   * Enable in-memory caching of `GET` responses. Only complete `200` responses without `Set-Cookie`,
+   * without `Cache-Control: no-store | private | no-cache`, without `Vary: *` and other than
+   * `text/event-stream` are stored. Requests with a body, `Range` or a conditional header
+   * (`If-None-Match`, `If-Modified-Since`, ...) bypass the cache.
    * @default false
    */
   enabled?: boolean;
 
   /**
-   * Time-To-Live in seconds for cached responses. Max limit is 60 seconds.
+   * Time-To-Live in seconds for cached responses. Must be a positive number of at most one year (31536000).
    * @default 60
    */
   ttl?: number;
 
   /**
-   * Maximum number of items in the in-memory cache. Max limit is 500 records.
+   * Maximum number of entries; the least recently used entry is evicted. Must be a positive integer.
+   * Cannot be combined with `store` (the store has its own limit).
    * @default 500
    */
   limit?: number;
 
   /**
-   * Custom cache key generator. Falls back to default `method:url` key.
+   * Largest response body (in bytes) that is stored. Larger and streaming bodies are passed on to
+   * the client untouched and are not cached. Must be a positive integer.
+   * @default 1048576 (1 MiB)
+   */
+  maxEntryBytes?: number;
+
+  /**
+   * How requests that carry a credential header (see `credentialHeaders`) are treated.
+   * - `false`: they are never cached and never answered from the cache.
+   * - `true`: they are cached per credential (the key includes a SHA-256 digest of the header values).
+   * @default false
+   */
+  varyByCredentials?: boolean;
+
+  /**
+   * Request headers that identify the caller (case-insensitive names). Replaces the default list.
+   * Any other request header that changes the response must be listed here, announced by the
+   * response through `Vary`, or be part of a custom `keyGenerator`.
+   * @default ['authorization', 'cookie', 'proxy-authorization', 'x-api-key', 'x-auth-token', 'x-csrf-token']
+   */
+  credentialHeaders?: string[];
+
+  /**
+   * Custom cache key generator. The default key is method + host + path + the query parameters sorted
+   * by name. A generator that throws or returns an empty / non-string key makes the request uncached.
+   * The credential rule (`varyByCredentials`) applies in addition to it.
    */
   keyGenerator?: (req: Request) => string;
+
+  /**
+   * The cache instance to use. By default every `vibeShield(...)` call gets its own cache; pass the
+   * same `VibeShieldCache` (for example `globalCache`) to several handlers to share entries.
+   */
+  store?: VibeShieldCache;
 }
 
 export interface ErrorOptions {
@@ -118,27 +154,124 @@ export interface LoggingOptions {
   performanceThresholdMs?: number;
 }
 
+/** A slot held by one in-flight call. Exactly one of `settle` / `release` should be called; later calls are ignored. */
+export interface BudgetReservation {
+  /** Records the tokens the call used (omit when unknown) and frees the slot. */
+  settle(tokens?: number): void;
+  /** Frees the slot and gives the request back: the call never reached the upstream service. */
+  release(): void;
+}
+
+/** The part of a budget tracker that `vibeFetch` uses. Implemented by `BudgetTracker`. */
+export interface BudgetTrackerLike {
+  acquire(options?: BudgetOptions, signal?: AbortSignal): Promise<BudgetReservation>;
+  recordUsage(tokens: number, options?: BudgetOptions): void;
+}
+
 export interface BudgetOptions {
   /**
-   * Enable the VibeBudgeter shield for external requests.
-   * @default false
+   * Enable the VibeBudgeter shield for external requests. Must be a boolean.
    */
   enabled: boolean;
 
   /**
-   * Maximum allowed external API calls per UTC day.
+   * Name of the budget. Budgets with the same name share one set of counters; give two budgets with
+   * identical limits different names to keep them apart. Without a name, the limit values are the key.
+   */
+  name?: string;
+
+  /**
+   * Maximum allowed external API calls per UTC day (non-negative integer).
    */
   maxDailyRequests?: number;
 
   /**
-   * Estimated dollar cost per LLM token.
+   * Estimated dollar cost per LLM token (finite, non-negative).
+   * Required when `dailyDollarLimit` is set.
    */
   estimatedCostPerToken?: number;
 
   /**
-   * Maximum estimated dollar amount allowed per UTC day.
+   * Maximum estimated dollar amount allowed per UTC day (finite, non-negative).
    */
   dailyDollarLimit?: number;
+
+  /**
+   * Tracker that holds the counters. Without it, `vibeFetch` uses the tracker registered for `name`,
+   * or for the limit values when no name is given.
+   */
+  tracker?: BudgetTrackerLike;
+}
+
+/** One address returned by a DNS lookup: the address text, or an object with an `address` field. */
+export type SsrfLookupAddress = string | { address: string; family?: number };
+
+export interface SsrfOptions {
+  /**
+   * Hostnames (or IP literals) that are always allowed, compared exactly after normalisation.
+   * An allowed host is neither range-checked nor resolved.
+   */
+  allowHosts?: string[];
+
+  /**
+   * Allow loopback, private, carrier-grade NAT, link-local, unique-local and site-local addresses and
+   * `localhost` / cluster-internal names. Cloud metadata endpoints stay blocked.
+   * @default false
+   */
+  allowPrivateNetworks?: boolean;
+
+  /**
+   * Allow hostnames with non-ASCII labels (Unicode, punycode or percent-encoded spelling).
+   * Set to `false` to reject every internationalized hostname.
+   * @default true
+   */
+  allowInternationalHosts?: boolean;
+
+  /**
+   * DNS resolver used by `resolveAndValidateUrl` and `vibeFetch`: returns every address of a hostname.
+   * Defaults to `dns.promises.lookup(host, { all: true })`. Ignored by the static `validateUrl`.
+   */
+  lookup?: (hostname: string) => Promise<SsrfLookupAddress[]> | SsrfLookupAddress[];
+}
+
+export interface UrlValidationResult {
+  safe: boolean;
+  /** Fixed description of the block. Never contains the submitted URL. */
+  reason?: string;
+  /** Machine-readable form of `reason`, for example `loopback` or `forbidden_protocol`. */
+  code?: string;
+}
+
+export interface ResolvedUrlValidationResult extends UrlValidationResult {
+  /** Canonical form of the URL (ASCII host, default port removed). Only set when `safe`. */
+  url?: string;
+  /** The addresses the hostname resolved to at check time. Empty for an allow-listed host. */
+  addresses?: string[];
+}
+
+/** Third argument of `vibeFetch`. Unknown keys throw. */
+export interface VibeFetchOptions {
+  budget?: BudgetOptions;
+
+  /**
+   * SSRF policy for the request and every redirect hop. The check is on by default;
+   * `false` turns it off explicitly.
+   */
+  ssrf?: false | SsrfOptions;
+
+  /**
+   * Milliseconds allowed until the final response headers arrive (DNS, redirects and budget
+   * accounting included). Reading the returned body is not covered; pass your own `signal` for that.
+   * @default 30000
+   */
+  timeoutMs?: number;
+
+  /**
+   * Request headers that may follow a redirect to another origin. By default only `accept`,
+   * `accept-language`, `accept-encoding`, `user-agent` (and `content-type` when the body is sent again)
+   * cross origins; every other header, including API-key headers, is dropped.
+   */
+  forwardHeadersOnRedirect?: string[];
 }
 
 export interface VibeShieldOptions {
