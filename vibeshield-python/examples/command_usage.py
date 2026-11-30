@@ -10,10 +10,10 @@ import os
 import sys
 import platform
 
-# Allow importing from src/
+# Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src import (
+from vibeshield import (
     sanitize_shell_input,
     validate_safe_command,
     safe_exec,

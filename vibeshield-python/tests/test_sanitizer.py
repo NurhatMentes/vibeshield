@@ -1,4 +1,4 @@
-from src.sanitizer import sanitize
+from vibeshield.sanitizer import sanitize
 
 def test_sanitize_strings_basic():
     assert sanitize("hello") == "hello"

@@ -10,10 +10,10 @@ Run with: python examples/ssrf_usage.py
 import os
 import sys
 
-# Allow importing from src/
+# Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src import validate_url, enforce_safe_url, VibeShieldSSRFError
+from vibeshield import validate_url, enforce_safe_url, VibeShieldSSRFError
 
 print("=============================================================")
 print("[SECURE] VIBESHIELD SSRF URL VALIDATION DEMO")

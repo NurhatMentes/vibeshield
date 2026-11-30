@@ -5,8 +5,8 @@ Comprehensive tests for SSRF URL validation, host parsing bypasses, and middlewa
 """
 
 import pytest
-from src.ssrf_protector import parse_ipv4, validate_url
-from src.middleware.ssrf_security import enforce_safe_url, VibeShieldSSRFError
+from vibeshield.ssrf_protector import parse_ipv4, validate_url
+from vibeshield.middleware.ssrf_security import enforce_safe_url, VibeShieldSSRFError
 
 
 class TestSsrfProtector:

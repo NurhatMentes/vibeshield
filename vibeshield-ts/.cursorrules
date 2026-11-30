@@ -10,7 +10,7 @@ Whenever generating or editing a Next.js App Router API Route file (`route.ts` o
 
 ```typescript
 import { NextResponse } from 'next/server';
-import { vibeShield } from 'vibeshield-core'; // or relative path if local
+import { vibeShield } from '@vibeshield/core'; // or relative path if local
 
 export const GET = vibeShield(async (req, context) => {
   // 1. Request queries (req.url, req.nextUrl.searchParams) are auto-sanitized.

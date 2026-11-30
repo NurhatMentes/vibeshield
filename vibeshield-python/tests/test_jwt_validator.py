@@ -6,8 +6,8 @@ Mirrors the TypeScript test suite for full parity.
 
 import re
 import pytest
-from src.jwt_validator import validate_jwt_secret
-from src.jwt_security import enforce_jwt_security
+from vibeshield.jwt_validator import validate_jwt_secret
+from vibeshield.jwt_security import enforce_jwt_security
 
 
 # ==========================================
