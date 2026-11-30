@@ -1,7 +1,10 @@
 import type { BudgetOptions, BudgetReservation, BudgetTrackerLike } from '../../types/index.js';
 
 const BUDGET_EXCEEDED_MESSAGE = '[VIBESHIELD BUDGET EXCEEDED] External API calls blocked to prevent unexpected cloud bills.';
-const BUDGET_OPTION_KEYS: ReadonlySet<string> = new Set(['enabled', 'maxDailyRequests', 'estimatedCostPerToken', 'dailyDollarLimit', 'tracker']);
+const BUDGET_OPTION_KEYS: ReadonlySet<string> = new Set(['enabled', 'name', 'maxDailyRequests', 'estimatedCostPerToken', 'dailyDollarLimit', 'tracker']);
+/** Most distinct budgets (by `name` or by limit values) the implicit registry holds. */
+export const MAX_IMPLICIT_BUDGETS = 1024;
+const MAX_BUDGET_NAME_LENGTH = 200;
 
 /** Thrown when a daily request or dollar limit is reached. */
 export class VibeShieldBudgetError extends Error {
@@ -27,8 +30,9 @@ function isUsableNumber(value: unknown): value is number {
  * Validates budget options. Called on every use, so a wrong value is reported instead of silently
  * turning the limit off.
  *
- * @throws {TypeError} For a non-object, an unknown key, a non-boolean `enabled`, a negative / NaN / infinite
- * number, a non-integer `maxDailyRequests`, or `dailyDollarLimit` without `estimatedCostPerToken`.
+ * @throws {TypeError} For a non-object, an unknown key, a non-boolean `enabled`, an empty or over-long `name`,
+ * a negative / NaN / infinite number, a non-integer `maxDailyRequests`, or `dailyDollarLimit` without
+ * `estimatedCostPerToken`.
  */
 export function validateBudgetOptions(options: BudgetOptions): BudgetOptions {
   if (typeof options !== 'object' || options === null || Array.isArray(options)) {
@@ -38,6 +42,9 @@ export function validateBudgetOptions(options: BudgetOptions): BudgetOptions {
     if (!BUDGET_OPTION_KEYS.has(key)) throw new TypeError(`[VibeShield] Unknown budget option: ${key}`);
   }
   if (typeof options.enabled !== 'boolean') throw new TypeError('[VibeShield] budget.enabled must be a boolean');
+  if (options.name !== undefined && (typeof options.name !== 'string' || options.name === '' || options.name.length > MAX_BUDGET_NAME_LENGTH)) {
+    throw new TypeError(`[VibeShield] budget.name must be a non-empty string of at most ${MAX_BUDGET_NAME_LENGTH} characters`);
+  }
   if (options.maxDailyRequests !== undefined && !(isUsableNumber(options.maxDailyRequests) && Number.isInteger(options.maxDailyRequests))) {
     throw new TypeError('[VibeShield] budget.maxDailyRequests must be a non-negative integer');
   }
@@ -59,7 +66,10 @@ export function validateBudgetOptions(options: BudgetOptions): BudgetOptions {
 
 function sumUsable(...values: unknown[]): number | null {
   const usable = values.filter(isUsableNumber);
-  return usable.length === 0 ? null : usable.reduce((total, value) => total + value, 0);
+  if (usable.length === 0) return null;
+  const total = usable.reduce((sum, value) => sum + value, 0);
+  // İki büyük değerin toplamı Infinity olabilir.
+  return Number.isFinite(total) ? total : null;
 }
 
 /**
@@ -103,9 +113,12 @@ export class BudgetTracker implements BudgetTrackerLike {
   private currentCost = 0;
   private currentDay: string;
   private warnedDay: string | null = null;
-  /** Reserved cost of every call that is still in flight. */
-  private readonly pending = new Map<symbol, number>();
-  /** Highest cost one call has produced so far; undefined until the first call has settled. */
+  /** Calls that are still in flight. Each one is reserved at `costEstimate`. */
+  private readonly pending = new Set<symbol>();
+  /**
+   * Highest cost one call has really produced today (never above the limit); undefined until a call
+   * with known, non-zero usage has settled. A call with unknown usage never sets or lowers it.
+   */
   private costEstimate: number | undefined;
   private readonly waiters = new Set<() => void>();
 
@@ -130,7 +143,22 @@ export class BudgetTracker implements BudgetTrackerLike {
       this.requests = 0;
       this.currentCost = 0;
       this.currentDay = today;
+      // Dünün en pahalı çağrısı bugünü sonsuza dek tek sıraya sokmasın.
+      this.costEstimate = undefined;
     }
+  }
+
+  /** Adds a known cost to today's spend and raises the per-call estimate. */
+  private addCost(cost: number, limit: number | undefined): void {
+    this.currentCost += cost;
+    if (cost > 0) this.costEstimate = Math.max(this.costEstimate ?? 0, limit === undefined ? cost : Math.min(cost, limit));
+  }
+
+  /** Cost of `tokens`, or null when the value is unusable or no price is configured. */
+  private static costOf(tokens: unknown, options: BudgetOptions): number | null {
+    if (!isUsableNumber(tokens) || options.estimatedCostPerToken === undefined) return null;
+    const cost = tokens * options.estimatedCostPerToken;
+    return Number.isFinite(cost) ? cost : null;
   }
 
   private resolveOptions(options?: BudgetOptions): BudgetOptions {
@@ -146,12 +174,6 @@ export class BudgetTracker implements BudgetTrackerLike {
       console.warn(`\n⚠️ ${BUDGET_EXCEEDED_MESSAGE}\n`);
     }
     return new VibeShieldBudgetError();
-  }
-
-  private reservedCost(): number {
-    let total = 0;
-    for (const amount of this.pending.values()) total += amount;
-    return total;
   }
 
   private wakeWaiters(): void {
@@ -197,9 +219,11 @@ export class BudgetTracker implements BudgetTrackerLike {
   /**
    * Reserves a slot for one upstream call and resolves once the call may start.
    *
-   * With a dollar limit, the cost of calls that are still in flight is reserved at the highest
-   * per-call cost seen so far; until one call has settled, calls run one at a time. A call therefore
-   * waits (instead of being let through) while the calls in flight could still use up the budget.
+   * With a dollar limit, every call in flight is reserved at the highest per-call cost seen today.
+   * Until a call with known usage has settled, calls run one at a time: a call whose usage is unknown
+   * (an error response, a stream, a body without usage) does not open the gate. A call therefore waits
+   * (instead of being let through) while the calls in flight could still use up the budget, so at most
+   * `ceil(remaining / highest cost seen)` calls are in flight.
    * Always finish with `reservation.settle(tokens)` or `reservation.release()`.
    *
    * @throws {VibeShieldBudgetError} When a limit is reached.
@@ -213,7 +237,10 @@ export class BudgetTracker implements BudgetTrackerLike {
       const limit = resolved.dailyDollarLimit;
       if (limit !== undefined) {
         if (this.currentCost >= limit) throw this.exceeded();
-        const mustWait = this.pending.size > 0 && (this.costEstimate === undefined || this.currentCost + this.reservedCost() >= limit);
+        // Fiyat 0 ise limit hiçbir zaman dolmaz; bekletmenin anlamı yok.
+        const priced = (resolved.estimatedCostPerToken ?? 0) > 0;
+        const mustWait = priced && this.pending.size > 0
+          && (this.costEstimate === undefined || this.currentCost + this.pending.size * this.costEstimate >= limit);
         if (mustWait) {
           await this.waitForSettlement(signal);
           continue;
@@ -227,22 +254,18 @@ export class BudgetTracker implements BudgetTrackerLike {
     const id = Symbol('reservation');
     const day = this.currentDay;
     this.requests++;
-    this.pending.set(id, this.costEstimate ?? 0);
-    const finish = (): boolean => {
-      const open = this.pending.delete(id);
-      return open;
-    };
+    this.pending.add(id);
     return {
       settle: (tokens?: number): void => {
-        if (!finish()) return;
-        const cost = isUsableNumber(tokens) && options.estimatedCostPerToken !== undefined ? tokens * options.estimatedCostPerToken : 0;
+        if (!this.pending.delete(id)) return;
         this.resetIfNeeded();
-        this.currentCost += cost;
-        this.costEstimate = Math.max(this.costEstimate ?? 0, cost);
+        // Kullanımı bilinmeyen çağrı harcamaya da tahmine de dokunmaz.
+        const cost = BudgetTracker.costOf(tokens, options);
+        if (cost !== null) this.addCost(cost, options.dailyDollarLimit);
         this.wakeWaiters();
       },
       release: (): void => {
-        if (!finish()) return;
+        if (!this.pending.delete(id)) return;
         this.resetIfNeeded();
         if (this.currentDay === day && this.requests > 0) this.requests--;
         this.wakeWaiters();
@@ -260,10 +283,10 @@ export class BudgetTracker implements BudgetTrackerLike {
     const resolved = this.resolveOptions(options);
     if (!isUsableNumber(tokens)) throw new TypeError('[VibeShield] tokens must be a finite, non-negative number');
     if (!resolved.enabled || resolved.estimatedCostPerToken === undefined) return;
+    const cost = BudgetTracker.costOf(tokens, resolved);
+    if (cost === null) throw new TypeError('[VibeShield] tokens must be a finite, non-negative number');
     this.resetIfNeeded();
-    const cost = tokens * resolved.estimatedCostPerToken;
-    this.currentCost += cost;
-    this.costEstimate = Math.max(this.costEstimate ?? 0, cost);
+    this.addCost(cost, resolved.dailyDollarLimit);
     this.wakeWaiters();
   }
 
@@ -305,21 +328,45 @@ export function createBudgetTracker(options: BudgetOptions, config: Pick<BudgetT
   return new BudgetTracker({ options, now: config.now });
 }
 
-const trackersByOptions = new WeakMap<BudgetOptions, BudgetTracker>();
+const implicitTrackers = new Map<string, BudgetTracker>();
+
+/** Registry key of a budget: its `name`, otherwise its limit values. */
+function budgetKey(options: BudgetOptions): string {
+  if (options.name !== undefined) return `name:${options.name}`;
+  return `limits:${options.maxDailyRequests ?? '-'}|${options.dailyDollarLimit ?? '-'}|${options.estimatedCostPerToken ?? '-'}`;
+}
 
 /**
- * The tracker a budget options object draws from: `options.tracker` when given, otherwise one tracker
- * per options object (by identity), so two different objects never consume each other's quota.
+ * The tracker a budget draws from: `options.tracker` when given, otherwise the tracker registered for
+ * the budget's key. The key is `options.name`, or the limit values when no name is given, so the same
+ * budget written inline in every call keeps one set of counters, budgets with different limits or names
+ * never consume each other's quota, and `name` separates budgets that have identical limits.
+ *
+ * Trackers are never evicted (an evicted tracker would silently reset a live budget).
+ *
+ * @throws {RangeError} When more than `MAX_IMPLICIT_BUDGETS` distinct budgets have been created this way.
  */
 export function trackerForOptions(options: BudgetOptions): BudgetTrackerLike {
   validateBudgetOptions(options);
   if (options.tracker !== undefined) return options.tracker;
-  let tracker = trackersByOptions.get(options);
+  const key = budgetKey(options);
+  let tracker = implicitTrackers.get(key);
   if (tracker === undefined) {
+    if (implicitTrackers.size >= MAX_IMPLICIT_BUDGETS) {
+      throw new RangeError(
+        `[VibeShield] More than ${MAX_IMPLICIT_BUDGETS} distinct budgets (by name or limit values). `
+        + 'Create trackers with createBudgetTracker() and pass them as budget.tracker instead.',
+      );
+    }
     tracker = new BudgetTracker();
-    trackersByOptions.set(options, tracker);
+    implicitTrackers.set(key, tracker);
   }
   return tracker;
+}
+
+/** Forgets every implicitly created tracker. Meant for test isolation. */
+export function resetBudgetRegistry(): void {
+  implicitTrackers.clear();
 }
 
 /**

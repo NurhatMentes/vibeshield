@@ -5,23 +5,30 @@ Guarded outbound HTTP client (``vibe_fetch``), built on the standard library onl
   opened to the address that was checked (the hostname is still used for ``Host`` and TLS), so a DNS
   answer that changes after the check cannot redirect the request.
 - Redirects are never followed automatically: each hop is validated like the first URL, at most
-  ``MAX_REDIRECTS`` are followed, and credentials are dropped when the origin changes.
-- A timeout always applies; a daily request / cost budget is enforced when configured.
+  ``MAX_REDIRECTS`` are followed, and only a short list of harmless headers crosses origins.
+- One deadline covers the whole call: every socket operation gets the time that is left, and the
+  connection is closed when the deadline passes.
+- Requests run on the library's own bounded thread pool, never on the application's default executor.
+- A daily request / cost budget is enforced when configured.
 """
 
 import asyncio
+import concurrent.futures
 import http.client
+import io
 import json
 import math
+import re
 import socket
 import ssl
+import threading
 import time
 import urllib.parse
 from collections.abc import Mapping as MappingABC
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple, Union
 
 from ..ai.budget import extract_token_usage, tracker_for_options, validate_budget_options
-from .ssrf_protector import SsrfPolicy, UrlAnalysis, analyze_url, ssrf_policy_from_mapping
+from .ssrf_protector import SsrfPolicy, UrlAnalysis, analyze_url, blocked_verdict, ssrf_policy_from_mapping
 from .ssrf_security import raise_if_blocked, resolve_analysis
 
 # Redirect hops vibe_fetch follows before giving up.
@@ -30,20 +37,48 @@ MAX_REDIRECTS = 5
 DEFAULT_TIMEOUT = 30.0
 # Largest JSON body that is parsed to look for token usage.
 MAX_USAGE_BODY_BYTES = 1024 * 1024
+# Default cap on a response body; a larger body raises VibeShieldFetchError("response_too_large").
+DEFAULT_MAX_RESPONSE_BYTES = 50 * 1024 * 1024
+# Worker threads of the library's own pool. Calls beyond this wait in the pool's queue (within their timeout).
+MAX_WORKERS = 32
 
-_FETCH_OPTION_KEYS = frozenset({"budget", "ssrf", "timeout"})
+_FETCH_OPTION_KEYS = frozenset({"budget", "ssrf", "timeout", "max_response_bytes", "forward_headers_on_redirect"})
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
-_CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
+# Request headers that may follow a redirect to another origin. Everything else is dropped.
+_CROSS_ORIGIN_HEADERS = frozenset({"accept", "accept-language", "accept-encoding", "user-agent"})
 _BODY_HEADERS = frozenset({"content-type", "content-length", "content-encoding", "content-language", "content-location"})
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", re.ASCII)
+# U+0000-U+001F ve U+007F; boşluk hariç (boşluk kodlanarak izlenir).
+_LOCATION_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _READ_CHUNK = 64 * 1024
 # İstek satırında kaçışsız bırakılabilecek karakterler; geri kalanı (ASCII dışı dahil) yüzde kodlanır.
 _TARGET_SAFE = "/?&=:@!$'()*+,;%~-._[]"
 # ssrf=False: adres ve ad engelleri uygulanmaz, sözdizimi ve şema kuralları geçerli kalır.
 _UNRESTRICTED = SsrfPolicy(unrestricted=True)
 
+_executor: Optional[concurrent.futures.ThreadPoolExecutor] = None
+_executor_lock = threading.Lock()
+_active_lock = threading.Lock()
+_active_requests = 0
+
+
+def _get_executor() -> concurrent.futures.ThreadPoolExecutor:
+    """The library's own pool: a stuck upstream can never use up the application's default executor."""
+    global _executor
+    with _executor_lock:
+        if _executor is None:
+            _executor = concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="vibeshield-fetch")
+        return _executor
+
+
+def active_request_count() -> int:
+    """Number of requests a worker thread is busy with right now."""
+    with _active_lock:
+        return _active_requests
+
 
 class VibeShieldFetchError(Exception):
-    """Raised by ``vibe_fetch`` for a timeout, a transport failure or a redirect it refuses to follow."""
+    """Raised by ``vibe_fetch`` for a timeout, a transport failure, an oversized body or a redirect it refuses to follow."""
 
     def __init__(self, code: str, message: str):
         super().__init__(f"[VibeShield] {message}")
@@ -85,53 +120,165 @@ class ResponseHeaders(MappingABC):
         return f"ResponseHeaders({self.raw!r})"
 
 
-class _PinnedHTTPConnection(http.client.HTTPConnection):
-    """Connects to a fixed, already validated address while keeping the hostname for the Host header."""
+class _Deadline:
+    """Absolute end of a call. ``remaining()`` raises once it has passed."""
 
-    def __init__(self, host: str, port: int, timeout: float, address: Optional[str]):
-        super().__init__(host, port, timeout=timeout)
-        self._address = address or host
+    def __init__(self, seconds: float):
+        self._end = time.monotonic() + seconds
+
+    def remaining(self) -> float:
+        left = self._end - time.monotonic()
+        if left <= 0:
+            raise socket.timeout("deadline exceeded")
+        return left
+
+
+class _DeadlineReader(io.RawIOBase):
+    """Raw reader that gives every ``recv`` only the time that is left, so a slow drip cannot outlive the deadline."""
+
+    def __init__(self, sock: socket.socket, deadline: _Deadline):
+        super().__init__()
+        self._sock = sock
+        self._deadline = deadline
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        self._sock.settimeout(self._deadline.remaining())
+        return self._sock.recv_into(buffer)
+
+
+class _DeadlineSocket:
+    """Socket wrapper handed to ``http.client``: reads and writes are bound to the call's deadline."""
+
+    def __init__(self, sock: socket.socket, deadline: _Deadline):
+        self._sock = sock
+        self._deadline = deadline
+
+    def makefile(self, mode: str = "rb", *args: Any, **kwargs: Any) -> io.BufferedReader:
+        return io.BufferedReader(_DeadlineReader(self._sock, self._deadline))
+
+    def sendall(self, data: Any, *args: Any) -> None:
+        self._sock.settimeout(self._deadline.remaining())
+        self._sock.sendall(data, *args)
+
+    def close(self) -> None:
+        # http.client, yanıt "Connection: close" ise gövde okunmadan önce soketi kapatır ve okumayı makefile()
+        # nesnesine bırakır. Gerçek soket, istek bitince _Exchange.abort() ile kapatılır.
+        pass
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._sock, name)
+
+
+class _Exchange:
+    """State of one request that the event loop and the worker thread share."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sock: Optional[socket.socket] = None
+        self._aborted = False
+        # True once a TCP connection exists: from then on the call counts against the budget.
+        self.connected = False
+
+    def attach(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._sock = sock
+            self.connected = True
+            aborted = self._aborted
+        if aborted:
+            self.abort()
+
+    def abort(self) -> None:
+        """Closes the connection from another thread; a blocked ``recv`` returns at once."""
+        with self._lock:
+            self._aborted = True
+            sock = self._sock
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
+class _PinnedConnectionMixin:
+    """Connects to a fixed, already validated address while keeping the hostname for Host and TLS."""
+
+    _address: str
+    _deadline: _Deadline
+    _exchange: _Exchange
+
+    def _open(self) -> socket.socket:
+        raw = socket.create_connection((self._address, self.port), self._deadline.remaining())  # type: ignore[attr-defined]
+        self._exchange.attach(raw)
+        return raw
+
+
+class _PinnedHTTPConnection(_PinnedConnectionMixin, http.client.HTTPConnection):
+    def __init__(self, host: str, port: int, address: Optional[str], deadline: _Deadline, exchange: _Exchange):
+        super().__init__(host, port, timeout=deadline.remaining())
+        self._address, self._deadline, self._exchange = address or host, deadline, exchange
 
     def connect(self) -> None:
-        self.sock = socket.create_connection((self._address, self.port), self.timeout)
+        self.sock = _DeadlineSocket(self._open(), self._deadline)  # type: ignore[assignment]
 
 
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    """Same as above for TLS: the certificate and SNI are checked against the hostname, not the address."""
+class _PinnedHTTPSConnection(_PinnedConnectionMixin, http.client.HTTPSConnection):
+    """TLS variant: the certificate and SNI are checked against the hostname, not the address."""
 
-    def __init__(self, host: str, port: int, timeout: float, address: Optional[str], context: ssl.SSLContext):
-        super().__init__(host, port, timeout=timeout, context=context)
-        self._address = address or host
-        self._tls_context = context
+    def __init__(self, host: str, port: int, address: Optional[str], deadline: _Deadline, exchange: _Exchange, context: ssl.SSLContext):
+        super().__init__(host, port, timeout=deadline.remaining(), context=context)
+        self._address, self._deadline, self._exchange, self._tls_context = address or host, deadline, exchange, context
 
     def connect(self) -> None:
-        raw = socket.create_connection((self._address, self.port), self.timeout)
+        raw = self._open()
+        raw.settimeout(self._deadline.remaining())
         try:
-            self.sock = self._tls_context.wrap_socket(raw, server_hostname=self.host)
+            secure = self._tls_context.wrap_socket(raw, server_hostname=self.host)
         except BaseException:
             raw.close()
             raise
+        self._exchange.attach(secure)
+        self.sock = _DeadlineSocket(secure, self._deadline)  # type: ignore[assignment]
 
 
-def _parse_options(options: Optional[Mapping[str, Any]], timeout: Optional[float]) -> Tuple[Optional[SsrfPolicy], Optional[Mapping[str, Any]], float]:
-    if options is None:
-        options = {}
-    if not isinstance(options, MappingABC):
-        raise TypeError("[VibeShield] vibe_fetch options must be a dict")
-    for key in options:
-        if key not in _FETCH_OPTION_KEYS:
-            raise TypeError(f"[VibeShield] Unknown vibe_fetch option: {key}")
-    if timeout is None:
-        timeout = options.get("timeout", DEFAULT_TIMEOUT)
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
-        raise TypeError("[VibeShield] vibe_fetch timeout must be a positive, finite number of seconds")
-    ssrf = options.get("ssrf")
-    # Yalnızca açıkça yazılmış False denetimi kapatır; 0, "" veya yanlış tip hata verir.
-    policy = None if ssrf is False else ssrf_policy_from_mapping(ssrf)
-    budget = options.get("budget")
-    if budget is not None:
-        validate_budget_options(budget)
-    return policy, budget, float(timeout)
+class _Plan:
+    """Validated options of one call."""
+
+    def __init__(self, options: Optional[Mapping[str, Any]], timeout: Optional[float], max_response_bytes: Optional[int]):
+        if options is None:
+            options = {}
+        if not isinstance(options, MappingABC):
+            raise TypeError("[VibeShield] vibe_fetch options must be a dict")
+        for key in options:
+            if key not in _FETCH_OPTION_KEYS:
+                raise TypeError(f"[VibeShield] Unknown vibe_fetch option: {key}")
+        if timeout is None:
+            timeout = options.get("timeout", DEFAULT_TIMEOUT)
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+            raise TypeError("[VibeShield] vibe_fetch timeout must be a positive, finite number of seconds")
+        self.timeout = float(timeout)
+        if max_response_bytes is None:
+            max_response_bytes = options.get("max_response_bytes", DEFAULT_MAX_RESPONSE_BYTES)
+        if isinstance(max_response_bytes, bool) or not isinstance(max_response_bytes, int) or max_response_bytes <= 0:
+            raise TypeError("[VibeShield] vibe_fetch max_response_bytes must be a positive integer")
+        self.max_response_bytes = max_response_bytes
+        forward = options.get("forward_headers_on_redirect", ())
+        if isinstance(forward, (str, bytes)) or not isinstance(forward, (list, tuple, set, frozenset)) or not all(
+            isinstance(name, str) and _HEADER_NAME.fullmatch(name) for name in forward
+        ):
+            raise TypeError("[VibeShield] vibe_fetch forward_headers_on_redirect must be a list of header names")
+        self.forward_headers = frozenset(name.lower() for name in forward)
+        ssrf = options.get("ssrf")
+        # Yalnızca açıkça yazılmış False denetimi kapatır; 0, "" veya yanlış tip hata verir.
+        self.policy: Optional[SsrfPolicy] = None if ssrf is False else ssrf_policy_from_mapping(ssrf)
+        self.budget = options.get("budget")
+        self.settings = validate_budget_options(self.budget) if self.budget is not None else None
 
 
 def _prepare_headers(headers: Optional[Mapping[str, str]]) -> Dict[str, str]:
@@ -146,10 +293,6 @@ def _prepare_headers(headers: Optional[Mapping[str, str]]) -> Dict[str, str]:
     return prepared
 
 
-def _without(headers: Dict[str, str], names: frozenset) -> Dict[str, str]:
-    return {name: value for name, value in headers.items() if name.lower() not in names}
-
-
 def _request_target(rest: str) -> str:
     target = rest.split("#", 1)[0]
     if not target.startswith("/"):
@@ -159,6 +302,24 @@ def _request_target(rest: str) -> str:
 
 def _origin(analysis: UrlAnalysis) -> Tuple[Optional[str], Optional[str], Optional[int]]:
     return analysis.scheme, analysis.hostname, analysis.port
+
+
+def _redirect_target(base: str, location: str) -> str:
+    """
+    Joins a ``Location`` header with the current URL the way a browser-style parser does: surrounding
+    spaces are dropped, inner spaces and non-ASCII characters are percent-encoded. Control characters and
+    backslashes are refused instead of being silently removed or rewritten.
+    """
+    location = location.strip(" ")
+    if _LOCATION_CONTROL.search(location):
+        raise_if_blocked(location, blocked_verdict("control_characters").verdict())
+    if "\\" in location:
+        raise_if_blocked(location, blocked_verdict("backslash").verdict())
+    joined = urllib.parse.urljoin(base, location)
+    return "".join(
+        char if 0x20 < ord(char) < 0x7F else "".join(f"%{byte:02X}" for byte in char.encode("utf-8", "surrogatepass"))
+        for char in joined
+    )
 
 
 async def _checked(url: Any, policy: Optional[SsrfPolicy]) -> Tuple[UrlAnalysis, Optional[str]]:
@@ -180,44 +341,69 @@ def _tls_context() -> ssl.SSLContext:
     return ssl.create_default_context()
 
 
-def _exchange(
+class _ResponseTooLarge(Exception):
+    pass
+
+
+def _perform(
     analysis: UrlAnalysis,
     address: Optional[str],
     method: str,
     headers: Dict[str, str],
     data: Optional[bytes],
-    deadline: float,
+    deadline: _Deadline,
+    exchange: _Exchange,
+    max_response_bytes: int,
 ) -> Tuple[int, List[Tuple[str, str]], bytes]:
-    """One blocking request/response on a fresh connection. Runs in a worker thread."""
+    """One blocking request/response on a fresh connection. Runs on the library's worker pool."""
+    global _active_requests
+    deadline.remaining()  # kuyrukta beklerken süresi dolan iş hiç bağlanmaz
+    with _active_lock:
+        _active_requests += 1
+    try:
+        return _exchange_once(analysis, address, method, headers, data, deadline, exchange, max_response_bytes)
+    finally:
+        with _active_lock:
+            _active_requests -= 1
 
-    def remaining() -> float:
-        left = deadline - time.monotonic()
-        if left <= 0:
-            raise socket.timeout("deadline exceeded")
-        return left
 
+def _exchange_once(
+    analysis: UrlAnalysis,
+    address: Optional[str],
+    method: str,
+    headers: Dict[str, str],
+    data: Optional[bytes],
+    deadline: _Deadline,
+    exchange: _Exchange,
+    max_response_bytes: int,
+) -> Tuple[int, List[Tuple[str, str]], bytes]:
     host = analysis.hostname or ""
     if analysis.scheme == "https":
         connection: http.client.HTTPConnection = _PinnedHTTPSConnection(
-            host, analysis.port or 443, remaining(), address, _tls_context()
+            host, analysis.port or 443, address, deadline, exchange, _tls_context()
         )
     else:
-        connection = _PinnedHTTPConnection(host, analysis.port or 80, remaining(), address)
+        connection = _PinnedHTTPConnection(host, analysis.port or 80, address, deadline, exchange)
     try:
-        connection.request(method, _request_target(analysis.rest), body=data, headers=headers)
+        connection.request(method, _request_target(analysis.rest), body=data, headers={**headers, "Connection": "close"})
         response = connection.getresponse()
+        declared = response.getheader("Content-Length")
+        if declared is not None and declared.isascii() and declared.isdigit() and int(declared) > max_response_bytes:
+            raise _ResponseTooLarge()
         chunks: List[bytes] = []
+        size = 0
         while True:
-            # Toplam süre sınırı: her okuma öncesi kalan süre soket zaman aşımı olarak verilir.
-            if connection.sock is not None:
-                connection.sock.settimeout(remaining())
             chunk = response.read(_READ_CHUNK)
             if not chunk:
                 break
+            size += len(chunk)
+            if size > max_response_bytes:
+                raise _ResponseTooLarge()
             chunks.append(chunk)
         return response.status, response.getheaders(), b"".join(chunks)
     finally:
         connection.close()
+        exchange.abort()
 
 
 def _token_usage(headers: ResponseHeaders, body: bytes) -> Optional[float]:
@@ -229,7 +415,7 @@ def _token_usage(headers: ResponseHeaders, body: bytes) -> Optional[float]:
         return None
     try:
         return extract_token_usage(json.loads(body.decode("utf-8")))
-    except (ValueError, RecursionError):
+    except (ValueError, RecursionError, OverflowError):
         return None
 
 
@@ -241,21 +427,26 @@ async def vibe_fetch(
     headers: Optional[Mapping[str, str]] = None,
     data: Optional[Union[bytes, bytearray]] = None,
     timeout: Optional[float] = None,
+    max_response_bytes: Optional[int] = None,
 ) -> Tuple[int, ResponseHeaders, bytes]:
     """
     Guarded asynchronous HTTP(S) request.
 
     Args:
         url: ``http`` or ``https`` URL. Any other scheme is rejected before anything is opened.
-        options: ``{"budget": {...}, "ssrf": False | {...}, "timeout": seconds}``. Unknown keys raise.
+        options: ``{"budget": {...}, "ssrf": False | {...}, "timeout": seconds, "max_response_bytes": n,
+            "forward_headers_on_redirect": [...]}``. Unknown keys raise.
             ``ssrf`` takes ``allow_hosts``, ``allow_private_networks``, ``allow_international_hosts``
             and ``lookup``; ``False`` turns the SSRF check off explicitly.
-            ``budget`` takes ``enabled``, ``max_daily_requests``, ``daily_dollar_limit``,
+            ``budget`` takes ``enabled``, ``name``, ``max_daily_requests``, ``daily_dollar_limit``,
             ``estimated_cost_per_token`` (camelCase names are accepted too) and ``tracker``.
+            ``forward_headers_on_redirect`` lists request headers that may follow a redirect to another
+            origin in addition to ``accept``, ``accept-language``, ``accept-encoding`` and ``user-agent``.
         method: HTTP method; defaults to ``GET``, or ``POST`` when ``data`` is given.
         headers: Request headers.
         data: Request body as bytes.
-        timeout: Seconds allowed for the whole call (default 30).
+        timeout: Seconds allowed for the whole call, body included (default 30).
+        max_response_bytes: Largest response body accepted (default 50 MiB).
 
     Returns:
         ``(status, headers, body)``. ``headers`` is a case-insensitive mapping that keeps repeated
@@ -264,12 +455,12 @@ async def vibe_fetch(
     Raises:
         VibeShieldSSRFError: When the URL or a redirect target is blocked.
         VibeShieldBudgetError: When a budget limit is reached.
-        VibeShieldFetchError: On timeout, connection failure or too many redirects.
+        VibeShieldFetchError: On timeout, connection failure, an oversized body or too many redirects.
 
     Environment proxies (``HTTP_PROXY`` / ``HTTPS_PROXY``) are not used: the request goes straight to
     the address that passed the check.
     """
-    policy, budget, timeout_seconds = _parse_options(options, timeout)
+    plan = _Plan(options, timeout, max_response_bytes)
     if data is not None and not isinstance(data, (bytes, bytearray)):
         raise TypeError("[VibeShield] vibe_fetch data must be bytes")
     body = None if data is None else bytes(data)
@@ -280,28 +471,35 @@ async def vibe_fetch(
     request_headers = _prepare_headers(headers)
     if not any(name.lower() == "user-agent" for name in request_headers):
         request_headers["User-Agent"] = "vibeshield-core"
-    request_headers["Connection"] = "close"
 
     # Statik denetim bütçeden önce: engellenen bir URL kota harcamaz ve kuyruğa girmez.
-    if policy is not None:
-        raise_if_blocked(url, analyze_url(url, policy).verdict())
+    if plan.policy is not None:
+        raise_if_blocked(url, analyze_url(url, plan.policy).verdict())
 
-    deadline = time.monotonic() + timeout_seconds
-    settings = validate_budget_options(budget) if budget is not None else None
+    deadline = _Deadline(plan.timeout)
+    settings = plan.settings
+    budget_enabled = settings is not None and settings.enabled
     reservation = None
     upstream_called = False
+    exchanges: List[_Exchange] = []
 
     async def run() -> Tuple[int, ResponseHeaders, bytes]:
         nonlocal reservation, upstream_called, verb, body, request_headers
-        if budget is not None:
-            reservation = await tracker_for_options(budget).acquire(budget)
-        analysis, address = await _checked(url, policy)
+        if budget_enabled:
+            reservation = await tracker_for_options(plan.budget).acquire(plan.budget)
+        analysis, address = await _checked(url, plan.policy)
+        loop = asyncio.get_running_loop()
         hop = 0
         while True:
-            upstream_called = True
-            status, raw_headers, payload = await asyncio.to_thread(
-                _exchange, analysis, address, verb, request_headers, body, deadline
-            )
+            exchange = _Exchange()
+            exchanges.append(exchange)
+            try:
+                status, raw_headers, payload = await loop.run_in_executor(
+                    _get_executor(), _perform, analysis, address, verb, request_headers, body, deadline, exchange, plan.max_response_bytes
+                )
+            finally:
+                # Bağlantı kurulduysa istek gönderilmiştir (ya da gönderiliyordur): çağrı kotadan düşer.
+                upstream_called = upstream_called or exchange.connected
             response_headers = ResponseHeaders(raw_headers)
             location = response_headers.get("location")
             if status not in _REDIRECT_STATUSES or location is None:
@@ -309,35 +507,47 @@ async def vibe_fetch(
             if hop >= MAX_REDIRECTS:
                 raise VibeShieldFetchError("too_many_redirects", f"Too many redirects (limit {MAX_REDIRECTS})")
             hop += 1
-            target = urllib.parse.urljoin(analysis.url or "", location)
             # Her sıçrama ilk istekle aynı denetimden geçer.
-            next_analysis, next_address = await _checked(target, policy)
+            next_analysis, next_address = await _checked(_redirect_target(analysis.url or "", location), plan.policy)
             if (status == 303 and verb not in ("GET", "HEAD")) or (status in (301, 302) and verb == "POST"):
                 verb = "GET"
                 body = None
-                request_headers = _without(request_headers, _BODY_HEADERS)
+                request_headers = {name: value for name, value in request_headers.items() if name.lower() not in _BODY_HEADERS}
             if _origin(next_analysis) != _origin(analysis):
-                # Kimlik bilgisi başka bir origin'e taşınmaz.
-                request_headers = _without(request_headers, _CREDENTIAL_HEADERS)
+                # Başka origin'e yalnızca zararsız başlıklar taşınır: API anahtarı başlıklarının adı sınırsız
+                # çeşitlidir (X-Api-Key, x-goog-api-key, api-key ...), bu yüzden izin listesi kullanılır.
+                request_headers = {
+                    name: value for name, value in request_headers.items()
+                    if name.lower() in _CROSS_ORIGIN_HEADERS or name.lower() in plan.forward_headers
+                    or (name.lower() == "content-type" and body is not None)
+                }
             analysis, address = next_analysis, next_address
 
     try:
-        status, response_headers, payload = await asyncio.wait_for(run(), timeout_seconds)
+        status, response_headers, payload = await asyncio.wait_for(run(), plan.timeout)
         tokens = None
-        if settings is not None and settings.enabled and settings.estimated_cost_per_token is not None:
+        if budget_enabled and settings.estimated_cost_per_token is not None:
             tokens = _token_usage(response_headers, payload)
         if reservation is not None:
             reservation.settle(tokens)
         return status, response_headers, payload
     except BaseException as error:
+        # Süre doldu, çağrı iptal edildi ya da hata oluştu: açık bağlantı kapatılır ki iş parçacığı
+        # engellenmiş bir okumada beklemesin.
+        for exchange in exchanges:
+            exchange.abort()
         # Üst servise ulaşmamış bir çağrı kotadan düşülmez; ulaşmış olabilecek çağrı sayılır.
         if reservation is not None:
-            if upstream_called:
+            if upstream_called or any(exchange.connected for exchange in exchanges):
                 reservation.settle()
             else:
                 reservation.release()
         if isinstance(error, (asyncio.TimeoutError, socket.timeout)):
-            raise VibeShieldFetchError("timeout", f"Request timed out after {timeout_seconds:g} s") from None
+            raise VibeShieldFetchError("timeout", f"Request timed out after {plan.timeout:g} s") from None
+        if isinstance(error, _ResponseTooLarge):
+            raise VibeShieldFetchError(
+                "response_too_large", f"Response body is larger than max_response_bytes ({plan.max_response_bytes})"
+            ) from None
         if isinstance(error, ssl.SSLError):
             raise VibeShieldFetchError("tls_error", "TLS handshake or certificate verification failed") from None
         if isinstance(error, (OSError, http.client.HTTPException)):

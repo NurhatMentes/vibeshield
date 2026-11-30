@@ -6,7 +6,7 @@ import json
 import httpx
 from fastapi import FastAPI, Request
 from vibeshield.adapters.middleware import VibeShieldASGIMiddleware
-from vibeshield.core.ai.budget import VibeShieldBudgetError
+from vibeshield.core.ai.budget import VibeShieldBudgetError, create_budget_tracker
 from vibeshield.core.network.fetch import vibe_fetch
 
 # ==========================================
@@ -298,12 +298,11 @@ async def run_budget_showcase():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     endpoint = f"http://127.0.0.1:{server.server_address[1]}/v1/chat"
 
-    # One options dict, reused for every call: the budget is tracked per options dict.
+    # The showcase gets its own tracker so that running it again starts from zero. Without "tracker",
+    # budgets are found by "name" (or by their limit values) and keep counting for the whole process.
+    budget = {"enabled": True, "max_daily_requests": 5}
     fetch_options = {
-        "budget": {
-            "enabled": True,
-            "max_daily_requests": 5
-        },
+        "budget": {**budget, "tracker": create_budget_tracker(budget)},
         "ssrf": {"allow_hosts": ["127.0.0.1"]},
     }
 

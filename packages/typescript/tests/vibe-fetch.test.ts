@@ -1,7 +1,9 @@
+import { getEventListeners } from 'node:events';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createBudgetTracker } from '../src/core/ai/budget.js';
 import { vibeFetch, VibeShieldFetchError, MAX_REDIRECTS } from '../src/core/network/fetch.js';
 import { VibeShieldSSRFError } from '../src/core/network/ssrf-security.js';
 import type { VibeFetchOptions } from '../src/types/index.js';
@@ -138,24 +140,79 @@ describe('vibeFetch', () => {
       expect(first.requests[1].headers.cookie).toBe('a=1');
     });
 
-    it('drops Authorization and Cookie when the redirect changes origin', async () => {
+    it('L2: only safe headers follow a redirect to another origin', async () => {
       first.handler = (_req, res) => {
         res.writeHead(307, { location: `${second.origin}/landing` });
         res.end();
       };
+      const secrets = {
+        authorization: 'Bearer t', cookie: 'a=1', 'proxy-authorization': 'Basic x', 'x-api-key': 'K', 'x-auth-token': 'T',
+        'x-goog-api-key': 'G', 'api-key': 'A', 'x-trace': 'internal-id',
+      };
       const response = await vibeFetch(
         `${first.origin}/start`,
-        { method: 'POST', body: 'payload', headers: { authorization: 'Bearer t', cookie: 'a=1', 'proxy-authorization': 'Basic x', 'x-trace': 'keep' } },
+        { method: 'POST', body: 'payload', headers: { ...secrets, accept: 'application/json', 'accept-language': 'tr', 'user-agent': 'demo/1', 'content-type': 'text/plain' } },
         LOOPBACK,
       );
       expect(response.status).toBe(200);
+      // Aynı origin'e giden ilk istek her başlığı taşır.
+      expect(first.requests[0].headers['x-api-key']).toBe('K');
       const landed = second.requests[0];
       expect(landed.method).toBe('POST');
       expect(landed.body).toBe('payload');
-      expect(landed.headers.authorization).toBeUndefined();
-      expect(landed.headers.cookie).toBeUndefined();
-      expect(landed.headers['proxy-authorization']).toBeUndefined();
-      expect(landed.headers['x-trace']).toBe('keep');
+      for (const name of Object.keys(secrets)) expect(landed.headers[name], name).toBeUndefined();
+      expect(landed.headers.accept).toBe('application/json');
+      expect(landed.headers['accept-language']).toBe('tr');
+      expect(landed.headers['user-agent']).toBe('demo/1');
+      expect(landed.headers['content-type']).toBe('text/plain'); // gövde yeniden gönderildiği için
+    });
+
+    it('L2: forwardHeadersOnRedirect lets listed headers through', async () => {
+      first.handler = (_req, res) => {
+        res.writeHead(302, { location: `${second.origin}/landing` });
+        res.end();
+      };
+      await vibeFetch(
+        `${first.origin}/start`,
+        { method: 'POST', body: 'x', headers: { 'X-Trace': 't-1', 'X-Tenant': 'acme', 'X-Api-Key': 'K', 'content-type': 'text/plain' } },
+        { ...LOOPBACK, forwardHeadersOnRedirect: ['X-Trace', 'x-tenant'] },
+      );
+      const landed = second.requests[0];
+      expect(landed.headers['x-trace']).toBe('t-1');
+      expect(landed.headers['x-tenant']).toBe('acme');
+      expect(landed.headers['x-api-key']).toBeUndefined();
+      // POST 302 ile GET olur; gövde gitmediği için Content-Type da gitmez.
+      expect(landed.method).toBe('GET');
+      expect(landed.headers['content-type']).toBeUndefined();
+      for (const value of ['X-Trace', [1], ['bad name'], ['x:y'], [''], 5]) {
+        await expect(vibeFetch(`${first.origin}/`, undefined, { ...LOOPBACK, forwardHeadersOnRedirect: value } as unknown as VibeFetchOptions)).rejects.toBeInstanceOf(TypeError);
+      }
+    });
+
+    it('L5: a Location with spaces and non-ASCII characters is followed percent-encoded', async () => {
+      first.handler = (req, res) => {
+        if (req.url === '/start') {
+          res.writeHead(302, { location: Buffer.from(`/final?q=a b&n=${String.fromCharCode(0xe9)}`, 'utf8').toString('latin1') });
+          res.end();
+        } else {
+          res.end('done');
+        }
+      };
+      const response = await vibeFetch(`${first.origin}/start`, undefined, LOOPBACK);
+      expect(await response.text()).toBe('done');
+      expect(['/final?q=a%20b&n=%C3%A9', '/final?q=a%20b&n=%C3%83%C2%A9']).toContain(first.requests[1].url);
+    });
+
+    it('L5: control characters and backslashes in a Location stay rejected', async () => {
+      for (const [location, code] of [['/a\tb', 'control_characters'], ['/a\\b', 'backslash'], ['http://127.0.0.1\\@evil.example/', 'backslash']]) {
+        first.requests.length = 0;
+        first.handler = (_req, res) => {
+          res.writeHead(302, { location });
+          res.end();
+        };
+        await expect(vibeFetch(`${first.origin}/start`, undefined, LOOPBACK), location).rejects.toMatchObject({ name: 'VibeShieldSSRFError', code });
+        expect(first.requests).toHaveLength(1);
+      }
     });
 
     it('validates every hop: a redirect to an internal address is blocked', async () => {
@@ -249,6 +306,81 @@ describe('vibeFetch', () => {
       const pending = vibeFetch(`${first.origin}/hang`, { signal: controller.signal }, LOOPBACK);
       setTimeout(() => controller.abort(new Error('caller gave up')), 50);
       await expect(pending).rejects.toThrow('caller gave up');
+    });
+
+    it('M1: covers a DNS check that never answers, and frees the budget slot', async () => {
+      const spy = vi.fn();
+      vi.stubGlobal('fetch', spy);
+      const budget = { enabled: true, dailyDollarLimit: 100, estimatedCostPerToken: 0.001 };
+      const tracker = createBudgetTracker(budget);
+      const hung = { budget: { ...budget, tracker }, ssrf: { lookup: () => new Promise<string[]>(() => undefined) }, timeoutMs: 100 };
+      const started = Date.now();
+      await expect(vibeFetch('http://slow.example/', undefined, hung)).rejects.toMatchObject({ name: 'VibeShieldFetchError', code: 'timeout' });
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(spy).not.toHaveBeenCalled();
+      expect(tracker.getRequests()).toBe(0);
+      // Takılan çağrı yerini bıraktı: sıradaki çağrı beklemeden çalışır.
+      spy.mockImplementation(async () => new Response('ok'));
+      const next = await vibeFetch('http://fine.example/', undefined, { budget: { ...budget, tracker }, ssrf: { lookup: async () => ['93.184.216.34'] }, timeoutMs: 500 });
+      expect(next.status).toBe(200);
+    });
+
+    it('M1: the caller can abort a hung DNS check and a hung redirect check', async () => {
+      const controller = new AbortController();
+      const pending = vibeFetch('http://slow.example/', { signal: controller.signal }, { ssrf: { lookup: () => new Promise<string[]>(() => undefined) } });
+      setTimeout(() => controller.abort(new Error('caller gave up')), 30);
+      await expect(pending).rejects.toThrow('caller gave up');
+
+      first.handler = (_req, res) => {
+        res.writeHead(302, { location: 'http://hung-redirect.example/' });
+        res.end();
+      };
+      const lookup = (): Promise<string[]> => new Promise(() => undefined);
+      await expect(vibeFetch(`${first.origin}/start`, undefined, { ssrf: { allowHosts: ['127.0.0.1'], lookup }, timeoutMs: 150 })).rejects.toMatchObject({ code: 'timeout' });
+    });
+
+    it('L6: leaves no abort listener on the caller signal', async () => {
+      const controller = new AbortController();
+      for (let i = 0; i < 30; i++) {
+        const response = await vibeFetch(`${first.origin}/ok`, { signal: controller.signal }, LOOPBACK);
+        await response.text();
+      }
+      first.handler = (_req, res) => {
+        res.writeHead(302, { location: 'http://169.254.169.254/' });
+        res.end();
+      };
+      for (let i = 0; i < 5; i++) await vibeFetch(`${first.origin}/blocked`, { signal: controller.signal }, LOOPBACK).catch(() => undefined);
+      await vibeFetch('http://10.0.0.1/', { signal: controller.signal }).catch(() => undefined);
+      expect(getEventListeners(controller.signal, 'abort').length).toBeLessThanOrEqual(1);
+    });
+
+    it('L6: the caller signal still aborts the body of a returned response', async () => {
+      first.handler = (_req, res) => {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.write('partial');
+      };
+      const controller = new AbortController();
+      const response = await vibeFetch(`${first.origin}/slow-body`, { signal: controller.signal }, LOOPBACK);
+      setTimeout(() => controller.abort(new Error('stop reading')), 30);
+      await expect(response.text()).rejects.toThrow();
+    });
+
+    it('L4: a refused connection is reported and does not count as a request', async () => {
+      const probe = createServer();
+      await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve));
+      const closedPort = (probe.address() as AddressInfo).port;
+      await new Promise(resolve => probe.close(resolve));
+      const budget = { enabled: true, maxDailyRequests: 2 };
+      const tracker = createBudgetTracker(budget);
+      const options = { ...LOOPBACK, budget: { ...budget, tracker } };
+      for (let i = 0; i < 5; i++) await expect(vibeFetch(`http://127.0.0.1:${closedPort}/`, undefined, options)).rejects.toThrow();
+      expect(tracker.getRequests()).toBe(0);
+      first.handler = (_req, res) => {
+        res.writeHead(500);
+        res.end('boom');
+      };
+      await vibeFetch(`${first.origin}/error`, undefined, options);
+      expect(tracker.getRequests()).toBe(1);
     });
 
     it('applies a 30 s default', async () => {

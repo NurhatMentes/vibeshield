@@ -8,8 +8,8 @@ start from zero after a restart.
 import asyncio
 import logging
 import math
+import sys
 import threading
-from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
@@ -21,6 +21,7 @@ BUDGET_EXCEEDED_MESSAGE = "[VIBESHIELD BUDGET EXCEEDED] External API calls block
 # snake_case is the Python spelling; the camelCase names are accepted for compatibility.
 _OPTION_ALIASES: Dict[str, str] = {
     "enabled": "enabled",
+    "name": "name",
     "tracker": "tracker",
     "max_daily_requests": "max_daily_requests",
     "maxDailyRequests": "max_daily_requests",
@@ -30,8 +31,9 @@ _OPTION_ALIASES: Dict[str, str] = {
     "estimatedCostPerToken": "estimated_cost_per_token",
 }
 
-# Kimliğe göre tutulan izleyici sayısının üst sınırı (dict zayıf referans alamadığı için güçlü referans tutulur).
-MAX_IMPLICIT_TRACKERS = 1024
+# Most distinct budgets (by ``name`` or by limit values) the implicit registry holds.
+MAX_IMPLICIT_BUDGETS = 1024
+MAX_BUDGET_NAME_LENGTH = 200
 
 
 class VibeShieldBudgetError(Exception):
@@ -46,6 +48,7 @@ class BudgetSettings:
     """Validated budget options."""
 
     enabled: bool
+    name: Optional[str] = None
     max_daily_requests: Optional[int] = None
     daily_dollar_limit: Optional[float] = None
     estimated_cost_per_token: Optional[float] = None
@@ -54,7 +57,21 @@ class BudgetSettings:
 
 def _is_usable_number(value: Any) -> bool:
     # bool, int'in alt sınıfıdır; True'nun 1 jeton sayılmasını istemiyoruz.
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, int):
+        # Çok büyük tamsayılar float'a çevrilirken OverflowError verir; JSON'daki 400 haneli bir sayı
+        # yanıtı düşürmemeli. Karşılaştırma taşma yapmaz.
+        return 0 <= value <= sys.float_info.max
+    return math.isfinite(value) and value >= 0
+
+
+def _cost_of(tokens: Any, rate: Optional[float]) -> Optional[float]:
+    """Cost of ``tokens``, or None when the value is unusable or no price is configured."""
+    if rate is None or not _is_usable_number(tokens):
+        return None
+    cost = float(tokens) * float(rate)
+    return cost if math.isfinite(cost) else None
 
 
 def validate_budget_options(options: Any) -> BudgetSettings:
@@ -64,7 +81,7 @@ def validate_budget_options(options: Any) -> BudgetSettings:
 
     Raises:
         ValueError: For a non-dict, an unknown key, a key given in both spellings, a non-bool ``enabled``,
-            a negative / NaN / infinite number, a non-integer ``max_daily_requests``, or
+            an empty or over-long ``name``, a negative / NaN / infinite or out-of-range number, a non-integer ``max_daily_requests``, or
             ``daily_dollar_limit`` without ``estimated_cost_per_token``.
     """
     if not isinstance(options, Mapping):
@@ -79,6 +96,9 @@ def validate_budget_options(options: Any) -> BudgetSettings:
         values[name] = value
     if not isinstance(values.get("enabled"), bool):
         raise ValueError("[VibeShield] budget.enabled must be a bool")
+    name = values.get("name")
+    if name is not None and (not isinstance(name, str) or name == "" or len(name) > MAX_BUDGET_NAME_LENGTH):
+        raise ValueError(f"[VibeShield] budget.name must be a non-empty string of at most {MAX_BUDGET_NAME_LENGTH} characters")
     max_daily_requests = values.get("max_daily_requests")
     if max_daily_requests is not None and not (
         _is_usable_number(max_daily_requests) and float(max_daily_requests).is_integer()
@@ -97,16 +117,19 @@ def validate_budget_options(options: Any) -> BudgetSettings:
         raise ValueError("[VibeShield] budget.tracker must be a BudgetTracker")
     return BudgetSettings(
         enabled=values["enabled"],
+        name=name,
         max_daily_requests=None if max_daily_requests is None else int(max_daily_requests),
-        daily_dollar_limit=daily_dollar_limit,
-        estimated_cost_per_token=estimated_cost_per_token,
+        daily_dollar_limit=None if daily_dollar_limit is None else float(daily_dollar_limit),
+        estimated_cost_per_token=None if estimated_cost_per_token is None else float(estimated_cost_per_token),
         tracker=tracker,
     )
 
 
 def _sum_usable(*values: Any) -> Optional[float]:
     usable = [value for value in values if _is_usable_number(value)]
-    return sum(usable) if usable else None
+    total = sum(usable) if usable else None
+    # İki büyük değerin toplamı aralık dışına taşabilir.
+    return total if _is_usable_number(total) else None
 
 
 def extract_token_usage(data: Any) -> Optional[float]:
@@ -174,9 +197,10 @@ class BudgetTracker:
         self._current_cost = 0.0
         self._current_day = self._today()
         self._warned_day: Optional[str] = None
-        # Reserved cost of every call that is still in flight.
-        self._pending: Dict[object, float] = {}
-        # Highest cost one call has produced so far; None until the first call has settled.
+        # Calls that are still in flight. Each one is reserved at ``_cost_estimate``.
+        self._pending: set = set()
+        # Highest cost one call has really produced today (never above the limit); None until a call with
+        # known, non-zero usage has settled. A call with unknown usage never sets or lowers it.
         self._cost_estimate: Optional[float] = None
         self._waiters: List[Tuple[asyncio.AbstractEventLoop, "asyncio.Future[None]"]] = []
 
@@ -195,6 +219,14 @@ class BudgetTracker:
             self._requests = 0
             self._current_cost = 0.0
             self._current_day = today
+            # Dünün en pahalı çağrısı bugünü sonsuza dek tek sıraya sokmasın.
+            self._cost_estimate = None
+
+    def _add_cost(self, cost: float, limit: Optional[float]) -> None:
+        """Adds a known cost to today's spend and raises the per-call estimate."""
+        self._current_cost += cost
+        if cost > 0:
+            self._cost_estimate = max(self._cost_estimate or 0.0, cost if limit is None else min(cost, limit))
 
     def _resolve(self, options: Optional[Mapping[str, Any]]) -> BudgetSettings:
         resolved = options if options is not None else self._bound_options
@@ -246,9 +278,11 @@ class BudgetTracker:
         """
         Reserves a slot for one upstream call and returns once the call may start.
 
-        With a dollar limit, the cost of calls that are still in flight is reserved at the highest
-        per-call cost seen so far; until one call has settled, calls run one at a time. A call therefore
-        waits (instead of being let through) while the calls in flight could still use up the budget.
+        With a dollar limit, every call in flight is reserved at the highest per-call cost seen today.
+        Until a call with known usage has settled, calls run one at a time: a call whose usage is unknown
+        (an error response, a stream, a body without usage) does not open the gate. A call therefore waits
+        (instead of being let through) while the calls in flight could still use up the budget, so at most
+        ``ceil(remaining / highest cost seen)`` calls are in flight.
         Always finish with ``reservation.settle(tokens)`` or ``reservation.release()``.
 
         Raises:
@@ -262,13 +296,15 @@ class BudgetTracker:
                 self._reset_if_needed()
                 self._check_limits(settings)
                 limit = settings.daily_dollar_limit
-                must_wait = limit is not None and bool(self._pending) and (
-                    self._cost_estimate is None or self._current_cost + sum(self._pending.values()) >= limit
+                # Fiyat 0 ise limit hiçbir zaman dolmaz; bekletmenin anlamı yok.
+                priced = (settings.estimated_cost_per_token or 0) > 0
+                must_wait = limit is not None and priced and bool(self._pending) and (
+                    self._cost_estimate is None or self._current_cost + len(self._pending) * self._cost_estimate >= limit
                 )
                 if not must_wait:
                     key = object()
                     self._requests += 1
-                    self._pending[key] = self._cost_estimate or 0.0
+                    self._pending.add(key)
                     return BudgetReservation(self, key, settings, self._current_day)
                 loop = asyncio.get_running_loop()
                 future: "asyncio.Future[None]" = loop.create_future()
@@ -277,18 +313,19 @@ class BudgetTracker:
 
     def _finish(self, reservation: BudgetReservation, tokens: Optional[float], released: bool) -> None:
         with self._lock:
-            if self._pending.pop(reservation._key, None) is None:
+            if reservation._key not in self._pending:
                 return
+            self._pending.discard(reservation._key)
             self._reset_if_needed()
             settings = reservation._settings
             if released:
                 if self._current_day == reservation._day and self._requests > 0:
                     self._requests -= 1
-            else:
-                rate = settings.estimated_cost_per_token if settings is not None else None
-                cost = tokens * rate if _is_usable_number(tokens) and rate is not None else 0.0
-                self._current_cost += cost
-                self._cost_estimate = max(self._cost_estimate or 0.0, cost)
+            elif settings is not None:
+                # Kullanımı bilinmeyen çağrı harcamaya da tahmine de dokunmaz.
+                cost = _cost_of(tokens, settings.estimated_cost_per_token)
+                if cost is not None:
+                    self._add_cost(cost, settings.daily_dollar_limit)
             self._wake_waiters()
 
     def record_usage(self, tokens: float, options: Optional[Mapping[str, Any]] = None) -> None:
@@ -304,11 +341,12 @@ class BudgetTracker:
             raise ValueError("[VibeShield] tokens must be a finite, non-negative number")
         if not settings.enabled or settings.estimated_cost_per_token is None:
             return
+        cost = _cost_of(tokens, settings.estimated_cost_per_token)
+        if cost is None:
+            raise ValueError("[VibeShield] tokens must be a finite, non-negative number")
         with self._lock:
             self._reset_if_needed()
-            cost = tokens * settings.estimated_cost_per_token
-            self._current_cost += cost
-            self._cost_estimate = max(self._cost_estimate or 0.0, cost)
+            self._add_cost(cost, settings.daily_dollar_limit)
             self._wake_waiters()
 
     def track_cost(self, options: Mapping[str, Any], tokens: float) -> None:
@@ -353,31 +391,51 @@ def create_budget_tracker(options: Mapping[str, Any], *, now: Optional[Callable[
     return BudgetTracker(options, now=now)
 
 
-_implicit_trackers: "OrderedDict[int, Tuple[Mapping[str, Any], BudgetTracker]]" = OrderedDict()
+_implicit_trackers: Dict[str, BudgetTracker] = {}
 _implicit_lock = threading.Lock()
+
+
+def _budget_key(settings: BudgetSettings) -> str:
+    """Registry key of a budget: its ``name``, otherwise its limit values."""
+    if settings.name is not None:
+        return f"name:{settings.name}"
+    parts = (settings.max_daily_requests, settings.daily_dollar_limit, settings.estimated_cost_per_token)
+    return "limits:" + "|".join("-" if part is None else repr(part) for part in parts)
 
 
 def tracker_for_options(options: Mapping[str, Any]) -> BudgetTracker:
     """
-    The tracker a budget options dict draws from: ``options["tracker"]`` when given, otherwise one tracker
-    per dict object (by identity), so two different dicts never consume each other's quota.
+    The tracker a budget draws from: ``options["tracker"]`` when given, otherwise the tracker registered
+    for the budget's key. The key is ``options["name"]``, or the limit values when no name is given, so the
+    same budget written inline in every call keeps one set of counters, budgets with different limits or
+    names never consume each other's quota, and ``name`` separates budgets that have identical limits.
 
-    A dict cannot be weakly referenced, so the registry keeps the most recently used dicts alive
-    (bounded); pass an explicit ``tracker`` when budgets are created dynamically.
+    Trackers are never evicted (an evicted tracker would silently reset a live budget).
+
+    Raises:
+        ValueError: When more than ``MAX_IMPLICIT_BUDGETS`` distinct budgets have been created this way.
     """
     settings = validate_budget_options(options)
     if settings.tracker is not None:
         return settings.tracker
+    key = _budget_key(settings)
     with _implicit_lock:
-        entry = _implicit_trackers.get(id(options))
-        if entry is not None and entry[0] is options:
-            _implicit_trackers.move_to_end(id(options))
-            return entry[1]
-        tracker = BudgetTracker()
-        _implicit_trackers[id(options)] = (options, tracker)
-        while len(_implicit_trackers) > MAX_IMPLICIT_TRACKERS:
-            _implicit_trackers.popitem(last=False)
+        tracker = _implicit_trackers.get(key)
+        if tracker is None:
+            if len(_implicit_trackers) >= MAX_IMPLICIT_BUDGETS:
+                raise ValueError(
+                    f"[VibeShield] More than {MAX_IMPLICIT_BUDGETS} distinct budgets (by name or limit values). "
+                    "Create trackers with create_budget_tracker() and pass them as budget['tracker'] instead."
+                )
+            tracker = BudgetTracker()
+            _implicit_trackers[key] = tracker
         return tracker
+
+
+def reset_budget_registry() -> None:
+    """Forgets every implicitly created tracker. Meant for test isolation."""
+    with _implicit_lock:
+        _implicit_trackers.clear()
 
 
 # A process-wide tracker for explicit use (budget={"tracker": global_budget_tracker, ...}).

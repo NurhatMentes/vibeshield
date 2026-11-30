@@ -175,6 +175,12 @@ export interface BudgetOptions {
   enabled: boolean;
 
   /**
+   * Name of the budget. Budgets with the same name share one set of counters; give two budgets with
+   * identical limits different names to keep them apart. Without a name, the limit values are the key.
+   */
+  name?: string;
+
+  /**
    * Maximum allowed external API calls per UTC day (non-negative integer).
    */
   maxDailyRequests?: number;
@@ -191,9 +197,8 @@ export interface BudgetOptions {
   dailyDollarLimit?: number;
 
   /**
-   * Tracker that holds the counters. Share one tracker between calls that must draw from the same budget.
-   * Without it, `vibeFetch` keeps one tracker per options object (by identity), so pass the SAME object on
-   * every call: an object literal written inline in the call creates a fresh budget each time.
+   * Tracker that holds the counters. Without it, `vibeFetch` uses the tracker registered for `name`,
+   * or for the limit values when no name is given.
    */
   tracker?: BudgetTrackerLike;
 }
@@ -260,6 +265,13 @@ export interface VibeFetchOptions {
    * @default 30000
    */
   timeoutMs?: number;
+
+  /**
+   * Request headers that may follow a redirect to another origin. By default only `accept`,
+   * `accept-language`, `accept-encoding`, `user-agent` (and `content-type` when the body is sent again)
+   * cross origins; every other header, including API-key headers, is dropped.
+   */
+  forwardHeadersOnRedirect?: string[];
 }
 
 export interface VibeShieldOptions {
