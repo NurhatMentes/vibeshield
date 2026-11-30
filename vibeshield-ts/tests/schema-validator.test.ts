@@ -303,7 +303,7 @@ describe('Schema Validator Module', () => {
       }, schema);
       expect(result.valid).toBe(false);
       expect(result.errors[0].field).toBe('user.age');
-      expect(result.errors[0].message).toBe('Unknown field "age" is not allowed');
+      expect(result.errors[0].message).toBe('Unknown field is not allowed');
     });
 
     it('35. should recursively validate array elements with elementSchema', () => {
@@ -345,7 +345,7 @@ describe('Schema Validator Module', () => {
       const result = validateSchema({ name: 'Alice', unknownField: 'hello' }, schema);
       expect(result.valid).toBe(false);
       expect(result.errors[0].field).toBe('unknownField');
-      expect(result.errors[0].message).toBe('Unknown field "unknownField" is not allowed');
+      expect(result.errors[0].message).toBe('Unknown field is not allowed');
     });
   });
 
@@ -359,6 +359,8 @@ describe('Schema Validator Module', () => {
       it('37. should pass Express validation and set sanitized body', () => {
         const middleware = validateRequest(schema);
         const req = {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
           params: {},
           query: {},
           body: { id: 123, name: 'Express User' }
@@ -380,6 +382,8 @@ describe('Schema Validator Module', () => {
       it('38. should block Express requests with validation error and return status 400', () => {
         const middleware = validateRequest(schema);
         const req = {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
           params: {},
           query: {},
           body: { id: 'invalid-id', name: 'Express User' }
@@ -395,63 +399,45 @@ describe('Schema Validator Module', () => {
         expect(next).not.toHaveBeenCalled();
         expect(res.status).toHaveBeenCalledWith(400);
         expect(res.json).toHaveBeenCalledWith({
+          status: 'error',
           error: 'Bad Request',
           message: 'Schema validation failed',
-          errors: expect.any(Array)
+          errors: [{ source: 'body', field: 'id', message: 'Expected type number, got string' }]
         });
       });
     });
 
     describe('Next.js Middleware/Wrapper', () => {
-      it('39. should pass Next.js validation and set sanitized body', async () => {
-        const middleware = validateRequest(schema);
-        const nextHandler = vi.fn().mockImplementation((req) => {
-          return new Response(JSON.stringify({ success: true, user: req.sanitizedBody }), { status: 200 });
+      const jsonRequest = (url: string, body: unknown) =>
+        new Request(url, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+
+      // Replaces the old test that expected `?name=` to be merged into the body (finding A14).
+      it('39. should pass Next.js validation and expose the validated body', async () => {
+        const nextHandler = vi.fn().mockImplementation((req, ctx) => {
+          return new Response(JSON.stringify({ success: true, user: req.sanitizedBody, same: ctx.validated.body }), { status: 200 });
         });
+        const wrappedHandler = validateRequest(schema)(nextHandler);
 
-        const wrappedHandler = middleware(nextHandler);
-
-        const mockRequest = {
-          url: 'https://example.com/api/user?name=Next%20User',
-          clone() {
-            return {
-              json: async () => ({ id: 123 })
-            };
-          },
-          json: async () => ({ id: 123 })
-        };
-
-        const response = await wrappedHandler(mockRequest);
+        const response = await wrappedHandler(jsonRequest('https://example.com/api/user', { id: 123, name: 'Next User' }));
         expect(response.status).toBe(200);
 
         const responseData = await response.json();
         expect(responseData.success).toBe(true);
         expect(responseData.user).toEqual({ id: 123, name: 'Next User' });
+        expect(responseData.same).toEqual({ id: 123, name: 'Next User' });
       });
 
       it('40. should block Next.js requests and return Response with status 400 on error', async () => {
-        const middleware = validateRequest(schema);
         const nextHandler = vi.fn();
+        const wrappedHandler = validateRequest(schema)(nextHandler);
 
-        const wrappedHandler = middleware(nextHandler);
-
-        const mockRequest = {
-          url: 'https://example.com/api/user',
-          clone() {
-            return {
-              json: async () => ({ id: 'not-a-number', name: 'Next User' })
-            };
-          },
-          json: async () => ({ id: 'not-a-number', name: 'Next User' })
-        };
-
-        const response = await wrappedHandler(mockRequest);
+        const response = await wrappedHandler(jsonRequest('https://example.com/api/user', { id: 'not-a-number', name: 'Next User' }));
         expect(response.status).toBe(400);
 
         const responseData = await response.json();
         expect(responseData.error).toBe('Bad Request');
         expect(responseData.message).toBe('Schema validation failed');
-        expect(responseData.errors).toBeInstanceOf(Array);
+        expect(responseData.errors).toEqual([{ source: 'body', field: 'id', message: 'Expected type number, got string' }]);
         expect(nextHandler).not.toHaveBeenCalled();
       });
     });
