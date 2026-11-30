@@ -17,6 +17,7 @@ EXPECTED_PUBLIC_NAMES = [
     "VibeShieldSanitizationError",
     "VibeShieldSchemaError",
     "VibeShieldWSGIMiddleware",
+    "append_canary",
     "assert_valid_schema",
     "calculate_shannon_entropy",
     "check_permission",

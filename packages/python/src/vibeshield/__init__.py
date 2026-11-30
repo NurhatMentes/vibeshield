@@ -51,6 +51,7 @@ from .core.ai.prompt_shield import (
     detect_prompt_leak,
     detect_jailbreak,
     generate_canary_token,
+    append_canary,
     PromptShield,
 )
 from .adapters.prompt_shield_middleware import prompt_shield as prompt_shield_middleware
@@ -113,6 +114,7 @@ __all__ = [
     "detect_prompt_leak",
     "detect_jailbreak",
     "generate_canary_token",
+    "append_canary",
     "PromptShield",
     "prompt_shield_middleware",
 ]
