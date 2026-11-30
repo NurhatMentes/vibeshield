@@ -10,10 +10,10 @@ Run with: python examples/rce_usage.py
 import os
 import sys
 
-# Allow importing from src/
+# Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src.rce_detector import detect_rce_patterns
+from vibeshield.rce_detector import detect_rce_patterns
 
 print("=============================================================")
 print("[SECURE] VIBESHIELD RCE SECURITY VALIDATION DEMO")

@@ -3,14 +3,14 @@ import pytest
 from unittest.mock import MagicMock, patch
 from typing import Any, Dict
 
-from src.authorization_protector import (
+from vibeshield.authorization_protector import (
     VibeShieldAuthorizationError,
     PERMISSION_MATRIX,
     check_permission,
     validate_resource_ownership,
     detect_missing_auth_middleware,
 )
-from src.middleware.authorization import (
+from vibeshield.middleware.authorization import (
     require_role,
     require_permission,
     require_ownership,
@@ -438,7 +438,7 @@ def test_require_auth_invalid_permission_format():
     assert "Invalid permission format" in str(exc_info.value)
 
 def test_create_permission_matrix():
-    from src.authorization_protector import create_permission_matrix
+    from vibeshield.authorization_protector import create_permission_matrix
     custom = create_permission_matrix({
         "moderator": {
             "posts": ["read", "write", "delete"]
@@ -449,7 +449,7 @@ def test_create_permission_matrix():
     assert "delete" in custom["admin"]["users"]
 
 def test_check_permission_custom_matrix():
-    from src.authorization_protector import create_permission_matrix, check_permission
+    from vibeshield.authorization_protector import create_permission_matrix, check_permission
     custom = create_permission_matrix({
         "moderator": {
             "posts": ["read", "write", "delete"]

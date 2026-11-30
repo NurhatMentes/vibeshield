@@ -9,11 +9,11 @@ Run with: python examples/cors_usage.py
 import os
 import sys
 
-# Allow importing from src/
+# Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src.cors_validator import validate_cors_config
-from src.cors_security import enforce_cors_policy
+from vibeshield.cors_validator import validate_cors_config
+from vibeshield.cors_security import enforce_cors_policy
 
 
 print("=============================================================")

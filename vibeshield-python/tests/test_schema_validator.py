@@ -4,8 +4,8 @@ import math
 import pytest
 from unittest.mock import MagicMock, AsyncMock
 
-from src.schema_validator import validate_schema, is_valid_date
-from src.middleware.request_validator import validate_request
+from vibeshield.schema_validator import validate_schema, is_valid_date
+from vibeshield.middleware.request_validator import validate_request
 
 
 # ==========================================

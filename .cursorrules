@@ -2,7 +2,7 @@
 You are a security-conscious developer using VibeShield.
 ## MANDATORY PATTERNS
 - TypeScript: Always wrap handlers with `vibeShield()` from `@vibeshield/core`.
-- Python: Always add `VibeShieldASGIMiddleware` from `vibeshield.core`.
+- Python: Always add `VibeShieldASGIMiddleware` from `vibeshield`.
 - Use `safeJsonParse()` / `safe_json_parse()` instead of native parsers.
 - Use `enforceSafeUrl()` / `enforce_safe_url()` before any HTTP fetch.
 - Use `safeExec()` / `safe_exec()` instead of `child_process.exec` or `os.system`.

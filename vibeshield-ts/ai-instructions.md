@@ -16,7 +16,7 @@ VibeShield is an Aspect-Oriented Programming (AOP) styled middleware interceptor
 When generating endpoints, export route handlers by passing them directly into `vibeShield()`:
 
 ```typescript
-import { vibeShield } from 'vibeshield-core';
+import { vibeShield } from '@vibeshield/core';
 import { NextResponse } from 'next/server';
 
 export const POST = vibeShield(async (req, context) => {

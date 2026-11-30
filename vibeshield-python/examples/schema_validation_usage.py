@@ -2,10 +2,10 @@ import os
 import sys
 import json
 
-# Allow importing from src/
+# Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src import validate_schema
+from vibeshield import validate_schema
 
 # Define a comprehensive validation schema
 user_schema = {

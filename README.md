@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
 [![Python](https://img.shields.io/badge/Python-3.9+-green.svg)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/Tests-840%20passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-874%20passing-brightgreen.svg)]()
 [![CI](https://github.com/NurhatMentes/vibeshield/actions/workflows/test.yml/badge.svg)](https://github.com/NurhatMentes/vibeshield/actions)
 [![Dual Stack](https://img.shields.io/badge/Stack-TS%20%2B%20Python-purple.svg)]()
 
@@ -76,8 +76,8 @@ These features are typically found only in enterprise security platforms, now av
 ## ✨ Why VibeShield?
 
 - 🛡️ **15 Security Modules** — Comprehensive protection across all attack vectors
-- 🧪 **840 Passing Tests** — Enterprise-grade reliability with dual-stack parity
-- 🎯 **Zero Dependencies** — No supply-chain risk, serverless-friendly cold starts
+- 🧪 **874 Passing Tests** — Every module is covered on both the TypeScript and Python stacks
+- 🎯 **Zero Dependencies** — The TypeScript core has no runtime dependencies; the Python core needs only `cryptography`. Minimal supply-chain risk, serverless-friendly cold starts
 - 💸 **VibeBudgeter** — Financial circuit-breaker for AI/API costs
 - 🤖 **AI Assistant Native** — Ships with rules files for Cursor, Claude, Copilot, Windsurf & more
 
@@ -104,7 +104,12 @@ yarn add @vibeshield/core
 pip install vibeshield-core
 # or
 poetry add vibeshield-core
+
+# Framework extras (optional)
+pip install "vibeshield-core[fastapi]"   # or [flask]
 ```
+
+> The Python package is imported as `vibeshield` (`from vibeshield import ...`). Its only required runtime dependency is `cryptography` (AES-256-GCM); FastAPI and Flask are optional extras.
 
 ### Python Development Setup
 
@@ -118,20 +123,11 @@ cd vibeshield/vibeshield-python
 python -m venv .venv
 source .venv/bin/activate  # Windows: .venv\Scripts\activate
 
-# Install dependencies
-pip install -r requirements-dev.txt
+# Editable install with dev dependencies (pytest, FastAPI, Flask, httpx...)
+pip install -e ".[dev]"
 ```
 
-**requirements-dev.txt:**
-```
-pytest>=7.0.0
-pytest-asyncio>=0.21.0
-fastapi>=0.100.0
-flask>=2.0.0
-httpx>=0.24.0
-uvicorn>=0.20.0
-cryptography>=41.0.0
-```
+Dependencies are declared once in `pyproject.toml`; `requirements-dev.txt` simply points to the `dev` extra.
 
 ---
 
@@ -175,7 +171,7 @@ export const POST = vibeShield(async (req) => {
 
 ```python
 from fastapi import FastAPI
-from vibeshield.core import VibeShieldASGIMiddleware
+from vibeshield import VibeShieldASGIMiddleware
 
 app = FastAPI()
 
@@ -415,7 +411,7 @@ app.post('/api/chat', promptShieldMiddleware(), (req, res) => {
 ##### Python Example
 ```python
 from flask import request
-from vibeshield.core import prompt_shield_middleware
+from vibeshield import prompt_shield_middleware
 
 @app.route("/api/chat", methods=["POST"])
 @prompt_shield_middleware()
@@ -537,29 +533,29 @@ VibeShield ships with **native rules files** for every major AI coding assistant
 - ✅ Schema validation for all inputs
 - ✅ SSRF/RCE/Deserialization avoidance patterns
 
-👉 **See the [`/ai-rules`](./ai-rules) folder for ready-to-use templates.**
+👉 **Ready-to-use rule files live in the repository root** (`CLAUDE.md`, `AGENTS.md`, `CODEX.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, and the `.cursor/`, `.kiro/`, `.trae/`, `.aider/`, `.amazonq/`, `.codex/` folders).
 
 ---
 
 ## 🧪 Test Coverage
 
-**840 passing tests** with 100% dual-stack parity between TypeScript and Python.
+**874 passing tests** (439 TypeScript + 435 Python). Every module is tested on both stacks; counts differ slightly because each stack has a few framework-specific cases.
 
 | Module | TS Tests | Python Tests | Total |
 |--------|----------|--------------|-------|
-| Stack Trace Sanitizer | 13 | 13 | 26 |
-| JWT Security Validator | 17 | 17 | 34 |
-| CORS Validator | 36 | 32 | 68 |
-| RCE Detector | 32 | 31 | 63 |
+| Stack Trace Sanitizer & Error Handler | 31 | 18 | 49 |
+| JWT Security Validator | 32 | 32 | 64 |
+| CORS Validator | 38 | 34 | 72 |
+| RCE Detector | 36 | 32 | 68 |
 | SSRF Protector | 37 | 28 | 65 |
 | Command Injection | 26 | 27 | 53 |
 | Deserialization | 28 | 33 | 61 |
 | Schema Validator | 40 | 61 | 101 |
-| Authorization | 37 | 46 | 83 |
+| Authorization | 39 | 48 | 87 |
 | Password Policy | 39 | 37 | 76 |
-| Prompt Shield | 44 | 44 | 88 |
-| Core (Cache, Crypto, Budget, Sanitizer) | 71 | 51 | 122 |
-| **TOTAL** | **420** | **420** | **840** |
+| Prompt Shield | 47 | 47 | 94 |
+| Core (Wrapper/Middleware, Cache, Crypto, Budget, Sanitizer, Validation & Logging) | 46 | 38 | 84 |
+| **TOTAL** | **439** | **435** | **874** |
 
 ```bash
 # TypeScript
@@ -590,23 +586,20 @@ vibeshield/
 │   │   │   ├── password-protector.ts
 │   │   │   └── prompt-shield.ts
 │   │   └── middleware/               # Integration wrappers
-│   └── tests/                        # 420 Vitest tests
+│   └── tests/                        # 439 Vitest tests
 │
 ├── vibeshield-python/                # Python stack
-│   ├── src/                          # Mirror of TS modules
+│   ├── vibeshield/                   # Mirror of TS modules (import name: vibeshield)
 │   │   ├── prompt_shield.py
 │   │   └── middleware/
 │   │       └── prompt_shield_middleware.py
-│   └── tests/                        # 420 pytest tests
+│   └── tests/                        # 435 pytest tests
 │
-└── ai-rules/                         # AI assistant integration
-    ├── cursorrules
-    ├── CLAUDE.md
-    ├── copilot-instructions.md
-    ├── windsurfrules
-    ├── clinerules
-    ├── AGENTS.md
-    └── ...
+└── (repository root)                 # AI assistant integration rules
+    ├── CLAUDE.md, AGENTS.md, CODEX.md
+    ├── .cursorrules, .windsurfrules, .clinerules
+    ├── .github/copilot-instructions.md
+    └── .cursor/, .kiro/, .trae/, .aider/, .amazonq/, .codex/
 ```
 
 ---
@@ -638,7 +631,7 @@ vibeshield/
 ### ✅ Completed (Phases 1–5)
 - [x] Dual-stack runtime core (TS + Python)
 - [x] Zero-dependency architecture
-- [x] 15 security modules with 840 tests
+- [x] 15 security modules with 874 tests
 - [x] AI assistant rules for 11+ platforms
 - [x] AES-256-GCM encryption
 - [x] VibeBudgeter financial circuit-breaker
@@ -674,12 +667,12 @@ Contributions are welcome! Please:
 
 ```bash
 # TypeScript
-cd vibeshield-ts && npm install && npm run dev
+cd vibeshield-ts && npm install && npm run build && npm test
 
 # Python
 cd vibeshield-python
-python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]" && pytest
 ```
 
 ---

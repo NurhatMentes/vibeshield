@@ -1,7 +1,7 @@
 import re
 import pytest
-from src.errors import handle_exception, generate_tracking_id
-from src.stack_sanitizer import sanitize_traceback
+from vibeshield.errors import handle_exception, generate_tracking_id
+from vibeshield.stack_sanitizer import sanitize_traceback
 
 
 # ==========================================
