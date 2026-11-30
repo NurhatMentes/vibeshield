@@ -40,11 +40,11 @@ Both checks run in CI and as part of the unit suites (`tests/architecture.test.t
 | `core/sanitization` | Deep sanitizing of strings, objects and URLs (XSS, injection operators, prototype-pollution keys). |
 | `core/validation` | The one schema validator, format checks, per-source request validation. |
 | `core/auth` | Authorization checks and permission matrices, JWT secret validation and enforcement, password policy. |
-| `core/network` | SSRF protection and `enforceSafeUrl`, CORS validation and enforcement, budget-guarded `vibeFetch`. |
+| `core/network` | SSRF protection and `enforceSafeUrl`, CORS validation, enforcement and per-request header resolution, budget-guarded `vibeFetch`. |
 | `core/crypto` | HMAC helpers, password hashing, AES-256-GCM field encryption. |
 | `core/ai` | Prompt-injection shield and canary tokens, daily request/cost budget tracker. |
 | `core/exec` | Shell-input sanitizing and `safeExec`, safe JSON/deserialization helpers. |
-| `core/errors` | Error masking, stack-trace sanitizing, audit and performance logging. |
+| `core/errors` | Error masking, stack-trace sanitizing, audit and performance logging, tracking IDs, production/development detection. |
 | `core/cache` | In-memory response cache with TTL. |
 | `core/scanners` | Heuristic static code scanners (RCE patterns). They are best-effort, not proofs. |
 | `adapters/next` (TS) | `vibeShield()` wrapper for Next.js App Router handlers. |
@@ -66,7 +66,7 @@ TypeScript keeps one file per module with kebab-case names; Python uses the same
 6. Read and validate the body against `validationSchema`; encrypt configured fields (`crypto.encryptFields`).
 7. Call the handler.
 8. Decrypt configured fields in a JSON response; store successful `GET` responses in the cache.
-9. Any thrown error goes through `handleError`: logged in full server-side, returned to the client as a masked `VS-XXXX` code.
+9. Any thrown error goes through `handleError`: logged server-side as one sanitized line (stack trace and `cause` chain), returned to the client as `{ error, message, trackingId }` with a `VS-XXXXXXXX` tracking ID.
 10. Log the audit line / performance warning.
 
 ### Python: ASGI/WSGI middleware
@@ -79,7 +79,7 @@ Every decision lives in `adapters/request_pipeline.py`, written once for both:
 3. `process_body` parses, sanitizes, validates and encrypts the body; a body that cannot be processed is never forwarded.
 4. For cacheable `GET` requests the cache is consulted first.
 5. The application runs; JSON responses are decrypted when needed, cacheable responses are stored.
-6. Exceptions are masked through `core/errors`; the audit log records method, path, status and duration.
+6. Exceptions are masked through `core/errors` (same `{ error, message, trackingId }` body as TypeScript); the audit log records method, path, status and duration.
 
 ## Adding a new protection
 
