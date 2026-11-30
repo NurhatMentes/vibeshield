@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
 [![Python](https://img.shields.io/badge/Python-3.9+-green.svg)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/Tests-874%20passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-910%20passing-brightgreen.svg)]()
 [![CI](https://github.com/NurhatMentes/vibeshield/actions/workflows/test.yml/badge.svg)](https://github.com/NurhatMentes/vibeshield/actions)
 [![Dual Stack](https://img.shields.io/badge/Stack-TS%20%2B%20Python-purple.svg)]()
 
@@ -83,7 +83,7 @@ These features are typically found only in enterprise security platforms, now av
 ## ✨ Why VibeShield?
 
 - 🛡️ **15 Security Modules** — Comprehensive protection across all attack vectors
-- 🧪 **874 Passing Tests** — Every module is covered on both the TypeScript and Python stacks
+- 🧪 **910 Passing Tests** — Every module is covered on both the TypeScript and Python stacks
 - 🎯 **Zero Dependencies** — The TypeScript core has no runtime dependencies; the Python core needs only `cryptography`. Minimal supply-chain risk, serverless-friendly cold starts
 - 💸 **VibeBudgeter** — Financial circuit-breaker for AI/API costs
 - 🤖 **AI Assistant Native** — Ships with rules files for Cursor, Claude, Copilot, Windsurf & more
@@ -323,9 +323,44 @@ export const GET = vibeShield(async (req) => {
 Complete RBAC + IDOR protection with **static code analysis**:
 
 - 👮 **RBAC Engine:** Role-based + permission-based matrix
-- 🛡️ **IDOR Protection:** Validates resource ownership automatically
+- 🛡️ **IDOR Protection:** Compares the caller with the resource owner that **your server** resolves; a request is denied when the owner cannot be determined
 - 🔍 **Static Analyzer:** Scans routes for missing auth middleware
-- 🎭 **Decorators/Middleware:** `@require_role`, `@require_permission`, `@require_ownership`
+- 🎭 **Decorators/Middleware:** `requireAuth`, `requireRole`, `requirePermission`, `requireOwnership` (Python: `@require_auth`, `@require_role`, `@require_permission`, `@require_ownership`)
+
+Denied requests get a real `401` (no user) or `403` (not allowed) response.
+
+**Ownership check (IDOR):** the owner is never read from the request body or query.
+
+```typescript
+import { requireAuth, requireOwnership } from 'vibeshield-core';
+
+// Express — `req.user` is set by your authentication middleware
+app.get('/api/posts/:id',
+  requireOwnership('id', { getResourceOwnerId: async (id) => (await db.post.find(id))?.authorId }),
+  handler);
+
+// Next.js Route Handler — tell VibeShield how to find the user
+export const GET = requireAuth({
+  getUser: (req) => getSessionUser(req),          // returns { id, role, permissions? } or null
+  resourceIdParam: 'id',                           // read from the route params
+  getResourceOwnerId: async (id) => (await db.post.find(id))?.authorId,
+})(async (req, { params }) => Response.json(await loadPost(params)));
+
+// The resource is the user itself (/api/users/:userId)
+app.get('/api/users/:userId', requireOwnership('userId', { resourceIsOwner: true }), handler);
+```
+
+```python
+from vibeshield import require_ownership
+
+@app.get("/api/posts/{post_id}")
+@require_ownership("post_id", owner_id_extractor=lambda post_id: db.get_author_id(post_id))
+async def get_post(request: Request, post_id: int): ...
+
+@app.get("/api/users/{user_id}")
+@require_ownership("user_id", resource_is_owner=True)
+async def get_profile(request: Request, user_id: int): ...
+```
 
 **Custom permission matrix:**
 ```typescript
@@ -535,7 +570,7 @@ VibeShield ships with **native rules files** for every major AI coding assistant
 
 ## 🧪 Test Coverage
 
-**874 passing tests** (439 TypeScript + 435 Python). Every module is tested on both stacks; counts differ slightly because each stack has a few framework-specific cases.
+**910 passing tests** (461 TypeScript + 449 Python). Every module is tested on both stacks; counts differ slightly because each stack has a few framework-specific cases.
 
 | Module | TS Tests | Python Tests | Total |
 |--------|----------|--------------|-------|
@@ -547,11 +582,11 @@ VibeShield ships with **native rules files** for every major AI coding assistant
 | Command Injection | 26 | 27 | 53 |
 | Deserialization | 28 | 33 | 61 |
 | Schema Validator | 40 | 61 | 101 |
-| Authorization | 39 | 48 | 87 |
+| Authorization | 61 | 62 | 123 |
 | Password Policy | 39 | 37 | 76 |
 | Prompt Shield | 47 | 47 | 94 |
 | Core (Wrapper/Middleware, Cache, Crypto, Budget, Sanitizer, Validation & Logging) | 46 | 38 | 84 |
-| **TOTAL** | **439** | **435** | **874** |
+| **TOTAL** | **461** | **449** | **910** |
 
 ```bash
 # TypeScript
@@ -582,14 +617,14 @@ vibeshield/
 │   │   │   ├── password-protector.ts
 │   │   │   └── prompt-shield.ts
 │   │   └── middleware/               # Integration wrappers
-│   └── tests/                        # 439 Vitest tests
+│   └── tests/                        # 461 Vitest tests
 │
 ├── vibeshield-python/                # Python stack
 │   ├── vibeshield/                   # Mirror of TS modules (import name: vibeshield)
 │   │   ├── prompt_shield.py
 │   │   └── middleware/
 │   │       └── prompt_shield_middleware.py
-│   └── tests/                        # 435 pytest tests
+│   └── tests/                        # 449 pytest tests
 │
 └── (repository root)                 # AI assistant integration rules
     ├── CLAUDE.md, AGENTS.md, CODEX.md
@@ -632,7 +667,7 @@ vibeshield/
 ### ✅ Completed (Phases 1–5)
 - [x] Dual-stack runtime core (TS + Python)
 - [x] Zero-dependency TypeScript core (Python core: `cryptography` only)
-- [x] 15 security modules with 874 tests
+- [x] 15 security modules with 910 tests
 - [x] AI assistant rules for 11+ platforms
 - [x] AES-256-GCM encryption
 - [x] VibeBudgeter financial circuit-breaker
