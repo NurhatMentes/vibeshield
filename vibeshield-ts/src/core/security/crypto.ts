@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { MAX_DEPTH_LIMIT, VibeShieldSanitizationError } from '../sanitizer.js';
 
 // --- HMAC SIGNATURES ---
 
@@ -116,20 +117,29 @@ export function decryptAES(cipherText: string, secret: string): string {
 
 // --- RECURSIVE FIELD ENGINE ---
 
+// Prototip zincirine yazılmasına yol açan anahtarlar (temizleyicideki listeyle aynı): sonuç nesnesine
+// `result[key] =` ile yazılırlarsa `__proto__` anahtarı nesnenin prototipini değiştirirdi.
+const UNSAFE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function processCryptoFields(
   val: any,
   fields: string[],
   encrypt: boolean,
-  secret: string
+  secret: string,
+  depth = 0
 ): any {
   if (!val || typeof val !== 'object') return val;
+  if (depth > MAX_DEPTH_LIMIT) {
+    throw new VibeShieldSanitizationError(`Input nesting exceeds the maximum depth of ${MAX_DEPTH_LIMIT}`);
+  }
 
   if (Array.isArray(val)) {
-    return val.map((item) => processCryptoFields(item, fields, encrypt, secret));
+    return val.map((item) => processCryptoFields(item, fields, encrypt, secret, depth + 1));
   }
 
   const result: any = {};
   for (const [key, value] of Object.entries(val)) {
+    if (UNSAFE_KEYS.has(key)) continue;
     if (fields.includes(key)) {
       if (encrypt) {
         const strVal = typeof value === 'string' ? value : JSON.stringify(value);
@@ -147,7 +157,7 @@ export function processCryptoFields(
         }
       }
     } else if (typeof value === 'object') {
-      result[key] = processCryptoFields(value, fields, encrypt, secret);
+      result[key] = processCryptoFields(value, fields, encrypt, secret, depth + 1);
     } else {
       result[key] = value;
     }

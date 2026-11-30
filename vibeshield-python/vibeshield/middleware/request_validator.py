@@ -86,7 +86,7 @@ def validate_request(
             # Okunamayan gövde "gövde yok" sayılmaz: doğrulanamayan istek reddedilir.
             inputs["body"] = (
                 JsonBody("invalid", message=INVALID_JSON_BODY) if raw_body is None
-                else read_json_body(method, content_type, raw_body)
+                else read_json_body(method, content_type, raw_body, schemas["body"])
             )
         return validate_sources(schemas, inputs)
 

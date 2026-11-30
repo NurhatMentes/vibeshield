@@ -118,7 +118,7 @@ def test_required_query_value_cannot_come_from_the_body(client):
     assert status == 400
     assert data["errors"] == [
         {"source": "query", "field": "token", "message": "Field is required"},
-        {"source": "body", "field": "token", "message": 'Unknown field "token" is not allowed'},
+        {"source": "body", "field": "token", "message": "Unknown field is not allowed"},
     ]
 
 

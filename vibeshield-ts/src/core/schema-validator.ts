@@ -174,9 +174,52 @@ export function assertValidSchema(schema: unknown, path = ''): asserts schema is
 }
 
 const REQUIRED = 'Field is required';
+const NON_FINITE_NUMBER = 'Number must be finite';
+
+/** En fazla bu kadar hata toplanır; fazlası tek bir "çok fazla hata" kaydıyla kesilir. */
+export const MAX_VALIDATION_ERRORS = 100;
+export const TOO_MANY_ERRORS = 'Too many validation errors';
+const MAX_FIELD_PATH_LENGTH = 100;
+
+/** Alan yolu saldırganın gönderdiği anahtarlardan oluşur; yanıtı şişirmemesi için kısaltılır. */
+function truncateFieldPath(path: string): string {
+  if (path.length <= MAX_FIELD_PATH_LENGTH) return path;
+  let end = 0;
+  let count = 0;
+  for (const char of path) {
+    if (count === MAX_FIELD_PATH_LENGTH) return `${path.slice(0, end)}…`;
+    end += char.length;
+    count++;
+  }
+  return path;
+}
+
+const ERROR_LIMIT_REACHED = Symbol('error-limit');
+
+/**
+ * Sınırlı hata listesi. Sınır aşılınca doğrulama tümüyle durdurulur (istisna ile): yüz binlerce
+ * hatalı öğe taşıyan bir gövde ne dev bir yanıt üretir ne de sonuna kadar dolaşılır.
+ */
+class ErrorCollector {
+  readonly items: ValidationError[] = [];
+
+  push(error: ValidationError): void {
+    if (this.items.length >= MAX_VALIDATION_ERRORS) throw ERROR_LIMIT_REACHED;
+    this.items.push({ ...error, field: truncateFieldPath(error.field) });
+  }
+
+  get length(): number {
+    return this.items.length;
+  }
+}
 
 /** Şeması olmayan `object` / `array` değerlerini kopyalar; `__proto__` anahtarı taşınmaz. */
-function cloneFreeform(value: unknown, path: string, depth: number, errors: ValidationError[]): unknown {
+function cloneFreeform(value: unknown, path: string, depth: number, errors: ErrorCollector): unknown {
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    // `1e999` JSON'da geçerlidir ama Infinity olarak ayrıştırılır; hiçbir yerde kabul edilmez.
+    errors.push({ field: path, message: NON_FINITE_NUMBER });
+    return undefined;
+  }
   const isArray = Array.isArray(value);
   if (!isArray && !isPlainObject(value)) return value;
   if (depth >= DEFAULT_MAX_DEPTH) {
@@ -202,7 +245,7 @@ function cloneFreeform(value: unknown, path: string, depth: number, errors: Vali
 const ABSENT = Symbol('absent');
 
 interface Context {
-  errors: ValidationError[];
+  errors: ErrorCollector;
   rejectUnknown: boolean;
 }
 
@@ -213,7 +256,8 @@ function validateObject(data: Record<string, unknown>, schema: SchemaDefinition,
   if (ctx.rejectUnknown) {
     for (const key of Object.keys(data)) {
       if (!hasOwn(schema, key)) {
-        ctx.errors.push({ field: childPath(key), message: `Unknown field "${key}" is not allowed` });
+        // Anahtar metni mesajda yinelenmez: alan yolu onu (kısaltılmış olarak) zaten taşır.
+        ctx.errors.push({ field: childPath(key), message: 'Unknown field is not allowed' });
       }
     }
   }
@@ -331,8 +375,14 @@ export function validateSchema(data: unknown, schema: SchemaDefinition, options?
     return { valid: false, errors: [{ field: '', message: 'Root data must be an object' }] };
   }
 
-  const ctx: Context = { errors: [], rejectUnknown: options?.unknownFields !== 'strip' };
-  const sanitizedData = validateObject(data, schema, '', ctx);
+  const ctx: Context = { errors: new ErrorCollector(), rejectUnknown: options?.unknownFields !== 'strip' };
+  let sanitizedData: Record<string, unknown> | undefined;
+  try {
+    sanitizedData = validateObject(data, schema, '', ctx);
+  } catch (signal) {
+    if (signal !== ERROR_LIMIT_REACHED) throw signal;
+    return { valid: false, errors: [...ctx.errors.items, { field: '', message: TOO_MANY_ERRORS }] };
+  }
   const valid = ctx.errors.length === 0;
-  return { valid, errors: ctx.errors, sanitizedData: valid ? sanitizedData : undefined };
+  return { valid, errors: ctx.errors.items, sanitizedData: valid ? sanitizedData : undefined };
 }

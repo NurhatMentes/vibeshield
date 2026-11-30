@@ -103,6 +103,8 @@ const expressMiddleware = validateRequest(registrationSchema);
 
 // Mocking Express req, res, next
 const mockReq: any = {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' }, // a parsed body is only accepted as JSON
   body: {
     username: 'alice',
     email: 'alice@example.com',

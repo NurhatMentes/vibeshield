@@ -243,7 +243,7 @@ describe('VibeShield Core Wrapper (Module A)', () => {
       const { handler, wrapped } = guarded({ email: { type: 'string', format: 'email', required: true } });
       const response = await wrapped(json({ email: 'a@b.co', isAdmin: true }));
       expect(response.status).toBe(400);
-      expect((await response.json()).errors).toEqual([{ source: 'body', field: 'isAdmin', message: 'Unknown field "isAdmin" is not allowed' }]);
+      expect((await response.json()).errors).toEqual([{ source: 'body', field: 'isAdmin', message: 'Unknown field is not allowed' }]);
       expect(handler).not.toHaveBeenCalled();
     });
 
@@ -279,7 +279,7 @@ describe('VibeShield Core Wrapper (Module A)', () => {
       expect(handler).not.toHaveBeenCalled();
     });
 
-    it('validates any method that carries a body and skips bodiless GET / DELETE', async () => {
+    it('validates any method that carries a body and skips bodiless GET', async () => {
       const { handler, wrapped } = guarded({ age: { type: 'number', required: true } });
       expect((await wrapped(json({ age: 5 }, { method: 'DELETE' }))).status).toBe(200);
       expect((await wrapped(json({ age: 5 }, { method: 'PUT' }))).status).toBe(200);
@@ -287,7 +287,9 @@ describe('VibeShield Core Wrapper (Module A)', () => {
 
       const bodiless = vibeShield(async () => new Response('ok'), { validationSchema: { age: { type: 'number', required: true } } });
       expect((await bodiless(new Request('http://localhost/api'))).status).toBe(200);
-      expect((await bodiless(new Request('http://localhost/api', { method: 'DELETE' }))).status).toBe(200);
+      // zorunlu alanı olmayan şema gövdesiz DELETE'i engellemez (zorunlu alan varsa 400: aşağıdaki P11 testi)
+      const optional = vibeShield(async () => new Response('ok'), { validationSchema: { age: { type: 'number' } } });
+      expect((await optional(new Request('http://localhost/api', { method: 'DELETE' }))).status).toBe(200);
     });
 
     it.each(['Application/JSON', 'application/vnd.api+json', 'application/json; charset=utf-8'])('accepts content type %s', async (contentType) => {

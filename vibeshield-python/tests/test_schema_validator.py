@@ -341,7 +341,7 @@ class TestSchemaValidatorRules:
         assert result["valid"] is False
         assert len(result["errors"]) == 1
         assert result["errors"][0]["field"] == "age"
-        assert "Unknown field \"age\" is not allowed" in result["errors"][0]["message"]
+        assert result["errors"][0]["message"] == "Unknown field is not allowed"
 
 
 # ==========================================
@@ -401,7 +401,7 @@ class TestSchemaValidatorNested:
         result = validate_schema(data, schema)
         assert result["valid"] is False
         assert result["errors"][0]["field"] == "user.age"
-        assert "Unknown field \"age\" is not allowed" in result["errors"][0]["message"]
+        assert result["errors"][0]["message"] == "Unknown field is not allowed"
 
     def test_nested_array_element_success_camelcase(self):
         schema = {

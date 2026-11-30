@@ -300,6 +300,51 @@ queryCase('enum in query', { sort: { type: 'string', enum: ['asc', 'desc'] } }, 
 queryCase('numeric enum in query', { size: { type: 'number', enum: [10, 20] } }, [['size', '20']]);
 queryCase('object type cannot come from a query', { filter: { type: 'object' } }, [['filter', '{"a":1}']]);
 
+// --- error cap: at most 100 errors, then one "Too many validation errors" entry ------------
+const many = (count: number, make: (index: number) => Json): Json[] => Array.from({ length: count }, (_unused, index) => make(index));
+schemaCase('exactly 100 errors are all reported', { v: { type: 'array', elementSchema: { type: 'number' } } }, { v: many(100, () => 'x') });
+schemaCase('101 errors are capped', { v: { type: 'array', elementSchema: { type: 'number' } } }, { v: many(101, () => 'x') });
+schemaCase('wrong-typed array items are capped', { v: { type: 'array', elementSchema: { type: 'number' } } }, { v: many(150, () => 'x') });
+schemaCase('unknown fields are capped', { a: { type: 'string' } }, Object.fromEntries(many(150, (index) => [`k${index}`, index])));
+schemaCase('nested errors count towards the same cap', { rows: { type: 'array', elementSchema: { type: 'object', schema: { n: { type: 'number', required: true } } } } }, { rows: many(80, () => ({ n: 'x', extra: 1 })) });
+queryCase('repeated query values are capped', { ids: { type: 'array', elementSchema: { type: 'number' } } }, many(150, () => ['ids', 'x']) as [string, string][]);
+
+// --- reported field paths are truncated to 100 code points -----------------------------
+schemaCase('long unknown key is truncated in the field path', { a: { type: 'string' } }, { ['k'.repeat(300)]: 1 });
+schemaCase('field of exactly 100 characters is not truncated', { a: { type: 'string' } }, { ['k'.repeat(100)]: 1 });
+schemaCase('field of 101 characters is truncated', { a: { type: 'string' } }, { ['k'.repeat(101)]: 1 });
+schemaCase('truncation counts code points, not UTF-16 units', { a: { type: 'string' } }, { ['😀'.repeat(120)]: 1 });
+schemaCase('long nested path is truncated', { o: { type: 'object', schema: { a: { type: 'string' } } } }, { o: { ['n'.repeat(300)]: 1 } });
+
+// --- numbers in messages are written like JavaScript writes them ----------------------
+schemaCase('large bound in a message', { v: { type: 'number', min: 1e21 } }, { v: 5 });
+schemaCase('small bound in a message', { v: { type: 'number', max: 1e-7 } }, { v: 5 });
+schemaCase('integer-valued float bound', { v: { type: 'number', min: 1e20 } }, { v: 5 });
+schemaCase('fractional bound with many digits', { v: { type: 'number', max: 0.1 + 0.2 } }, { v: 5 });
+schemaCase('numbers in an enum message', { v: { type: 'number', enum: [1e21, 1.5e-7, 2.5, 100] } }, { v: 5 });
+schemaCase('length bound written as a float', { v: { type: 'string', min: 3.0 } }, { v: 'ab' });
+
+// --- string patterns use ASCII classes in both languages -------------------------------
+schemaCase('\\d does not match fullwidth digits', { v: { type: 'string', pattern: '^\\d{4}$' } }, { v: '１２３４' });
+schemaCase('\\d matches ASCII digits', { v: { type: 'string', pattern: '^\\d{4}$' } }, { v: '1234' });
+schemaCase('\\w does not match accented letters', { v: { type: 'string', pattern: '^\\w+$' } }, { v: 'café' });
+schemaCase('\\s does not match U+001F', { v: { type: 'string', pattern: '^a\\sb$' } }, { v: 'a\u001fb' });
+schemaCase('\\b uses ASCII word characters', { v: { type: 'string', pattern: '\\bé\\b' } }, { v: 'é' });
+
+// --- deceptive characters in url / email -------------------------------------------------
+const deceptive: Record<string, string[]> = {
+  url: [
+    'http://\ud800', 'http://a.com/\udfff', 'http://a／b.com', 'http://exa​mple.com', 'http://h.com/‮', 'http://a­b.com',
+    'http://a.com/⁠', 'http://a.com/﻿', 'http://a.com/‏', 'http://ａ.com', 'http://a.com/⁤', 'http://a.com/‪',
+  ],
+  email: ['a\ud800@b.co', 'a‮@b.co', 'a​b@c.co', 'a﻿b@c.co', 'a­b@c.co', 'ａ@b.co', 'a⁠@b.co', '\udc00@b.co'],
+};
+for (const [format, values] of Object.entries(deceptive)) {
+  for (const value of values) schemaCase(`${format} rejects deceptive ${JSON.stringify(value)}`, { v: { type: 'string', format } }, { v: value });
+}
+schemaCase('url accepts astral characters in the path', { v: { type: 'string', format: 'url' } }, { v: 'https://example.com/😀' });
+schemaCase('email accepts astral characters in the local part', { v: { type: 'string', format: 'email' } }, { v: '😀@example.com' });
+
 const vectors = cases.map((testCase) => {
   const result =
     testCase.kind === 'schema'
