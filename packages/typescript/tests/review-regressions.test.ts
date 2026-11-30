@@ -322,7 +322,9 @@ describe('F11 — query validation runs before the cache lookup', () => {
       },
       { cache: { enabled: true, keyGenerator: () => 'fixed-key' }, querySchema: { p: { type: 'number', min: 1 } } }
     );
-    expect((await wrapped(new Request('http://localhost/api?p=1'))).status).toBe(200);
+    const first = await wrapped(new Request('http://localhost/api?p=1'));
+    expect(first.status).toBe(200);
+    await first.text(); // yanıt, istemci sonuna kadar okuyunca saklanır
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(await (await wrapped(new Request('http://localhost/api?p=2'))).text()).toBe('fresh');
     expect(calls).toBe(1); // ikinci yanıt önbellekten

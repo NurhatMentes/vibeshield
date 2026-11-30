@@ -33,7 +33,8 @@ from vibeshield import (
     validate_query_pairs,
     validate_schema,
 )
-from vibeshield.core.cache.cache import CachedResponse
+from vibeshield.core.cache.cache import CachedResponse, VibeShieldCache
+from vibeshield.core.cache.cache_policy import build_cache_key
 from vibeshield.adapters.middleware import global_cache
 from vibeshield.adapters.request_validator import validate_request
 from vibeshield.core.validation.schema_validator import MAX_VALIDATION_ERRORS, _anchor_dollar
@@ -311,21 +312,22 @@ async def test_asgi_event_streams_are_never_cached():
 @pytest.mark.asyncio
 async def test_cached_headers_match_the_protocol():
     """WSGI `start_response` metin, ASGI bayt başlık ister; önbellek ikisi arasında paylaşılabilir."""
-    global_cache.clear()
-    global_cache.set("GET:/shared", CachedResponse(200, [(b"content-type", b"text/plain"), ("x-mixed", b"1")], b"cached"), 60)
+    # Paylaşım açıkça verilen `cache_store` ile olur; anahtar varsayılan anahtardır (sunucu adı dahil).
+    store = VibeShieldCache()
+    store.set(build_cache_key("GET", "localhost", "/shared", ""), CachedResponse(200, [(b"content-type", b"text/plain"), ("x-mixed", b"1")], b"cached"), 60)
 
     calls = []
 
     def start_response(status, headers, exc_info=None):
         calls.append((status, headers))
 
-    body = VibeShieldWSGIMiddleware(lambda *a: None, cache_enabled=True)(create_environ("/shared"), start_response)
+    body = VibeShieldWSGIMiddleware(lambda *a: None, cache_enabled=True, cache_store=store)(create_environ("/shared"), start_response)
     assert body == [b"cached"]
     assert calls == [("200 OK", [("content-type", "text/plain"), ("x-mixed", "1")])]
 
     send = Recorder()
-    middleware = VibeShieldASGIMiddleware(None, cache_enabled=True)
-    await middleware(_scope("GET", headers=[], path="/shared"), scripted_receive([]), send)
+    middleware = VibeShieldASGIMiddleware(None, cache_enabled=True, cache_store=store)
+    await middleware(_scope("GET", headers=[(b"host", b"localhost")], path="/shared"), scripted_receive([]), send)
     assert send.starts[0]["headers"] == [(b"content-type", b"text/plain"), (b"x-mixed", b"1")]
     assert send.body == b"cached"
 
