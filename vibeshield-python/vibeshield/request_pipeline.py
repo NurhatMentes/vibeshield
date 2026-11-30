@@ -252,7 +252,11 @@ def process_body(raw: bytes, content_type: Optional[str], method: str, options: 
         changed = True
     if not changed:
         return raw
-    return json.dumps(clean, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    try:
+        return json.dumps(clean, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except UnicodeEncodeError:
+        # Eşi olmayan vekil kod noktası (`"\ud800"`): UTF-8 olarak yazılamaz, geçerli metin değildir.
+        raise _bad_request_from("body", [{"field": "", "message": INVALID_JSON_BODY}]) from None
 
 
 # ---------------------------------------------------------------------------
