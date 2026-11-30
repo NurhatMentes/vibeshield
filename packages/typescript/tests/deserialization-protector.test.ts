@@ -39,29 +39,38 @@ describe('Deserialization & Prototype Pollution Protector', () => {
       expect((Object.prototype as any).polluted).toBeUndefined();
     });
 
-    it('5. should strip constructor properties', () => {
+    // A28a: `constructor` / `prototype` are ordinary data keys. They used to be dropped silently;
+    // they are now kept as own data properties and no prototype is touched.
+    it('5. should keep a constructor key as plain own data without touching any prototype', () => {
       const payload = '{"constructor": {"prototype": {"polluted": true}}}';
       const parsed = safeJsonParse<any>(payload);
-      expect(Object.prototype.hasOwnProperty.call(parsed, 'constructor')).toBe(false);
-      expect(parsed.constructor).toBe(Object);
+      expect(Object.prototype.hasOwnProperty.call(parsed, 'constructor')).toBe(true);
+      expect(parsed.constructor).toEqual({ prototype: { polluted: true } });
+      expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
+      expect(Object.prototype.constructor).toBe(Object);
       expect((Object.prototype as any).polluted).toBeUndefined();
+      expect(({} as any).polluted).toBeUndefined();
     });
 
-    it('6. should strip prototype properties', () => {
+    it('6. should keep a prototype key as plain own data', () => {
       const payload = '{"prototype": {"polluted": true}}';
       const parsed = safeJsonParse<any>(payload);
-      expect(Object.prototype.hasOwnProperty.call(parsed, 'prototype')).toBe(false);
-      expect(parsed.prototype).toBeUndefined();
+      expect(Object.getOwnPropertyDescriptor(parsed, 'prototype')).toEqual({
+        value: { polluted: true },
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
       expect((Object.prototype as any).polluted).toBeUndefined();
     });
 
-    it('7. should strip prototype pollution nested inside arrays', () => {
+    it('7. should strip __proto__ nested inside arrays and keep constructor as data', () => {
       const payload = '[{"__proto__": {"polluted": true}}, {"constructor": {"prototype": {"polluted": true}}}]';
       const parsed = safeJsonParse<any[]>(payload);
       expect(Object.prototype.hasOwnProperty.call(parsed[0], '__proto__')).toBe(false);
       expect(Object.getPrototypeOf(parsed[0])).toBe(Object.prototype);
-      expect(Object.prototype.hasOwnProperty.call(parsed[1], 'constructor')).toBe(false);
-      expect(parsed[1].constructor).toBe(Object);
+      expect(Object.prototype.hasOwnProperty.call(parsed[1], 'constructor')).toBe(true);
+      expect(Object.getPrototypeOf(parsed[1])).toBe(Object.prototype);
       expect((Object.prototype as any).polluted).toBeUndefined();
     });
 
@@ -133,8 +142,12 @@ describe('Deserialization & Prototype Pollution Protector', () => {
     it('17. should return empty object for empty or whitespace-only inputs', () => {
       expect(enforceSafeJson('')).toEqual({});
       expect(enforceSafeJson('   ')).toEqual({});
-      expect(enforceSafeJson(null as any)).toEqual({});
-      expect(enforceSafeJson(undefined as any)).toEqual({});
+    });
+
+    // A28b: null / undefined used to be treated as an empty body; only strings are accepted now.
+    it('17b. should reject null and undefined with the typed error', () => {
+      expect(() => enforceSafeJson(null as any)).toThrow(VibeShieldDeserializationError);
+      expect(() => enforceSafeJson(undefined as any)).toThrow(VibeShieldDeserializationError);
     });
 
     it('18. should parse valid JSON text', () => {

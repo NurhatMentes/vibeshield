@@ -13,10 +13,19 @@ export type { CorsSecurityCheckResult, ResolveCorsOptions } from './core/network
 export { detectRcePatterns } from './core/scanners/rce-detector.js';
 export { validateUrl } from './core/network/ssrf-protector.js';
 export { enforceSafeUrl, VibeShieldSSRFError } from './core/network/ssrf-security.js';
-export { sanitizeShellInput, validateSafeCommand, VibeShieldCommandInjectionError } from './core/exec/command-sanitizer.js';
-export { safeExec } from './core/exec/safe-exec.js';
+export {
+  sanitizeShellInput,
+  validateSafeCommand,
+  DEFAULT_COMMAND_POLICIES,
+  VibeShieldCommandInjectionError,
+  VibeShieldCommandPolicyError
+} from './core/exec/command-sanitizer.js';
+export type { ArgumentKind, CommandPolicy, CommandPolicyMap, DefaultFlag, FlagWithValue, PatternSpec } from './core/exec/command-sanitizer.js';
+export { safeExec, VibeShieldExecLimitError, VibeShieldExecStartError } from './core/exec/safe-exec.js';
+export type { ExecResult, ExecStartErrorCode, SafeExecOptions } from './core/exec/safe-exec.js';
 export * from './types/index.js';
 export { safeJsonParse, detectUnsafeDeserialization, VibeShieldDeserializationError } from './core/exec/deserialization-protector.js';
+export type { SafeJsonOptions } from './core/exec/deserialization-protector.js';
 export { enforceSafeJson } from './core/exec/safe-parser.js';
 export { validateSchema, assertValidSchema, VibeShieldSchemaError } from './core/validation/schema-validator.js';
 export { validateRequest } from './adapters/http/request-validator.js';

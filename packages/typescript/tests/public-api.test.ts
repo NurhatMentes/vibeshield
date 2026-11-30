@@ -4,13 +4,17 @@ import * as api from '../src/index.js';
 // Pins the package-root public API: every runtime name exported before the monorepo restructure stays exported.
 const EXPECTED_EXPORTS = [
   'COMMON_PASSWORDS',
+  'DEFAULT_COMMAND_POLICIES',
   'DEFAULT_SKIP_FIELDS',
   'PromptShield',
   'VibeShieldAuthorizationError',
   'VibeShieldCache',
   'VibeShieldCommandInjectionError',
+  'VibeShieldCommandPolicyError',
   'VibeShieldCorsError',
   'VibeShieldDeserializationError',
+  'VibeShieldExecLimitError',
+  'VibeShieldExecStartError',
   'VibeShieldSSRFError',
   'VibeShieldSanitizationError',
   'VibeShieldSchemaError',

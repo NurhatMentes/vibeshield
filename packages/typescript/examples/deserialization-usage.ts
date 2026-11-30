@@ -51,8 +51,10 @@ try {
   console.log(`\n🛡️ VibeShield safeJsonParse:`);
   console.log(`  - user: ${safeParsed.user}`);
   console.log(`  - role: ${safeParsed.role}`);
-  console.log(`  - __proto__: ${safeParsed.__proto__}`); // Should be undefined
-  console.log(`  - constructor: ${safeParsed.constructor}`); // Should be undefined
+  console.log(`  - own keys: ${JSON.stringify(Object.keys(safeParsed))}`); // "__proto__" is dropped
+  // "constructor" is ordinary data: kept as an own property, never as a prototype link
+  console.log(`  - constructor (own data): ${JSON.stringify(safeParsed.constructor)}`);
+  console.log(`  - isSuperAdmin on the result: ${safeParsed.isSuperAdmin}`); // undefined
   console.log(`  - Global Object Pollution Check (isAdmin): ${(Object.prototype as any).isAdmin}`); // Should be undefined
 } catch (error) {
   console.log(`❌ Parse failed: ${(error as any).message}`);
@@ -81,7 +83,7 @@ try {
 
 console.log('\nParsing with custom max depth set to 80:');
 try {
-  const parsed = safeJsonParse<any>(nestedPayload, { maxDepth: 80 });
+  safeJsonParse<any>(nestedPayload, { maxDepth: 80 });
   console.log('✅ Successfully parsed deep JSON payload by overriding maxDepth limit!');
 } catch (error) {
   console.log(`❌ Failed: ${(error as any).message}`);
@@ -99,6 +101,20 @@ const validBody = '{"active": true}';
 console.log(`Parsing valid body: "${validBody}"`);
 const parsedValid = enforceSafeJson(validBody);
 console.log('Result:', parsedValid);
+
+for (const body of ['[1, 2, 3]', 'null', '{"n": NaN}']) {
+  try {
+    enforceSafeJson(body);
+    console.log(`Parsed "${body}"? (should not happen)`);
+  } catch (error) {
+    console.log(`🛡️ Rejected body "${body}": ${(error as Error).message}`);
+  }
+}
+try {
+  enforceSafeJson('{"a": "' + 'x'.repeat(2000) + '"}', { maxBytes: 1024 });
+} catch (error) {
+  console.log(`🛡️ Rejected 2 KB body with maxBytes 1024: ${(error as Error).message}`);
+}
 console.log('\n');
 
 // 4. Static Scanning for Unsafe Deserialization

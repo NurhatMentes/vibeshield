@@ -43,9 +43,9 @@ Both checks run in CI and as part of the unit suites (`tests/architecture.test.t
 | `core/network` | SSRF protection and `enforceSafeUrl`, CORS validation, enforcement and per-request header resolution, budget-guarded `vibeFetch`. |
 | `core/crypto` | HMAC helpers, password hashing, AES-256-GCM field encryption. |
 | `core/ai` | Prompt-injection shield and canary tokens, daily request/cost budget tracker. |
-| `core/exec` | Shell-input sanitizing and `safeExec`, safe JSON/deserialization helpers. |
+| `core/exec` | Command allow-list with per-command argument policies, `safeExec` (bounded execution of an allow-listed program), safe JSON/deserialization helpers. |
 | `core/errors` | Error masking, stack-trace sanitizing, audit and performance logging, tracking IDs, production/development detection. |
-| `core/cache` | In-memory response cache with TTL. |
+| `core/cache` | In-memory response cache with TTL (`cache`), and its framework-independent decisions: key, credential rule, `Vary`, what may be stored (`cache-policy` / `cache_policy`). |
 | `core/scanners` | Heuristic static code scanners (RCE patterns). They are best-effort, not proofs. |
 | `adapters/next` (TS) | `vibeShield()` wrapper for Next.js App Router handlers. |
 | `adapters/http` (TS) | Dual-mode Express/Next middlewares: authorization, request validator, password validator, prompt shield. |
@@ -60,12 +60,12 @@ TypeScript keeps one file per module with kebab-case names; Python uses the same
 
 1. Start the audit timer when `logging` is configured.
 2. Validate the query string against `querySchema` (fail closed: `400`).
-3. For `GET` with `cache.enabled`, build the cache key and return a cached response if present.
+3. For `GET` with `cache.enabled`, build the cache key (none for requests with a credential header unless `varyByCredentials`, and none for conditional, `Range` or body-carrying requests) and return a cached response if present. The cache belongs to this `vibeShield()` call.
 4. Sanitize route params (`context.params`).
 5. Wrap the request in a sanitizing proxy: `url`/`nextUrl`, `json()`, `text()`, `formData()` and `clone()` all return sanitized data.
 6. Read and validate the body against `validationSchema`; encrypt configured fields (`crypto.encryptFields`).
 7. Call the handler.
-8. Decrypt configured fields in a JSON response; store successful `GET` responses in the cache.
+8. Decrypt configured fields in a JSON response; hand a cacheable `200` `GET` response to the cache, which copies the body while the client reads it and stores it once it was read completely.
 9. Any thrown error goes through `handleError`: logged server-side as one sanitized line (stack trace and `cause` chain), returned to the client as `{ error, message, trackingId }` with a `VS-XXXXXXXX` tracking ID.
 10. Log the audit line / performance warning.
 
@@ -77,8 +77,8 @@ Every decision lives in `adapters/request_pipeline.py`, written once for both:
 1. Reject ambiguous framing and oversized bodies; decide per content type whether to buffer (JSON, form) or pass through (multipart, binary).
 2. `process_query` sanitizes and validates the query string; path parameters are sanitized.
 3. `process_body` parses, sanitizes, validates and encrypts the body; a body that cannot be processed is never forwarded.
-4. For cacheable `GET` requests the cache is consulted first.
-5. The application runs; JSON responses are decrypted when needed, cacheable responses are stored.
+4. For cacheable `GET` requests the middleware instance's cache is consulted first (same key and credential rule as TypeScript).
+5. The application runs; JSON responses are decrypted when needed, complete cacheable responses are stored (`CacheCapture`).
 6. Exceptions are masked through `core/errors` (same `{ error, message, trackingId }` body as TypeScript); the audit log records method, path, status and duration.
 
 ## Adding a new protection

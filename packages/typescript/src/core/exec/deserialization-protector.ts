@@ -32,6 +32,62 @@ export interface DetectionResult {
   findings: Finding[];
 }
 
+export const DEFAULT_JSON_MAX_DEPTH = 64;
+/** Upper clamp for `maxDepth`: beyond this the parser's own recursion would become the limit. */
+export const JSON_MAX_DEPTH_LIMIT = 256;
+export const DEFAULT_JSON_MAX_BYTES = 1024 * 1024;
+
+/** Options of `safeJsonParse`. `null` or `undefined` means "use the default". */
+export interface SafeJsonOptions {
+  /** Maximum nesting depth (default 64; values above 256 are clamped to 256). */
+  maxDepth?: number | null;
+  /** Maximum size of the UTF-8 encoded text in bytes (default 1 MiB). */
+  maxBytes?: number | null;
+}
+
+interface JsonLimits {
+  maxDepth: number;
+  maxBytes: number;
+}
+
+function resolveJsonLimits(options: SafeJsonOptions | null | undefined): JsonLimits {
+  // null ve undefined "ayarlanmadı, varsayılanı kullan" demektir (Python'daki None gibi).
+  if (options !== undefined && options !== null && (typeof options !== 'object' || Array.isArray(options))) {
+    throw new VibeShieldDeserializationError('Options must be an object.');
+  }
+  for (const key of Object.keys(options ?? {})) {
+    if (key !== 'maxDepth' && key !== 'maxBytes') {
+      throw new VibeShieldDeserializationError('Unknown option; supported options: maxDepth, maxBytes.');
+    }
+  }
+  const maxDepth = options?.maxDepth ?? DEFAULT_JSON_MAX_DEPTH;
+  const maxBytes = options?.maxBytes ?? DEFAULT_JSON_MAX_BYTES;
+  // NaN, kesirli sayı veya metin sınırı sessizce devre dışı bırakmasın.
+  if (typeof maxDepth !== 'number' || !Number.isSafeInteger(maxDepth) || maxDepth < 1) {
+    throw new VibeShieldDeserializationError('maxDepth must be a positive integer.');
+  }
+  if (typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes) || maxBytes < 1) {
+    throw new VibeShieldDeserializationError('maxBytes must be a positive integer.');
+  }
+  return { maxDepth: Math.min(maxDepth, JSON_MAX_DEPTH_LIMIT), maxBytes };
+}
+
+/**
+ * Validates the options, the input type and the size, in that order, and returns the effective limits.
+ * Shared by `safeJsonParse` and `enforceSafeJson` so both apply the same checks before looking at the text.
+ */
+export function checkJsonInput(text: unknown, options?: SafeJsonOptions | null): JsonLimits {
+  const limits = resolveJsonLimits(options);
+  // JSON.parse girdiyi metne çevirir (Buffer, tek elemanlı dizi); sınır denetimleri ise metin varsayar.
+  if (typeof text !== 'string') {
+    throw new VibeShieldDeserializationError('Input must be a string.');
+  }
+  if (text.length > limits.maxBytes || Buffer.byteLength(text, 'utf8') > limits.maxBytes) {
+    throw new VibeShieldDeserializationError(`Payload exceeds the maximum size of ${limits.maxBytes} bytes.`);
+  }
+  return limits;
+}
+
 /**
  * Checks the depth of JSON structures in a text payload.
  * @param text - The raw JSON string.
@@ -40,85 +96,86 @@ export interface DetectionResult {
  */
 function checkJsonDepth(text: string, maxDepth: number): void {
   let depth = 0;
-  let maxReached = 0;
   let inString = false;
   let escape = false;
 
   for (let i = 0; i < text.length; i++) {
-    const c = text[i];
+    const c = text.charCodeAt(i);
     if (inString) {
       if (escape) {
         escape = false;
-      } else if (c === '\\') {
+      } else if (c === 92) {
         escape = true;
-      } else if (c === '"') {
+      } else if (c === 34) {
         inString = false;
       }
-    } else {
-      if (c === '"') {
-        inString = true;
-      } else if (c === '{' || c === '[') {
-        depth++;
-        if (depth > maxReached) maxReached = depth;
-        if (maxReached > maxDepth) {
-          throw new VibeShieldDeserializationError(`Maximum JSON depth of ${maxDepth} exceeded.`);
-        }
-      } else if (c === '}' || c === ']') {
-        depth--;
+    } else if (c === 34) {
+      inString = true;
+    } else if (c === 123 || c === 91) {
+      depth++;
+      if (depth > maxDepth) {
+        throw new VibeShieldDeserializationError(`Maximum JSON depth of ${maxDepth} exceeded.`);
       }
+    } else if (c === 125 || c === 93) {
+      depth--;
     }
   }
 }
 
 /**
- * Custom reviver function for JSON.parse to remove prototype pollution keys.
- * @param key - The property key.
- * @param value - The property value.
- * @returns The cleaned value, or undefined if the key is prototype-polluting.
+ * Copies a parsed value into fresh objects. `__proto__` keys are dropped; every other key,
+ * including `constructor` and `prototype`, is kept as an own data property (defined, never
+ * assigned, so no setter or prototype is touched). Non-finite numbers (`1e999`) are rejected.
  */
-export function safeJsonReviver(key: string, value: any): any {
-  if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-    return undefined;
+function cleanJsonValue(value: unknown): unknown {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new VibeShieldDeserializationError('Non-finite numbers are not allowed.');
+    }
+    return value;
   }
-  return value;
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    const items: unknown[] = new Array(value.length);
+    for (let i = 0; i < value.length; i++) items[i] = cleanJsonValue(value[i]);
+    return items;
+  }
+  const clean: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    if (key === '__proto__') continue;
+    Object.defineProperty(clean, key, {
+      value: cleanJsonValue((value as Record<string, unknown>)[key]),
+      enumerable: true,
+      writable: true,
+      configurable: true
+    });
+  }
+  return clean;
 }
 
 /**
- * Safely parses a JSON string, enforcing nesting limits and stripping prototype pollution.
- * @param text - The JSON string to parse.
- * @param options - Configuration options such as maxDepth.
+ * Safely parses a JSON string: size and nesting limits, no `__proto__` keys, no non-finite numbers.
+ *
+ * Keys named `constructor` or `prototype` are ordinary data and are preserved as own properties.
+ * Code that later deep-merges the result into another object must still guard those keys itself.
+ *
+ * @param text - The JSON text. Only strings are accepted.
+ * @param options - `maxDepth` (default 64) and `maxBytes` (default 1 MiB).
  * @returns The parsed and sanitized value.
- * @throws VibeShieldDeserializationError on nesting limit exceeded or malformed input.
+ * @throws VibeShieldDeserializationError on a non-string input, an invalid option, a limit or malformed JSON.
  */
-export function safeJsonParse<T>(text: string, options?: { maxDepth?: number }): T {
-  const maxDepth = options?.maxDepth ?? 64;
+export function safeJsonParse<T>(text: string, options?: SafeJsonOptions | null): T {
+  const { maxDepth } = checkJsonInput(text, options);
   checkJsonDepth(text, maxDepth);
 
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(text, safeJsonReviver);
-    
-    // Extra guard: recursively clean up objects just in case JSON.parse reviver missed anything due to platform differences
-    const cleanObject = (obj: any): any => {
-      if (obj === null || typeof obj !== 'object') return obj;
-      if (Array.isArray(obj)) {
-        return obj.map(cleanObject);
-      }
-      
-      const clean: any = {};
-      for (const k of Object.keys(obj)) {
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
-          continue;
-        }
-        clean[k] = cleanObject(obj[k]);
-      }
-      return clean;
-    };
-
-    return cleanObject(parsed);
-  } catch (e: any) {
-    if (e instanceof VibeShieldDeserializationError) throw e;
-    throw new VibeShieldDeserializationError(`Malformed JSON payload: ${e.message}`);
+    parsed = JSON.parse(text);
+  } catch {
+    // Motorun hata metni girdiden bir parça içerir; geri yansıtılmaz.
+    throw new VibeShieldDeserializationError('Malformed JSON payload.');
   }
+  return cleanJsonValue(parsed) as T;
 }
 
 /**
