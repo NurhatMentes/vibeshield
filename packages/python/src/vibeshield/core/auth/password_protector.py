@@ -1,192 +1,418 @@
-import math
-import re
-from typing import Any, Dict, List, Optional
+"""
+VibeShield Password Policy (Python)
 
-COMMON_PASSWORDS = {
-    "123456", "password", "123456789", "12345678", "12345", "1234567", "qwerty", "abc123", "letmein", "admin",
-    "welcome", "monkey", "master", "dragon", "login", "princess", "football", "shadow", "sunshine", "trustno1",
-    "1234567890", "1234", "111111", "123123", "password123", "admin123", "admin1234", "qwertyuiop",
-    "hello", "computer", "keyboard", "master123", "guest", "root", "oracle", "secret", "security", "charlie",
-    "alexander", "superman", "batman", "spiderman", "pokemon", "starwars", "soccer", "baseball", "basketball",
-    "hockey", "chelsea", "arsenal", "liverpool", "manchester", "barcelona", "realmadrid", "juventus", "milan",
-    "inter", "bayern", "dortmund", "schalke", "ajax", "psg", "marseille", "lyon", "monaco", "roma",
-    "napoli", "lazio", "fiorentina", "torino", "sampdoria", "genoa", "bologna", "cagliari", "parma", "verona",
-    "udinese", "lecce", "brescia", "spal", "sassuolo", "atalanta", "empoli", "frosinone", "chievo", "palermo",
-    "catania", "bari", "siena", "livorno", "reggina", "messina", "ascoli", "treviso", "triestina", "vicenza",
-    "perugia", "venezia", "ancona", "salernitana", "foggia", "avellino", "taranto", "brindisi", "potenza", "mater",
-    "benvenuto", "amigo", "hola", "bonjour", "gutentag", "ciao", "privet", "nihao", "konnichiwa", "aloha",
-    "sayonara", "adios", "aurevoir", "aufwiedersehen", "arrivederci", "poka", "zajian", "namaste", "shalom",
-    "123456a", "123456b", "123456c", "123456d", "123456e", "123456f", "123456g", "123456h", "123456i", "123456j",
-    "123456k", "123456l", "123456m", "123456n", "123456o", "123456p", "123456q", "123456r", "123456s", "123456t",
-    "123456u", "123456v", "123456w", "123456x", "123456y", "123456z", "qwerty123", "qwerty12345", "qwertyuiop123",
-    "password12", "password1234", "password12345", "password123456", "password1234567", "password12345678",
-    "password123456789", "password1234567890", "letmeout", "letmein123", "letmein1234", "letmein12345", "letmein123456",
-    "welcome1", "welcome12", "welcome123", "welcome1234", "welcome12345", "welcome123456", "monkey123", "monkey1234",
-    "dragon123", "dragon1234", "master1234", "login123", "login1234", "guest123", "guest1234", "root123",
-    "root1234", "secret123", "secret1234", "security123", "security1234", "spiderman1", "superman1", "batman1"
-}
+Rejects passwords that are short, commonly used (also in decorated or leetspeak form),
+dominated by repetition, sequences or keyboard walks, or built from the user's own
+data. The rules are identical in the TypeScript implementation and pinned by
+``test-vectors/password.json``.
 
-def calculate_shannon_entropy(password: str) -> float:
-    if not password:
-        return 0.0
-    length = len(password)
-    frequencies = {}
-    for char in password:
-        frequencies[char] = frequencies.get(char, 0) + 1
-    entropy = 0.0
-    for count in frequencies.values():
-        p = count / length
-        entropy -= p * math.log2(p)
-    return round(entropy, 4)
+Submitted passwords are never echoed in results or reports. All checks are linear in
+the password length, which is bounded by ``max_length``.
+"""
 
-def validate_password(
-    password: str,
-    context: Optional[Dict[str, str]] = None,
-    min_length: int = 12,
-    max_length: int = 128,
-    require_complexity: bool = True
-) -> Dict[str, Any]:
-    errors = []
-    warnings = []
+import unicodedata
+from types import MappingProxyType
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
-    if not password:
-        return {
-            "valid": False,
-            "score": 0,
-            "entropy": 0.0,
-            "errors": ["Password cannot be empty"],
-            "warnings": [],
-            "strength": "very_weak"
-        }
+from .common_passwords import COMMON_PASSWORDS
+from .secret_heuristics import (
+    covered_positions,
+    estimate_strength_bits,
+    find_same_symbol_runs,
+    find_sequence_runs,
+    longest_run,
+    repeats_short_unit,
+    shannon_entropy_per_symbol,
+    symbol_statistics,
+    to_code_points,
+)
 
-    # 1. Length checks
-    if len(password) > max_length:
-        errors.append(f"Password length exceeds maximum limit of {max_length} characters")
-    if len(password) < min_length:
-        errors.append(f"Password is too short (minimum {min_length} characters required)")
+__all__ = [
+    "COMMON_PASSWORDS",
+    "PASSWORD_MESSAGES",
+    "calculate_shannon_entropy",
+    "generate_password_policy_report",
+    "resolve_password_policy",
+    "validate_password",
+]
 
-    password_lower = password.lower()
+PASSWORD_MIN_LENGTH_FLOOR = 8
+PASSWORD_MIN_LENGTH_CEILING = 128
+PASSWORD_MAX_LENGTH_CEILING = 1024
 
-    # 2. Common Password Blacklist check
-    is_common = password_lower in COMMON_PASSWORDS
-    if is_common:
-        errors.append("Password is one of the most commonly used passwords")
+_MIN_CONTEXT_TOKEN_LENGTH = 4
+_MIN_DISTINCT_CHARACTERS = 5
+_MAX_STRAY_LETTERS = 2
+_LONG_RUN_LENGTH = 6
+_REJECTED_SCORE_CAP = 35
+_COMMON_SCORE_CAP = 10
+_LENGTH_SCORE_CAP = 5
+_WARNING_PENALTY = 15
+_FULL_SCORE_BITS = 128
 
-    # 3. Complexity check
-    has_upper = bool(re.search(r"[A-Z]", password))
-    has_lower = bool(re.search(r"[a-z]", password))
-    has_digit = bool(re.search(r"\d", password))
-    has_special = bool(re.search(r"[^A-Za-z0-9]", password))
+PASSWORD_MESSAGES = MappingProxyType({
+    "not_string": "Password must be a string",
+    "empty": "Password cannot be empty",
+    "common": "Password is a commonly used password or a simple variation of one",
+    "complexity": (
+        "Password must contain characters from at least 3 complexity groups "
+        "(uppercase, lowercase, digits, special characters)"
+    ),
+    "few_distinct": "Password has too few distinct characters",
+    "dominant": "Password is dominated by a single repeated character",
+    "repeated_unit": "Password repeats a short unit",
+    "patterns": "Password relies on sequences, keyboard walks or repeated characters",
+    "repetitive_warning": "Password contains repetitive characters",
+    "sequential_warning": "Password contains sequential characters",
+})
 
-    category_count = sum([has_upper, has_lower, has_digit, has_special])
-    if require_complexity and category_count < 3:
-        errors.append("Password must contain characters from at least 3 complexity groups (uppercase, lowercase, digits, special characters)")
 
-    # 4. Context Leak Validation
-    if context:
-        if context.get("username") and len(context["username"]) >= 3:
-            if context["username"].lower() in password_lower:
-                errors.append("Password contains predictable user context information: username")
-        if context.get("firstName") and len(context["firstName"]) >= 3:
-            if context["firstName"].lower() in password_lower:
-                errors.append("Password contains predictable user context information: firstName")
-        if context.get("lastName") and len(context["lastName"]) >= 3:
-            if context["lastName"].lower() in password_lower:
-                errors.append("Password contains predictable user context information: lastName")
-        if context.get("email"):
-            email_parts = re.split(r"[@.]", context["email"].lower())
-            for part in email_parts:
-                if len(part) >= 3 and part in password_lower:
-                    errors.append("Password contains predictable user context information: email parts")
-                    break
-        if context.get("birthDate"):
-            date_parts = re.split(r"[-/.]", context["birthDate"])
-            for part in date_parts:
-                if len(part) >= 2 and part in password_lower:
-                    errors.append("Password contains predictable user context information: birthDate parts")
-                    break
+def _too_long_message(max_length: int) -> str:
+    return f"Password length exceeds maximum limit of {max_length} characters"
 
-    # 5. Repetitive & Sequential pattern check
-    has_repetitive = False
-    for i in range(len(password) - 2):
-        if password[i] == password[i + 1] == password[i + 2]:
-            has_repetitive = True
-            break
-    if has_repetitive:
-        warnings.append("Password contains repetitive characters")
 
-    has_sequential = False
-    for i in range(len(password) - 2):
-        code1 = ord(password[i])
-        code2 = ord(password[i + 1])
-        code3 = ord(password[i + 2])
-        if (code2 == code1 + 1 and code3 == code2 + 1) or (code2 == code1 - 1 and code3 == code2 - 1):
-            has_sequential = True
-            break
-    if has_sequential:
-        warnings.append("Password contains sequential characters")
+def _too_short_message(min_length: int) -> str:
+    return f"Password is too short (minimum {min_length} characters required)"
 
-    # Shannon Entropy
-    entropy = calculate_shannon_entropy(password)
 
-    # 6. Scoring Algorithm
-    score = 0
-    # Length points (max 40)
-    score += min(len(password) * 4, 40)
-    # Complexity points (max 40)
-    score += category_count * 10
-    # Entropy bonus (max 20)
-    score += min(entropy * 5, 20)
+def _context_message(field: str) -> str:
+    return f"Password contains predictable user context information: {field}"
 
-    # Apply reductions
-    if is_common:
-        score = min(score, 10)
-    if len(password) < min_length or len(password) > max_length:
-        score = min(score, 5)
-    if any("context" in e for e in errors):
-        score = max(0, score - 30)
-    if has_repetitive:
-        score = max(0, score - 15)
-    if has_sequential:
-        score = max(0, score - 15)
 
-    score = round(score)
-    score = max(0, min(score, 100))
+# ── Policy options ──────────────────────────────────────────────────────
 
-    # Strength classification
+def resolve_password_policy(
+    min_length: Any = 12, max_length: Any = 128, require_complexity: Any = True
+) -> Tuple[int, int, bool]:
+    """
+    Validates policy options. Invalid configuration raises instead of silently
+    weakening the policy.
+    """
+    if type(min_length) is not int:
+        raise TypeError("[VibeShield] password policy: min_length must be an integer")
+    if min_length < PASSWORD_MIN_LENGTH_FLOOR or min_length > PASSWORD_MIN_LENGTH_CEILING:
+        raise ValueError("[VibeShield] password policy: min_length must be between 8 and 128")
+    if type(max_length) is not int:
+        raise TypeError("[VibeShield] password policy: max_length must be an integer")
+    if max_length < min_length or max_length > PASSWORD_MAX_LENGTH_CEILING:
+        raise ValueError("[VibeShield] password policy: max_length must be between min_length and 1024")
+    if not isinstance(require_complexity, bool):
+        raise TypeError("[VibeShield] password policy: require_complexity must be a bool")
+    return min_length, max_length, require_complexity
+
+
+# ── Character classes (Unicode general categories, same definition as TypeScript) ──
+
+def _is_letter(ch: str) -> bool:
+    return unicodedata.category(ch).startswith("L")
+
+
+def _is_alphanumeric(ch: str) -> bool:
+    category = unicodedata.category(ch)
+    return category.startswith("L") or category == "Nd"
+
+
+def _count_complexity_groups(chars: Sequence[str]) -> int:
+    upper = lower = digit = other = False
+    for ch in chars:
+        category = unicodedata.category(ch)
+        if category in ("Lu", "Lt"):
+            upper = True
+        elif category == "Ll":
+            lower = True
+        elif category == "Nd":
+            digit = True
+        else:
+            other = True
+    return int(upper) + int(lower) + int(digit) + int(other)
+
+
+# ── Leetspeak folding ───────────────────────────────────────────────────
+
+_LEET_COMMON = {"@": "a", "0": "o", "3": "e", "4": "a", "5": "s", "7": "t", "$": "s", "!": "i"}
+# "1" hem "l" hem "i" yerine yazılır; iki olasılık ayrı ayrı denenir.
+_LEET_MAPS: Tuple[Dict[str, str], ...] = ({**_LEET_COMMON, "1": "i"}, {**_LEET_COMMON, "1": "l"})
+
+
+def _fold_leet(chars: Sequence[str], mapping: Mapping[str, str]) -> List[str]:
+    return [mapping.get(ch, ch) for ch in chars]
+
+
+# ── Common passwords ────────────────────────────────────────────────────
+
+def _build_common_lookup() -> Tuple[FrozenSet[str], Tuple[int, ...]]:
+    words = set()
+    lengths = set()
+    for entry in COMMON_PASSWORDS:
+        chars = list(entry)
+        # Listedeki rakamlı girdiler ("trustno1") katlanmış biçimleriyle de bulunabilsin.
+        words.add(entry)
+        for mapping in _LEET_MAPS:
+            words.add("".join(_fold_leet(chars, mapping)))
+        lengths.add(len(chars))
+    return frozenset(words), tuple(sorted(lengths))
+
+
+_COMMON_WORDS, _COMMON_LENGTHS = _build_common_lookup()
+
+
+def _is_common_password(lower_chars: Sequence[str]) -> bool:
+    """
+    True when the password is made of common passwords / base words (as written or in
+    leetspeak) plus decoration: digits and symbols anywhere, at most two stray letters,
+    and the words make up at least half of it.
+    Covers ``Password123!``, ``P@ssw0rd1234``, ``Welcome2025!``, ``passwordpassword``, ``iloveyou2024!A``.
+    """
+    n = len(lower_chars)
+    variants = ["".join(lower_chars)] + ["".join(_fold_leet(lower_chars, mapping)) for mapping in _LEET_MAPS]
+    states = _MAX_STRAY_LETTERS + 1
+    # best[i * states + k]: ilk i karakter, k başıboş harfle kaplandığında kelimelere düşen en çok karakter (-1: yok).
+    best = [-1] * ((n + 1) * states)
+    best[0] = 0
+    for i in range(n):
+        letter = _is_letter(lower_chars[i])
+        matched_lengths: Optional[List[int]] = None
+        for k in range(states):
+            current = best[i * states + k]
+            if current < 0:
+                continue
+            skip_to = (i + 1) * states + (k + 1 if letter else k)
+            if (not letter or k < _MAX_STRAY_LETTERS) and current > best[skip_to]:
+                best[skip_to] = current
+            if matched_lengths is None:
+                matched_lengths = [
+                    length
+                    for length in _COMMON_LENGTHS
+                    if i + length <= n and any(variant[i:i + length] in _COMMON_WORDS for variant in variants)
+                ]
+            for length in matched_lengths:
+                target = (i + length) * states + k
+                if current + length > best[target]:
+                    best[target] = current + length
+    covered = max(best[n * states + k] for k in range(states))
+    return covered > 0 and covered * 2 >= n
+
+
+# ── Context ─────────────────────────────────────────────────────────────
+
+_MAX_SAFE_INTEGER = 2 ** 53 - 1
+
+
+def _context_value_to_string(value: Any) -> Optional[str]:
+    if isinstance(value, str):
+        return value
+    if type(value) is int and -_MAX_SAFE_INTEGER <= value <= _MAX_SAFE_INTEGER:
+        return str(value)
+    return None
+
+
+def _context_tokens(value: str) -> List[str]:
+    """Tokens of a context value worth comparing: the whole value, its alphanumeric tokens and their concatenation."""
+    lowered = value.lower()
+    # E-postanın yalnızca yerel kısmı kullanıcıya özgüdür; alan adı ve TLD ("com") değildir.
+    at = lowered.rfind("@")
+    if at >= 0:
+        lowered = lowered[:at]
+    tokens: List[str] = []
+    current = ""
+    for ch in lowered:
+        if _is_alphanumeric(ch):
+            current += ch
+        elif current:
+            tokens.append(current)
+            current = ""
+    if current:
+        tokens.append(current)
+    out: List[str] = []
+    for candidate in [lowered, "".join(tokens), *tokens]:
+        chars = list(candidate)
+        if len(chars) < _MIN_CONTEXT_TOKEN_LENGTH:
+            continue
+        for form in [candidate, *("".join(_fold_leet(chars, mapping)) for mapping in _LEET_MAPS)]:
+            if form not in out:
+                out.append(form)
+    return out
+
+
+def _password_haystacks(lower_chars: Sequence[str]) -> List[str]:
+    out: List[str] = []
+    for variant in [list(lower_chars), *(_fold_leet(lower_chars, mapping) for mapping in _LEET_MAPS)]:
+        compact = [ch for ch in variant if _is_alphanumeric(ch)]
+        out.extend(["".join(variant), "".join(compact), "".join(reversed(variant)), "".join(reversed(compact))])
+    return out
+
+
+def _find_context_leaks(lower_chars: Sequence[str], context: Mapping[Any, Any]) -> List[str]:
+    haystacks = _password_haystacks(lower_chars)
+    fields: List[str] = []
+    for field, raw in context.items():
+        value = _context_value_to_string(raw)
+        if value is None:
+            continue
+        tokens = _context_tokens(value)
+        if any(token in haystack for token in tokens for haystack in haystacks):
+            fields.append(str(field))
+    return fields
+
+
+# ── Scoring ─────────────────────────────────────────────────────────────
+
+def _classify_strength(score: int) -> str:
     if score < 20:
-        strength = "very_weak"
-    elif score < 40:
-        strength = "weak"
-    elif score < 60:
-        strength = "medium"
-    elif score < 80:
-        strength = "strong"
-    else:
-        strength = "very_strong"
+        return "very_weak"
+    if score < 40:
+        return "weak"
+    if score < 60:
+        return "medium"
+    if score < 80:
+        return "strong"
+    return "very_strong"
 
+
+def _rejected(message: str) -> Dict[str, Any]:
     return {
-        "valid": len(errors) == 0,
-        "score": score,
-        "entropy": entropy,
-        "errors": errors,
-        "warnings": warnings,
-        "strength": strength
+        "valid": False,
+        "score": 0,
+        "entropy": 0.0,
+        "estimated_bits": 0,
+        "errors": [message],
+        "warnings": [],
+        "strength": "very_weak",
     }
 
-def generate_password_policy_report(password: str, context: Optional[Dict[str, str]] = None) -> str:
-    result = validate_password(password, context)
-    status = "✅ SECURE" if result["valid"] else "❌ WEAK"
-    errors_str = "\n".join(f"  - {e}" for e in result["errors"]) if result["errors"] else "  - None"
-    warnings_str = "\n".join(f"  - {w}" for w in result["warnings"]) if result["warnings"] else "  - None"
-    
-    return f"""Password Assessment Report: {status}
-----------------------------------------
-Strength Score: {result['score']}/100 ({result['strength'].upper().replace('_', ' ')})
-Shannon Entropy: {result['entropy']} bits
-Validation Status: {'Pass' if result['valid'] else 'Fail'}
-Errors:
-{errors_str}
-Warnings:
-{warnings_str}
-----------------------------------------"""
+
+def calculate_shannon_entropy(password: Any) -> float:
+    """Shannon entropy in bits per character, counted in code points."""
+    if not isinstance(password, str):
+        return 0.0
+    return shannon_entropy_per_symbol(to_code_points(password))
+
+
+def validate_password(
+    password: Any,
+    context: Optional[Mapping[str, Any]] = None,
+    min_length: int = 12,
+    max_length: int = 128,
+    require_complexity: bool = True,
+) -> Dict[str, Any]:
+    """
+    Validates a password against the policy.
+
+    Args:
+        password: The submitted password. A non-string is rejected, never raised on.
+        context: Data the password must not contain (username, email, name, ...). Every entry is
+            compared; values are strings or integers, other values are ignored.
+        min_length: Minimum length in characters (code points). Integer 8-128.
+        max_length: Maximum length in characters. Integer from ``min_length`` to 1024.
+        require_complexity: Require 3 of the 4 groups upper case, lower case, digits, other.
+
+    Returns:
+        dict with ``valid``, ``score`` (0-100, capped when rejected), ``entropy`` (Shannon bits per
+        character), ``estimated_bits`` (length x log2(character pool)), ``errors``, ``warnings``, ``strength``.
+
+    Raises:
+        TypeError / ValueError: for invalid policy options or a context that is not a mapping.
+    """
+    min_length, max_length, require_complexity = resolve_password_policy(min_length, max_length, require_complexity)
+    if context is not None and not isinstance(context, Mapping):
+        raise TypeError("[VibeShield] password context must be a mapping")
+
+    if not isinstance(password, str):
+        return _rejected(PASSWORD_MESSAGES["not_string"])
+    if len(password) == 0:
+        return _rejected(PASSWORD_MESSAGES["empty"])
+    # Çok uzun girdi hiç incelenmez: iş miktarı max_length ile sınırlı kalır.
+    if len(password) > max_length:
+        return _rejected(_too_long_message(max_length))
+
+    errors: List[str] = []
+    warnings: List[str] = []
+    code_points = to_code_points(password)
+    chars = list(password)
+    lower_chars = list(password.lower())
+    lower_code_points = [ord(ch) for ch in lower_chars]
+    lower_length = len(lower_code_points)
+
+    too_short = len(code_points) < min_length
+    if too_short:
+        errors.append(_too_short_message(min_length))
+
+    common = _is_common_password(lower_chars)
+    if common:
+        errors.append(PASSWORD_MESSAGES["common"])
+
+    if require_complexity and _count_complexity_groups(chars) < 3:
+        errors.append(PASSWORD_MESSAGES["complexity"])
+
+    if context:
+        for field in _find_context_leaks(lower_chars, context):
+            errors.append(_context_message(field))
+
+    distinct, max_count = symbol_statistics(lower_code_points)
+    if distinct < _MIN_DISTINCT_CHARACTERS:
+        errors.append(PASSWORD_MESSAGES["few_distinct"])
+    if max_count * 2 > lower_length:
+        errors.append(PASSWORD_MESSAGES["dominant"])
+    if repeats_short_unit(lower_code_points):
+        errors.append(PASSWORD_MESSAGES["repeated_unit"])
+
+    same_runs = find_same_symbol_runs(lower_code_points, 3)
+    sequence_runs = find_sequence_runs(lower_code_points, {"alphabet": 3, "digits": 3, "keyboard": 5})
+    all_runs = same_runs + sequence_runs
+    if longest_run(all_runs) >= _LONG_RUN_LENGTH or covered_positions(all_runs, lower_length) * 2 >= lower_length:
+        errors.append(PASSWORD_MESSAGES["patterns"])
+    if same_runs:
+        warnings.append(PASSWORD_MESSAGES["repetitive_warning"])
+    if sequence_runs:
+        warnings.append(PASSWORD_MESSAGES["sequential_warning"])
+
+    entropy = shannon_entropy_per_symbol(code_points)
+    estimated_bits = estimate_strength_bits(code_points)
+
+    score = min(100, (estimated_bits * 100) // _FULL_SCORE_BITS)
+    score = max(0, score - _WARNING_PENALTY * len(warnings))
+    # Reddedilen bir parola asla "strong" görünmemeli.
+    if errors:
+        score = min(score, _REJECTED_SCORE_CAP)
+    if common:
+        score = min(score, _COMMON_SCORE_CAP)
+    if too_short:
+        score = min(score, _LENGTH_SCORE_CAP)
+
+    return {
+        "valid": not errors,
+        "score": score,
+        "entropy": entropy,
+        "estimated_bits": estimated_bits,
+        "errors": errors,
+        "warnings": warnings,
+        "strength": _classify_strength(score),
+    }
+
+
+def _report_list(title: str, items: Sequence[str]) -> str:
+    if not items:
+        return f"{title}: None"
+    return f"{title}:\n" + "\n".join(f"  - {item}" for item in items)
+
+
+def generate_password_policy_report(
+    password: Any,
+    context: Optional[Mapping[str, Any]] = None,
+    min_length: int = 12,
+    max_length: int = 128,
+    require_complexity: bool = True,
+) -> str:
+    """Human-readable assessment. The password itself is not part of the report."""
+    result = validate_password(password, context, min_length, max_length, require_complexity)
+    return "\n".join([
+        f"Password Assessment Report: {'✅ ACCEPTED' if result['valid'] else '❌ REJECTED'}",
+        "----------------------------------------",
+        f"Strength Score: {result['score']}/100 ({result['strength'].upper().replace('_', ' ')})",
+        f"Estimated Strength: {result['estimated_bits']} bits (upper bound for a random password of this shape)",
+        f"Shannon Entropy: {result['entropy']:.4f} bits per character",
+        "Validation Status: " + ("Pass" if result["valid"] else "Fail"),
+        _report_list("Errors", result["errors"]),
+        _report_list("Warnings", result["warnings"]),
+        "----------------------------------------",
+    ])

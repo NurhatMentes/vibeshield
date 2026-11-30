@@ -13,6 +13,7 @@ EXPECTED_PUBLIC_NAMES = [
     "VibeShieldCache",
     "VibeShieldCommandInjectionError",
     "VibeShieldDeserializationError",
+    "VibeShieldJwtSecurityError",
     "VibeShieldSSRFError",
     "VibeShieldSanitizationError",
     "VibeShieldSchemaError",

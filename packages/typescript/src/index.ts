@@ -5,7 +5,9 @@ export { handleError } from './core/errors/errorHandler.js';
 export { vibeFetch } from './core/network/fetch.js';
 export { sanitizeStackTrace } from './core/errors/stack-sanitizer.js';
 export { validateJwtSecret } from './core/auth/jwt-validator.js';
-export { enforceJwtSecurity } from './core/auth/jwt-security.js';
+export { enforceJwtSecurity, VibeShieldJwtSecurityError } from './core/auth/jwt-security.js';
+export type { JwtValidationResult } from './core/auth/jwt-validator.js';
+export type { JwtSecurityOptions, JwtSecurityCheckResult } from './core/auth/jwt-security.js';
 export { validateCorsConfig } from './core/network/cors-validator.js';
 export { enforceCorsPolicy } from './core/network/cors-security.js';
 export { detectRcePatterns } from './core/scanners/rce-detector.js';
@@ -37,7 +39,8 @@ export type { AuthOptions } from './adapters/http/authorization.js';
 
 export { validatePassword, calculateShannonEntropy, generatePasswordPolicyReport, COMMON_PASSWORDS } from './core/auth/password-protector.js';
 export { validatePasswordMiddleware } from './adapters/http/password-validator.js';
-export type { PasswordContext, PasswordValidationResult, PasswordPolicyOptions } from './core/auth/password-protector.js';
+export type { PasswordContext, PasswordValidationResult, PasswordPolicyOptions, PasswordStrength } from './core/auth/password-protector.js';
+export type { PasswordMiddlewareOptions } from './adapters/http/password-validator.js';
 
 export { detectPromptInjection, sanitizeForLLM, detectPromptLeak, detectJailbreak, generateCanaryToken, PromptShield } from './core/ai/prompt-shield.js';
 export type { PromptShieldResult, PromptShieldOptions, CanaryToken } from './core/ai/prompt-shield.js';
