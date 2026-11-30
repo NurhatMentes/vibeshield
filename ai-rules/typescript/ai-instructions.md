@@ -7,7 +7,7 @@ This document serves as a contextual guide for LLMs and AI coding assistants (li
 VibeShield is an Aspect-Oriented Programming (AOP) styled middleware interceptor layer for Next.js App Router API Routes (`route.ts`). It automatically performs:
 1. **Input Sanitization**: Cleanses request body, request query, and dynamic route parameters of HTML tags (XSS), SQLi strings, and NoSQL operator scripts (e.g., MongoDB `$gt`).
 2. **GET Response Caching**: In-memory LRU cache limited to 500 records and a maximum TTL of 60 seconds.
-3. **Global Exception Masking**: Intercepts unhandled errors, logs the full stack trace to the console, and returns a safe `VS-XXXX` tracking code to the user.
+3. **Global Exception Masking**: Intercepts unhandled errors, logs the sanitized stack trace to the console, and returns a safe `VS-XXXXXXXX` tracking code to the user.
 
 ---
 
@@ -53,7 +53,7 @@ export interface VibeShieldOptions {
   };
   errors?: {
     maskErrors?: boolean;     // Mask error output with standard JSON. Defaults to true.
-    logErrors?: boolean;      // Log raw error stack to server console. Defaults to true.
+    logErrors?: boolean;      // Log the sanitized error stack (secrets, paths, IPs redacted) to the server console. Defaults to true.
   };
   validationSchema?: SchemaDefinition; // Strict schema for the JSON body. Invalid, malformed or non-JSON bodies get 400.
   querySchema?: SchemaDefinition;      // Schema for the query string (every method). "2" -> 2, "true" -> true before checking.
@@ -84,9 +84,8 @@ AIs should be aware of the following sanitization rules:
   ```json
   {
     "error": "Internal Server Error",
-    "message": "An unexpected error occurred. Please contact support with code: VS-XXXX",
-    "code": "INTERNAL_SERVER_ERROR",
-    "trackingId": "VS-XXXX"
+    "message": "An unexpected error occurred. Reference: VS-XXXXXXXX",
+    "trackingId": "VS-XXXXXXXX"
   }
   ```
-- Dev debug tracking: Search server logs for the matching `VS-XXXX` code to see the raw stack trace.
+- Dev debug tracking: Search server logs for the matching `VS-XXXXXXXX` code to see the sanitized stack trace.

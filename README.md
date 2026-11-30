@@ -56,8 +56,8 @@ if (result.leaked) {
 ### ⏱️ Timing-Safe HMAC Comparison
 Prevent timing attacks with constant-time HMAC comparison. Unlike `===` comparison, this prevents attackers from guessing tokens based on response time differences.
 
-### 📊 Nanosecond Performance Monitoring
-Track endpoint performance with nanosecond precision using `process.hrtime.bigint()`. Identify slow endpoints before they impact users.
+### 📊 Performance Monitoring
+Track endpoint duration with the monotonic nanosecond clock of each runtime (`process.hrtime.bigint()` in TypeScript, `time.perf_counter_ns()` in Python), reported in milliseconds with three decimals. Identify slow endpoints before they impact users.
 
 ### 💸 Financial Circuit-Breaker
 Automatically stop runaway AI costs with VibeBudgeter. Set a daily request or dollar limit; once it is reached, `vibeFetch` blocks further outbound calls until the next UTC day.
@@ -215,12 +215,25 @@ VibeShield is organized into **14 specialized security modules** across 4 phases
 ### 🎯 Phase 1 — Quick Wins
 
 #### 🔒 Stack Trace Sanitizer
-Auto-masks file paths, IP addresses, and database credentials leaked in error messages.
+Redacts what error messages and stack traces tend to leak, before they are logged (`sanitizeStackTrace` / `sanitize_traceback`). Both languages produce the same output (`test-vectors/stack-sanitizer.json`).
 
 ```
 Before: at /home/user/myapp/src/db.ts:42 postgres://admin:pass@192.168.1.100/db
-After:  at [PROJECT_ROOT]/src/db.ts:42 [REDACTED_DB_INFO]
+After:  at [PROJECT_ROOT]/.../src/db.ts:42 [REDACTED_DB_INFO]
 ```
+
+| Leak | Becomes |
+|------|---------|
+| Connection strings of data stores and brokers (`postgres://`, `postgresql+psycopg2://`, `mongodb+srv://`, `redis://`, `sqlserver://`, `clickhouse://`, `amqp://`, …) | `[REDACTED_DB_INFO]` |
+| Credentials in any other URL (`https://user:pass@host/path`; the password may contain `,` `/` `@`) | `https://[REDACTED_CREDENTIALS]@host/path` |
+| `password=` / `pwd=` / `token=` / `secret=` / `api_key=` pairs, `Bearer` / `Basic` values | `password=[REDACTED]`, `Bearer [REDACTED]` |
+| Well-known key formats (`sk-…`, `sk_live_…`, `ghp_…`, `AKIA…`, Slack tokens, JWTs) | `[REDACTED_SECRET]` |
+| Recognised SQL statements, including quoted identifiers and literals; object names in database errors (`relation "users"`) | `SELECT [REDACTED_DB_INFO]`, `relation [REDACTED_DB_INFO]` |
+| Absolute paths under any root (POSIX, `C:\…`, `D:/…`, UNC, `file://`, `~/…`, `../…`), also with spaces in directory names | `[PROJECT_ROOT]/...`, keeping the part from `src/`, `lib/`, `dist/`, `build/`, `test(s)/` on |
+| `node_modules/…` and `site-packages/…` / `venv/…` paths | `[NODE_MODULES]/...`, `[PYTHON_ENV]/...` |
+| IPv4 and IPv6 addresses (compressed forms included) | `[REDACTED_IP]` |
+
+It is a heuristic: it removes the formats above and leaves ordinary text alone (`please update your dependencies and join us`, `Foo::bar`), but it cannot find every secret in free text. Every pattern runs in linear time.
 
 #### 🔐 JWT Security Validator
 Detects weak, hardcoded, or low-entropy JWT secrets with **Shannon entropy analysis**.
@@ -232,19 +245,56 @@ Detects weak, hardcoded, or low-entropy JWT secrets with **Shannon entropy analy
 - ❌ Sequential patterns (`abc`, `qwerty`, `123`)
 
 #### 🌐 CORS Security Validator
-Blocks insecure CORS configurations AI assistants commonly produce:
+Three standalone functions (CORS is not an option of `vibeShield()` or the Python middlewares):
 
-- 🚫 Wildcard origins (`*`) in production
-- 🚫 Wildcard + credentials (CRITICAL vulnerability)
-- 🚫 Sensitive headers exposed (`Authorization`, `Set-Cookie`)
-- 🚫 Dangerous HTTP methods (`TRACE`, `CONNECT`)
+| Function | What it does |
+|----------|--------------|
+| `validateCorsConfig(config)` / `validate_cors_config(config)` | Returns `{ valid, errors, warnings }`. Never throws for malformed input. |
+| `enforceCorsPolicy(config)` / `enforce_cors_policy(config)` | Call once at startup. An invalid configuration throws `VibeShieldCorsError` in production and returns `allowed: false` elsewhere; findings are logged with a `VS-CORS-XXXXXXXX` tracking ID. |
+| `resolveCorsHeaders(origin, config)` / `resolve_cors_headers(origin, config)` | Call per request. Returns the response headers for an allowed origin, `null` / `None` otherwise (also when the configuration is invalid). |
 
-**Subdomain wildcards:**
 ```typescript
-cors: {
-  origins: ['https://example.com', '*.example.com'] // Allows all subdomains
+import { enforceCorsPolicy, resolveCorsHeaders } from 'vibeshield-core';
+
+const corsConfig = {
+  allowedOrigins: ['https://app.example.com', 'https://*.customers.example.com'],
+  allowedMethods: ['GET', 'POST'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowCredentials: false,
+  maxAge: 600,
+};
+enforceCorsPolicy(corsConfig); // startup: throws in production if the configuration is insecure
+
+export async function GET(request: Request) {
+  const cors = resolveCorsHeaders(request.headers.get('origin'), corsConfig);
+  return Response.json({ ok: true }, { headers: cors ?? {} }); // no CORS headers for other origins
 }
 ```
+
+```python
+from vibeshield import enforce_cors_policy, resolve_cors_headers
+
+cors_config = {"allowed_origins": ["https://app.example.com"], "allow_credentials": True, "allowed_methods": ["GET", "POST"]}
+enforce_cors_policy(cors_config)
+headers = resolve_cors_headers(request.headers.get("origin"), cors_config, preflight=request.method == "OPTIONS") or {}
+```
+
+Accepted keys: `allowedOrigins`, `allowCredentials`, `allowedMethods`, `allowedHeaders`, `exposedHeaders`, `maxAge`, their snake_case spellings (`allowed_origins`, …), the `cors`-package shape (`origin`, `credentials`, `methods`) and the framework spellings (`allow_origins`, `allow_credentials`, `allow_methods`, `allow_headers`, `expose_headers`, `max_age`). An unknown key is reported as a warning. Both languages return the same verdicts and messages (`test-vectors/cors.json`); messages name the key and index, never the configured value.
+
+| Rule | Result |
+|------|--------|
+| `*`, or `origin: true` (reflect any origin), with credentials | error, always |
+| `*` / `origin: true` without credentials | error in production, warning elsewhere |
+| Subdomain wildcard (`https://*.example.com`, or `*.example.com` meaning https) over a TLD or a common public suffix (`*.com`, `*.co.uk`, `*.github.io`, `*.vercel.app`, …), or together with credentials | error |
+| RegExp origin that is unanchored, has an unescaped `.`, a wildcard next to the domain, or matches unrelated origins | error |
+| Origin that is not `scheme://host[:port]` (no scheme, path, whitespace or trailing newline, port outside 1–65535, non-canonical IP such as `127.1`), the `null` origin, a boolean / `null` / number in the list, an origin callback | error |
+| Production only: loopback / private-network origins (`localhost`, `127.0.0.2`, `192.168.x.x`, `[::1]`, `*.internal`, `localtest.me`, …), plain `http://` origin with credentials | error |
+| `TRACE` / `CONNECT` / `TRACK`; `*` in methods or headers with credentials; invalid method or header names; `maxAge` that is not a finite non-negative integer | error |
+| `Authorization` / `Set-Cookie` and similar in exposed headers; plain `http://` origin in production; `*` methods without credentials; `maxAge` above 24 h; no origins | warning |
+
+`resolveCorsHeaders` parses the request origin and compares its canonical form: an exact match, a subdomain of a validated wildcard (same scheme and port), or an inspected pattern. It never matches by substring or suffix (`https://app.example.com.evil.com`), never reflects an origin that is not allowed, and adds `Vary: Origin` whenever the answer depends on the origin. `preflight: true` adds `Access-Control-Allow-Methods`, `-Headers` and `-Max-Age`. When it returns `null`, send the response without CORS headers.
+
+> **Environment.** "Production" means: none of `NODE_ENV`, `ENV`, `PYTHON_ENV`, `VIBESHIELD_ENV` is set to `development`, `dev`, `test` or `local` (case-insensitive), or one of them holds any other value. An unset or unknown value (`prod`, `staging`, a typo) is production. Pass `{ production: true | false }` (`production=` in Python) to decide explicitly.
 
 #### 🧼 Input Sanitizer
 
@@ -603,16 +653,17 @@ crypto: {
 // Response returns: { creditCard: "1234-5678-9012-3456" }
 ```
 
-### ⏱️ Nanosecond Performance Monitoring
+### ⏱️ Performance Monitoring
 
 ```typescript
-performanceThresholdMs: 200
+logging: { audit: true, performanceThresholdMs: 200 }
 
-// Output:
-// ⚠️ [VIBESHIELD PERFORMANCE WARNING]
-// Route: POST /api/heavy-calculation
-// Duration: 558 ms (threshold exceeded)
+// Output (one line per event; Python prints the same text):
+// [VIBESHIELD AUDIT] POST /api/heavy-calculation - Status: 200 - Duration: 558.214ms
+// [VIBESHIELD PERFORMANCE WARNING] POST /api/heavy-calculation - Duration: 558.214ms - Threshold: 200.000ms
 ```
+
+Python: `logging={"audit": True, "performance_threshold_ms": 200}`. Line breaks and control characters in the method or path are escaped, so a request cannot forge a log line.
 
 ### ⚡ High-Performance LRU Cache
 
@@ -734,8 +785,8 @@ languages; see [docs/architecture.md](docs/architecture.md).
 | `security.sql` | `'off'` \| `'escape'` | Legacy SQL quote doubling | `'off'` |
 | `security.skipFields` | string[] | Fields that are never modified | password fields |
 | `security.maxDepth` | number | Maximum nesting depth of sanitized input | `64` |
-| `errors.maskErrors` | boolean | Replace exceptions with a safe message + tracking code | `true` |
-| `errors.logErrors` | boolean | Log full stack traces server-side | `true` |
+| `errors.maskErrors` | boolean | Answer unhandled exceptions with `{ "error": "Internal Server Error", "message": "An unexpected error occurred. Reference: VS-XXXXXXXX", "trackingId": "VS-XXXXXXXX" }` (same shape in Python). With `false`, `message` is the error message, still passed through the stack-trace sanitizer | `true` |
+| `errors.logErrors` | boolean | Log the sanitized stack trace and `cause` chain server-side as one line, with the tracking ID (credentials, paths, IPs and SQL are redacted; it is not the raw trace). Python logs through the `VibeShield` logger and does not configure logging: call `logging.basicConfig()` or attach a handler to see it | `true` |
 | `cache.enabled` | boolean | Enable LRU cache for GET requests | `false` |
 | `cache.ttl` | number | Cache TTL in seconds (max 60) | `60` |
 | `cache.limit` | number | Max cached entries (max 500) | `500` |
