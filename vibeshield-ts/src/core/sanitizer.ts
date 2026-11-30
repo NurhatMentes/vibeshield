@@ -29,6 +29,8 @@ export const DEFAULT_SKIP_FIELDS: readonly string[] = [
 ];
 
 export const DEFAULT_MAX_DEPTH = 64;
+/** `maxDepth` için üst sınır: daha büyük değerler yığın taşmasına yol açabilir. */
+export const MAX_DEPTH_LIMIT = 256;
 
 /** Prototip zincirine yazılmasına yol açan anahtarlar. */
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -71,6 +73,8 @@ export function stripHtmlTags(input: string): string {
   // ardından gelen metinle birleşip yeni bir etiket oluşturabilirler (`<<b>script>`).
   let pendingBrackets = 0;
   let cursor = 0;
+  // Bir kez '>' bulunamadıysa ileride de yoktur; her kapanmamış etiket için yeniden aranmaz.
+  let hasClosingBracketAhead = true;
 
   const append = (start: number, end: number) => {
     if (start >= end) return;
@@ -95,8 +99,9 @@ export function stripHtmlTags(input: string): string {
       continue;
     }
 
-    const close = input.indexOf('>', open + 1);
+    const close = hasClosingBracketAhead ? input.indexOf('>', open + 1) : -1;
     if (close === -1) {
+      hasClosingBracketAhead = false;
       cursor = open + 1; // kapanmamış etiket: yalnızca '<' atılır
       continue;
     }
@@ -120,42 +125,46 @@ export function stripHtmlTags(input: string): string {
 }
 
 // Harflerin arasına sekme/satır sonu/kontrol karakteri sokularak gizlenmiş şemaları da yakalar.
+// Şemadan sonra ':' zorunludur; aksi halde "JavaScript developer" gibi düz metin de eşleşirdi.
 const GAP = '[\\u0000-\\u0020]*';
 const obfuscated = (word: string) => word.split('').join(GAP);
 const DANGEROUS_SCHEME = new RegExp(
-  `^[\\u0000-\\u0020]*(?:${obfuscated('javascript')}|${obfuscated('vbscript')}|${obfuscated('data')}${GAP}:${GAP}${obfuscated('text/html')})`,
+  `^${GAP}(?:(?:${obfuscated('javascript')}|${obfuscated('vbscript')})${GAP}:|(${obfuscated('data')}${GAP}:${GAP}${obfuscated('text/html')}))`,
   'i'
 );
-const NUMERIC_ENTITY = /&#(x[0-9a-f]{1,6}|[0-9]{1,7});?/gi;
-const NAMED_SCHEME_ENTITY = /&(colon|tab|newline);/gi;
-const NAMED_ENTITY_VALUES: Record<string, string> = { colon: ':', tab: '\t', newline: '\n' };
+// Tarayıcılar sayısal varlıklarda baştaki sıfırları ve sondaki ';' eksikliğini kabul eder.
+const SCHEME_ENTITY = /&(?:#x0*([0-9a-f]{1,6})|#0*([0-9]{1,7})|(colon|tab|newline|sol));?/gi;
+const NAMED_ENTITY_VALUES: Record<string, string> = { colon: ':', tab: '\t', newline: '\n', sol: '/' };
 
+/** Yalnızca TESPİT için: şemayı gizleyebilecek HTML varlıklarını tek geçişte çözer. */
 function decodeSchemeEntities(value: string): string {
-  return value
-    .replace(NUMERIC_ENTITY, (match, code: string) => {
-      const point = code[0].toLowerCase() === 'x' ? parseInt(code.slice(1), 16) : parseInt(code, 10);
-      return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : match;
-    })
-    .replace(NAMED_SCHEME_ENTITY, (_match, name: string) => NAMED_ENTITY_VALUES[name.toLowerCase()]);
+  return value.replace(SCHEME_ENTITY, (match, hex?: string, decimal?: string, name?: string) => {
+    if (name) return NAMED_ENTITY_VALUES[name.toLowerCase()];
+    const point = hex ? parseInt(hex, 16) : parseInt(decimal as string, 10);
+    const isSurrogate = point >= 0xd800 && point <= 0xdfff;
+    return point > 0 && point <= 0x10ffff && !isSurrogate ? String.fromCodePoint(point) : match;
+  });
 }
+
+const SAFE_SCHEME_PREFIX = 'unsafe-protocol:';
 
 /**
  * Değer tehlikeli bir URL şemasıyla BAŞLIYORSA şemayı etkisizleştirir. Cümle içindeki
  * "javascript:" ifadesi ("I love javascript: it's great") olduğu gibi kalır.
  */
 export function neutralizeDangerousScheme(input: string): string {
-  let value = input;
-  if (!DANGEROUS_SCHEME.test(value)) {
-    if (value.indexOf('&') === -1) return input;
-    // `jav&#x61;script:` gibi HTML varlıklarıyla gizlenmiş şema: yalnızca saldırıysa çözülür.
-    const decoded = decodeSchemeEntities(value);
-    if (decoded === value || !DANGEROUS_SCHEME.test(decoded)) return input;
-    value = decoded;
+  const match = DANGEROUS_SCHEME.exec(input);
+  if (match) {
+    const rest = input.slice(match[0].length);
+    return match[1] ? `${SAFE_SCHEME_PREFIX}text/html${rest}` : `${SAFE_SCHEME_PREFIX}${rest}`;
   }
-  const match = DANGEROUS_SCHEME.exec(value) as RegExpExecArray;
-  const rest = value.slice(match[0].length);
-  const isData = /^[\u0000- ]*d/i.test(match[0]);
-  return isData ? `unsafe-protocol:text/html${rest}` : `unsafe-protocol${rest}`;
+  // `jav&#x61;script:` gibi HTML varlıklarıyla gizlenmiş şema. Çözülmüş metin yalnızca tespit
+  // için kullanılır; çıktıya ASLA yazılmaz (aksi halde `&#60;img&#62;` canlı bir etikete dönüşürdü).
+  // Özgün metnin başına güvenli önek eklemek, değerin artık bir şemayla başlamamasını sağlar.
+  if (input.indexOf('&') !== -1 && DANGEROUS_SCHEME.test(decodeSchemeEntities(input))) {
+    return `${SAFE_SCHEME_PREFIX}${input}`;
+  }
+  return input;
 }
 
 /** Eski SQL kaçışı (yalnızca `sql: 'escape'` ile). Meşru veriyi değiştirir. */
@@ -165,6 +174,19 @@ function escapeSqlLegacy(value: string): string {
     .replace(/--/g, '__')
     .replace(/\/\*/g, '/+')
     .replace(/\*\//g, '+/');
+}
+
+/** Tanınmayan bir mod korumayı sessizce kapatmamalı: bilinmeyen her değer 'strip' sayılır. */
+function resolveXssMode(mode: unknown): 'strip' | 'escape' | 'off' {
+  return mode === 'escape' || mode === 'off' ? mode : 'strip';
+}
+
+/** Geçerli derinlik sınırı: pozitif tam sayı, en fazla MAX_DEPTH_LIMIT. */
+function resolveMaxDepth(requested: unknown): number {
+  if (typeof requested !== 'number' || !Number.isInteger(requested) || requested <= 0) {
+    return DEFAULT_MAX_DEPTH;
+  }
+  return Math.min(requested, MAX_DEPTH_LIMIT);
 }
 
 /**
@@ -179,7 +201,7 @@ export function sanitizeString(val: string, options?: SecurityOptions): string {
   }
 
   let clean = val;
-  const xssMode = options?.xss ?? 'strip';
+  const xssMode = resolveXssMode(options?.xss);
 
   if (xssMode !== 'off') {
     if (xssMode === 'strip') clean = stripHtmlTags(clean);
@@ -206,38 +228,50 @@ function isPlainObject(value: object): boolean {
   return proto === Object.prototype || proto === null;
 }
 
-function sanitizeValue(val: unknown, options: SecurityOptions | undefined, skip: ReadonlySet<string>, depth: number, maxDepth: number, seen: WeakSet<object>): unknown {
-  if (typeof val === 'string') return sanitizeString(val, options);
+interface Traversal {
+  options: SecurityOptions | undefined;
+  skip: ReadonlySet<string>;
+  maxDepth: number;
+  /** Şu an işlenmekte olan kaplar (döngü tespiti). */
+  active: WeakSet<object>;
+  /** İşlenmesi bitmiş kapların sonucu: paylaşılan alt ağaçlar bir kez temizlenir. */
+  finished: WeakMap<object, unknown>;
+}
+
+function sanitizeValue(val: unknown, depth: number, traversal: Traversal): unknown {
+  if (typeof val === 'string') return sanitizeString(val, traversal.options);
   if (val === null || typeof val !== 'object') return val;
 
   const isArray = Array.isArray(val);
   // Date, Map, Set, sınıf örnekleri vb. düzleştirilmeden olduğu gibi döner.
   if (!isArray && !isPlainObject(val)) return val;
 
-  if (depth >= maxDepth) {
-    throw new VibeShieldSanitizationError(`Input nesting exceeds the maximum depth of ${maxDepth}`);
+  if (traversal.finished.has(val)) return traversal.finished.get(val);
+  if (depth >= traversal.maxDepth) {
+    throw new VibeShieldSanitizationError(`Input nesting exceeds the maximum depth of ${traversal.maxDepth}`);
   }
-  if (seen.has(val)) {
+  if (traversal.active.has(val)) {
     throw new VibeShieldSanitizationError('Circular reference detected in input');
   }
-  seen.add(val);
+  traversal.active.add(val);
 
   let result: unknown;
   if (isArray) {
-    result = (val as unknown[]).map((item) => sanitizeValue(item, options, skip, depth + 1, maxDepth, seen));
+    result = (val as unknown[]).map((item) => sanitizeValue(item, depth + 1, traversal));
   } else {
     const sanitizedObj: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(val)) {
-      if (isUnsafeKey(key, options)) continue;
+      if (isUnsafeKey(key, traversal.options)) continue;
       sanitizedObj[key] =
-        typeof value === 'string' && skip.has(key)
+        typeof value === 'string' && traversal.skip.has(key)
           ? value
-          : sanitizeValue(value, options, skip, depth + 1, maxDepth, seen);
+          : sanitizeValue(value, depth + 1, traversal);
     }
     result = sanitizedObj;
   }
 
-  seen.delete(val);
+  traversal.active.delete(val);
+  traversal.finished.set(val, result);
   return result;
 }
 
@@ -248,54 +282,90 @@ function sanitizeValue(val: unknown, options: SecurityOptions | undefined, skip:
  * girdi `VibeShieldSanitizationError` fırlatır.
  */
 export function sanitize<T>(val: T, options?: SecurityOptions): T {
-  const skip = new Set(options?.skipFields ?? DEFAULT_SKIP_FIELDS);
-  const requestedDepth = options?.maxDepth;
-  const maxDepth =
-    typeof requestedDepth === 'number' && requestedDepth > 0 ? requestedDepth : DEFAULT_MAX_DEPTH;
-  return sanitizeValue(val, options, skip, 0, maxDepth, new WeakSet()) as T;
+  return sanitizeValue(val, 0, {
+    options,
+    skip: new Set(options?.skipFields ?? DEFAULT_SKIP_FIELDS),
+    maxDepth: resolveMaxDepth(options?.maxDepth),
+    active: new WeakSet(),
+    finished: new WeakMap(),
+  }) as T;
 }
-
-/** Sorgu anahtarı NoSQL operatörü taşıyor mu? (`$where`, `user[$ne]`) */
-function isOperatorQueryKey(key: string): boolean {
-  return key.startsWith('$') || key.includes('[$');
-}
-
-const RELATIVE_BASE = 'http://vibeshield.invalid';
 
 /**
- * URL'nin sorgu parametrelerini ve parçasını (#...) temizler. Göreli URL'ler göreli kalır.
- * http/https dışındaki şemalar (javascript:, data: ...) ve ayrıştırılamayan girdiler için
- * `about:blank` döner (fail-closed).
+ * Sorgu anahtarı atılmalı mı? Köşeli parantez ya da nokta ile iç içe yazılmış anahtarların
+ * (`user[$ne]`, `a[__proto__][x]`, `a.$where`) her parçası ayrı ayrı denetlenir; sorgu
+ * ayrıştırıcıları bunları iç içe nesnelere çevirir.
+ */
+export function isUnsafeQueryKey(key: string, options?: SecurityOptions): boolean {
+  if (isUnsafeKey(key, options)) return true;
+  return key.split(/[\[\].]/).some((segment) => segment.startsWith('$') || UNSAFE_KEYS.has(segment));
+}
+
+/** Sorgu dizesini temizler. Hiçbir şey değişmediyse özgün metin aynen döner. */
+function sanitizeQueryString(query: string, options?: SecurityOptions): string {
+  if (!query) return query;
+  const original = [...new URLSearchParams(query).entries()];
+  const sanitized = original
+    .filter(([key]) => !isUnsafeQueryKey(key, options))
+    .map(([key, value]) => [key, sanitizeString(value, options)] as [string, string]);
+
+  const unchanged =
+    sanitized.length === original.length &&
+    sanitized.every(([key, value], index) => key === original[index][0] && value === original[index][1]);
+  return unchanged ? query : new URLSearchParams(sanitized).toString();
+}
+
+/** URL parçasını (#...) temizler. Hiçbir şey değişmediyse özgün metin aynen döner. */
+function sanitizeFragment(fragment: string, options?: SecurityOptions): string {
+  if (!fragment) return fragment;
+  let decoded = fragment;
+  try {
+    decoded = decodeURIComponent(fragment);
+  } catch {
+    // geçersiz yüzde kodlaması: ham parça temizlenir
+  }
+  const clean = sanitizeString(decoded, options);
+  return clean === decoded ? fragment : encodeURIComponent(clean);
+}
+
+function joinUrl(base: string, query: string, fragment: string): string {
+  return `${base}${query ? `?${query}` : ''}${fragment ? `#${fragment}` : ''}`;
+}
+
+const BLOCKED_URL = 'about:blank';
+const HAS_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const CONTROL_OR_BACKSLASH = /[\u0000-\u001f\u007f\\]/;
+
+/**
+ * URL'nin sorgu parametrelerini ve parçasını (#...) temizler; yol olduğu gibi kalır.
+ * Göreli URL'ler göreli kalır. Şu girdiler için `about:blank` döner (fail-closed):
+ * http/https dışındaki şemalar, ayrıştırılamayan URL'ler, başka bir sunucuya çözülebilecek
+ * göreli biçimler (`//evil.com`, ters eğik çizgi) ve kontrol karakteri içeren yollar.
  */
 export function sanitizeUrl(urlStr: string, options?: SecurityOptions): string {
-  if (typeof urlStr !== 'string') return 'about:blank';
+  if (typeof urlStr !== 'string') return BLOCKED_URL;
 
-  const isAbsolute = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(urlStr.trim());
-  let url: URL;
-  try {
-    url = isAbsolute ? new URL(urlStr) : new URL(urlStr, RELATIVE_BASE);
-  } catch {
-    return 'about:blank';
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'about:blank';
+  const hashAt = urlStr.indexOf('#');
+  const beforeHash = hashAt === -1 ? urlStr : urlStr.slice(0, hashAt);
+  const fragment = hashAt === -1 ? '' : urlStr.slice(hashAt + 1);
+  const queryAt = beforeHash.indexOf('?');
+  const base = queryAt === -1 ? beforeHash : beforeHash.slice(0, queryAt);
+  const query = queryAt === -1 ? '' : beforeHash.slice(queryAt + 1);
 
-  const sanitizedParams = new URLSearchParams();
-  for (const [key, value] of url.searchParams.entries()) {
-    if (isOperatorQueryKey(key) || isUnsafeKey(key, options)) continue;
-    sanitizedParams.append(key, sanitizeString(value, options));
-  }
-  url.search = sanitizedParams.toString();
-
-  if (url.hash) {
-    let fragment = url.hash.slice(1);
+  if (HAS_SCHEME.test(base.trim())) {
+    let url: URL;
     try {
-      fragment = decodeURIComponent(fragment);
+      url = new URL(urlStr);
     } catch {
-      // geçersiz yüzde kodlaması: ham parça temizlenir
+      return BLOCKED_URL;
     }
-    url.hash = sanitizeString(fragment, options);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return BLOCKED_URL;
+    // Şema, sunucu ve yol URL ayrıştırıcısının normalleştirdiği haliyle alınır.
+    const normalizedBase = url.href.slice(0, url.href.length - url.search.length - url.hash.length);
+    return joinUrl(normalizedBase, sanitizeQueryString(query, options), sanitizeFragment(fragment, options));
   }
 
-  if (isAbsolute) return url.toString();
-  return `${url.pathname}${url.search}${url.hash}`;
+  // Göreli URL: `//host` ve ters eğik çizgili biçimler tarayıcıda başka bir sunucuya gidebilir.
+  if (base.startsWith('//') || CONTROL_OR_BACKSLASH.test(base)) return BLOCKED_URL;
+  return joinUrl(base, sanitizeQueryString(query, options), sanitizeFragment(fragment, options));
 }

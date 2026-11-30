@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - NoSQL operator keys can no longer be rebuilt from a tag prefix (`"<b>$where"` used to come out as `$where`). Any key that changes under sanitization is dropped.
 - Tags are removed by a linear-time scanner instead of backtracking regexes: 80 KB of `<script ` took 1.2 s (Python: 23 s for 200 KB of `<`), now a few milliseconds.
 - Unterminated tags (`<img src=x onerror=…`) are neutralized in Python as well, and nested payloads such as `<<b>script>` can no longer re-assemble into a tag.
-- `javascript:` detection now covers `vbscript:`, `data:text/html`, whitespace/control-character and HTML-entity obfuscation.
+- `javascript:` detection now covers `vbscript:`, `data:text/html`, whitespace/control-character and HTML-entity obfuscation. The scheme must be followed by `:`, so words such as `JavaScript developer` are untouched, and entity-obfuscated values are prefixed rather than decoded (decoded text is never written to the output).
 - Input nested deeper than 64 levels, or circular, raises `VibeShieldSanitizationError` instead of overflowing the stack.
 
 ### Changed (breaking) — sanitizer
@@ -20,7 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A dangerous URL scheme is neutralized only at the start of a value, not inside a sentence.
 - Password fields are never modified (`skipFields` / `skip_fields`).
 - Class instances, `Map`, `Set` etc. pass through unchanged instead of being flattened to `{}`.
-- `sanitizeUrl` sanitizes relative URLs and the fragment, and returns `about:blank` for non-http(s) or unparseable URLs.
+- `sanitizeUrl` sanitizes relative URLs and the fragment, leaves the path and any harmless query/fragment byte-for-byte, drops nested operator/prototype keys (`a[$ne]`, `a[__proto__][x]`), and returns `about:blank` for non-http(s) or unparseable URLs and for relative forms that can resolve to another host (`//evil.com`, backslashes).
+- An unknown `xss` mode falls back to `'strip'`; `maxDepth` must be an integer and is capped at 256; shared (non-cyclic) sub-structures are sanitized once.
+- Python also traverses tuples and `dict`/`list` subclasses.
 - Python: `sanitize(value, options)` accepts the same options; query-string and form keys carrying NoSQL operators or markup are dropped; new exports `sanitize_string`, `escape_html`, `strip_html_tags`.
 
 ### Added

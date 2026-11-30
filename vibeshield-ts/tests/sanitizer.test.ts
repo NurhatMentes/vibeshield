@@ -72,10 +72,10 @@ describe('Sanitizer Module', () => {
     });
 
     it('should run in linear time on hostile input (ReDoS)', () => {
-      for (const payload of ['<script '.repeat(40000), '<'.repeat(300000), '<a'.repeat(150000), '<script>'.repeat(40000)]) {
+      for (const payload of ['<script '.repeat(200000), '<'.repeat(300000), '<a'.repeat(500000), '<script>'.repeat(40000), '&#106;'.repeat(100000)]) {
         const start = performance.now();
         sanitizeString(payload);
-        expect(performance.now() - start).toBeLessThan(500);
+        expect(performance.now() - start).toBeLessThan(1000);
       }
     });
   });
@@ -94,6 +94,36 @@ describe('Sanitizer Module', () => {
       }
     });
 
+    it('should require the colon so ordinary words are not rewritten', () => {
+      for (const text of ['JavaScript developer', 'Javascript', 'Java Script 101', 'vbscript', 'data']) {
+        expect(sanitizeString(text)).toBe(text);
+      }
+      expect(sanitize({ javascript: true, JavaScriptEnabled: 1, vbscriptFoo: 3 })).toEqual({ javascript: true, JavaScriptEnabled: 1, vbscriptFoo: 3 });
+    });
+
+    it('should never decode entities into live markup', () => {
+      const payloads = ['&#106;avascript:&#60;img src=x onerror=alert(1)&#62;', 'jav&#x61;script:&#60;script&#62;alert(1)&#60;/script&#62;', 'jav&#x61;script:R&#38;D &amp; &#60;3'];
+      for (const payload of payloads) {
+        const clean = sanitizeString(payload);
+        expect(clean).toBe(`unsafe-protocol:${payload}`);
+        expect(clean).not.toContain('<');
+        expect(sanitizeString(clean)).toBe(clean);
+      }
+    });
+
+    it('should detect zero-padded and named-entity obfuscation', () => {
+      for (const payload of ['&#00000106;avascript:alert(1)', '&#x000006a;avascript:alert(1)', 'data:text&sol;html;base64,PHNjcmlwdD4=']) {
+        expect(sanitizeString(payload)).toMatch(/^unsafe-protocol:/);
+      }
+      expect(sanitizeString('data&#38;colon;text/html,x')).toBe('data&#38;colon;text/html,x');
+    });
+
+    it('should treat non-ASCII look-alike letters as plain text', () => {
+      for (const text of ['java\u017fcript:alert(1)', 'javascr\u0131pt:alert(1)', 'JAVASCR\u0130PT:alert(1)', '&newl\u0131ne; x']) {
+        expect(sanitizeString(text)).toBe(text);
+      }
+    });
+
     it('should leave the word inside a sentence and harmless data URLs alone', () => {
       expect(sanitizeString("I love javascript: it's great")).toBe("I love javascript: it's great");
       expect(sanitizeString('data:image/png;base64,AAAA')).toBe('data:image/png;base64,AAAA');
@@ -109,6 +139,12 @@ describe('Sanitizer Module', () => {
 
     it('xss: "off" should leave strings untouched', () => {
       expect(sanitizeString('<b>x</b>', { xss: 'off' })).toBe('<b>x</b>');
+    });
+
+    it('an unknown xss mode should fall back to stripping, not disable it', () => {
+      for (const mode of ['Strip', '', false, 0, 'none']) {
+        expect(sanitizeString('<b>x', { xss: mode as any })).toBe('x');
+      }
     });
 
     it('sql: "escape" should apply the legacy escaping only when asked', () => {
@@ -203,6 +239,25 @@ describe('Sanitizer Module', () => {
       expect(sanitize({ a: { b: 1 } }, { maxDepth: 2 })).toEqual({ a: { b: 1 } });
     });
 
+    it('should only accept an integer maxDepth and clamp it', () => {
+      const nested = (levels: number) => { let v: any = 'x'; for (let i = 0; i < levels; i++) v = [v]; return v; };
+      expect(() => sanitize(nested(70), { maxDepth: 2.5 })).toThrow(VibeShieldSanitizationError);
+      expect(sanitize(nested(60), { maxDepth: 2.5 })).toEqual(nested(60));
+      for (const maxDepth of [Infinity, 1e9, 100000]) {
+        expect(() => sanitize(nested(20000), { maxDepth })).toThrow(VibeShieldSanitizationError);
+      }
+      expect(sanitize(nested(200), { maxDepth: 1e9 })).toEqual(nested(200));
+    });
+
+    it('should sanitize heavily shared (non-cyclic) structures in linear time', () => {
+      let shared: any = ['<b>x</b>'];
+      for (let i = 0; i < 40; i++) shared = [shared, shared];
+      const start = performance.now();
+      const result = sanitize(shared) as any;
+      expect(performance.now() - start).toBeLessThan(500);
+      expect(result[0][0]).toBe(result[1][1]);
+    });
+
     it('should reject circular structures but allow shared references', () => {
       const loop: any = { name: 'x' };
       loop.self = loop;
@@ -217,26 +272,39 @@ describe('Sanitizer Module', () => {
     it('should sanitize query parameters in URL strings', () => {
       const parsed = new URL(sanitizeUrl('https://example.com/api?user=<b>admin</b>&role=user&id[$ne]=5&$top=1'));
       expect(parsed.searchParams.get('user')).toBe('admin');
-      expect(parsed.searchParams.get('role')).toBe('user');
       expect([...parsed.searchParams.keys()]).toEqual(['user', 'role']);
     });
 
-    it('should keep ordinary keys that merely contain "$"', () => {
-      expect(sanitizeUrl('https://example.com/?price$=5&q=ok')).toBe('https://example.com/?price%24=5&q=ok');
+    it('should drop nested operator and prototype keys', () => {
+      expect(sanitizeUrl('https://e.com/?a[__proto__][x]=1&constructor[prototype][y]=2&a.$ne=1&%24where=1&a%5B%24ne%5D=2&ok=1')).toBe('https://e.com/?ok=1');
     });
 
-    it('should sanitize relative URLs and keep them relative', () => {
+    it('should return harmless URLs byte-for-byte', () => {
+      for (const url of ['https://example.com/?price$=5&q=ok', 'https://e.com/p#%2541', 'https://e.com/p#100%25', '/p?flag', '/p?x=%E0%A4%A', 'https://e.com/?tab=javascript', 'https://e.com/#javascript-basics', 'https://user:pw@e.com/a?b=1&b=2#c']) {
+        expect(sanitizeUrl(url)).toBe(url);
+      }
+    });
+
+    it('should keep relative URLs relative and unchanged in shape', () => {
       expect(sanitizeUrl('/search?q=<script>alert(1)</script>ok&a[$ne]=1')).toBe('/search?q=ok');
-      expect(sanitizeUrl('/plain/path')).toBe('/plain/path');
+      for (const url of ['/plain/path', 'foo/bar?x=1', '../a', '?x=1', '#frag', '', '/.//evil.com', '/a/..//evil.com']) {
+        expect(sanitizeUrl(url)).toBe(url);
+      }
+    });
+
+    it('should refuse relative forms that can resolve to another host', () => {
+      for (const url of ['//evil.com/x', '\\\\evil.com/x', '/\\evil.com', '\\/evil.com', '/a\\b', '/a\nb']) {
+        expect(sanitizeUrl(url)).toBe('about:blank');
+      }
     });
 
     it('should sanitize the fragment', () => {
       expect(sanitizeUrl('https://example.com/p#<img src=x onerror=alert(1)>')).toBe('https://example.com/p');
-      expect(sanitizeUrl('https://example.com/p#section-2')).toBe('https://example.com/p#section-2');
+      expect(sanitizeUrl('https://example.com/p#a<b>c</b> 100%')).toBe('https://example.com/p#ac%20100%25');
     });
 
     it('should fail closed for dangerous or unparseable URLs', () => {
-      for (const url of ['javascript:alert(document.cookie)', 'data:text/html,<script>1</script>', 'vbscript:x', 'file:///etc/passwd', 'http://[bad', 42 as any]) {
+      for (const url of ['javascript:alert(document.cookie)', 'data:text/html,<script>1</script>', 'vbscript:x', 'file:///etc/passwd', 'http://[bad', 'item:42', 42 as any]) {
         expect(sanitizeUrl(url)).toBe('about:blank');
       }
     });
