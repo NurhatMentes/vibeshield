@@ -5,8 +5,17 @@
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "sideEffects": false,
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.check.json",
+    "lint:arch": "depcruise src --config .dependency-cruiser.cjs",
     "test": "vitest run",
     "prepublishOnly": "npm run build && npm test"
   },
@@ -22,12 +31,27 @@
   ],
   "author": "VibeShield Team",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NurhatMentes/vibeshield.git",
+    "directory": "packages/typescript"
+  },
+  "homepage": "https://github.com/NurhatMentes/vibeshield#readme",
+  "bugs": {
+    "url": "https://github.com/NurhatMentes/vibeshield/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "devDependencies": {
     "@types/node": "^20.11.0",
+    "dependency-cruiser": "^16.10.4",
     "typescript": "^5.3.3",
     "vitest": "^1.2.1"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ]
 }

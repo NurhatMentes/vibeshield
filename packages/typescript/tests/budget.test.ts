@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { globalBudgetTracker } from '../src/core/ai/budget';
-import { vibeFetch } from '../src/core/network/fetch';
+import { globalBudgetTracker } from '../src/core/ai/budget.js';
+import { vibeFetch } from '../src/core/network/fetch.js';
 
 // Mock the native global fetch
 const mockFetch = vi.fn();

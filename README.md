@@ -8,8 +8,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
-[![Python](https://img.shields.io/badge/Python-3.9+-green.svg)](https://www.python.org/)
-[![CI](https://github.com/NurhatMentes/vibeshield/actions/workflows/test.yml/badge.svg)](https://github.com/NurhatMentes/vibeshield/actions)
+[![Python](https://img.shields.io/badge/Python-3.10+-green.svg)](https://www.python.org/)
+[![CI](https://github.com/NurhatMentes/vibeshield/actions/workflows/ci.yml/badge.svg)](https://github.com/NurhatMentes/vibeshield/actions)
 [![Dual Stack](https://img.shields.io/badge/Stack-TS%20%2B%20Python-purple.svg)]()
 
 ---

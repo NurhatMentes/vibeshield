@@ -290,7 +290,7 @@ describe('Prompt Shield', () => {
   describe('promptShieldMiddleware', () => {
     it('41. should allow safe inputs in express middleware', () => {
       const middleware = promptShieldMiddleware();
-      const req = {
+      const req: any = {
         body: {
           prompt: 'Hello AI, how do I write a clean code?'
         }

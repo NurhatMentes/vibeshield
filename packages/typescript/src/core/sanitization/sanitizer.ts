@@ -13,6 +13,7 @@
  */
 
 import { SecurityOptions } from '../../types/index.js';
+import { DEFAULT_MAX_DEPTH, MAX_DEPTH_LIMIT } from './limits.js';
 
 export class VibeShieldSanitizationError extends Error {
   constructor(message: string) {
@@ -28,9 +29,6 @@ export const DEFAULT_SKIP_FIELDS: readonly string[] = [
   'current_password', 'new_password', 'confirm_password', 'password_confirm',
 ];
 
-export const DEFAULT_MAX_DEPTH = 64;
-/** `maxDepth` için üst sınır: daha büyük değerler yığın taşmasına yol açabilir. */
-export const MAX_DEPTH_LIMIT = 256;
 
 /** Prototip zincirine yazılmasına yol açan anahtarlar. */
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
