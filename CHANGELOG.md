@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — request validation and wrapper (TypeScript + Python)
+- **One validation engine.** `validationSchema` (`vibeShield`) and `validation_schema` (Python middlewares) used a second, weaker validator that ignored `format` (except `email`), `pattern`, `enum`, `allowNull` and `trim`, accepted unknown fields, `NaN` and null array elements. They now run the strict schema validator; `validatePayload` / `validate_payload` remain only as a thin wrapper over it.
+- **Fail closed.** With a schema configured, a body that is malformed JSON, not a JSON object, sent with a non-JSON content type, missing on `POST`/`PUT`/`PATCH` or already consumed is answered with `400`; the handler no longer runs unvalidated. `validateRequest` / `@validate_request` used to validate `{}` in these cases.
+- Validation covers every method that carries a body (not only `POST`/`PUT`/`PATCH`); `Content-Type` is matched case-insensitively and `application/*+json` counts as JSON.
+- Body, query and route params are no longer merged into one object in `validateRequest` / `@validate_request`: a body field could shadow a route param or satisfy a rule meant for the query string.
+- Validation errors no longer contain the submitted value (passwords and tokens were echoed in the 400 response), nor the pattern source.
+- A schema with an unknown `type`, `format` or rule name, or a rule on the wrong type (`min` on an object), now throws `VibeShieldSchemaError` at setup instead of silently checking nothing.
+- Only an object's own fields are considered: `constructor`, `toString` etc. no longer satisfy `required` or slip past the unknown-field whitelist (TypeScript). `enum` is strict in Python (`True` no longer matches `1`).
+- Format checks are linear-time and no longer accept a trailing newline in Python. The quadratic e-mail regex on the middleware path (9 s for 80 KB in TypeScript, 12 s for 40 KB in Python) is gone. Python `pattern` rules treat `$` as end of input.
+- A `/g` or `/y` RegExp in `pattern` no longer makes results alternate between valid and invalid.
+- Python middlewares: an aborted upload no longer spins the event loop forever (`http.disconnect` was ignored); chunked WSGI bodies are processed; a body that fails sanitization, validation or encryption is never forwarded; multipart and binary bodies are passed through byte-for-byte instead of being decoded and rewritten; path parameters and Flask `view_args` (via `protect_flask_app`) are sanitized; `NaN` / `Infinity` / overflowing numbers and duplicate keys can no longer produce a body that differs between parsers.
+- Python middlewares never emit a second `http.response.start` / call `start_response` twice without `exc_info`; undecodable query strings and a non-numeric `Content-Length` are a `400`, not an unmasked crash.
+- TypeScript wrapper: `req.clone()` returns an equally protected request; `req.formData()` filters field names like JSON keys and sanitizes file names; `nextUrl.searchParams` is sanitized through every accessor (`entries`, `forEach`, `keys`, `values`, `toString`, `size`, `has`) together with `nextUrl.search` and `href`.
+
+### Changed (breaking) — validation and wrapper
+- `validationSchema` / `validation_schema` reject unknown fields and non-JSON bodies with `400`, and the handler receives the validated, whitelisted data. `validationSchema` validates the body only; use the new `querySchema` / `query_schema` for query parameters.
+- The 400 response is `{ status, error, message, errors: [{ source, field, message }] }` everywhere (`vibeShield`, the Python middlewares, `validateRequest`). `ValidationError.value` is gone.
+- Format rules were tightened or corrected: `uuid` accepts any version (nil, v7); `ipv6` accepts compressed forms; `ipv4` rejects leading zeros; `date` must exist in the calendar and may omit seconds; `url` is http/https only without whitespace, control characters, quotes or credentials and accepts single-label hosts; `phone` needs 7–15 digits; `email` has one documented rule. Results are identical in both languages.
+- A `required` string must be non-empty (after `trim`); `Infinity` is not a number; `undefined` array elements are rejected; class instances are not accepted as `object`; string length is counted in Unicode code points; error messages are the same in both languages (Python used to say `got bool`, `must be a dictionary`).
+- `validateRequest(schema)` validates the body only and no longer looks at the query string or route params; pass `{ body, query, params }` (Python: `body=`, `query=`, `params=`) to validate them, each against its own schema. Results are exposed separately on `ctx.validated` / `req.validated` (Python: `request.state.validated`, Flask `request.validated`). Query parameters and route params that are not in their schema are dropped instead of causing a 400.
+- `@validate_request` raises when it cannot find the request object instead of running the endpoint unvalidated.
+- `req.text()` returns the raw request body, never a sanitized copy, so webhook signatures verify. Sanitization applies to `req.json()` and `req.formData()`.
+- Framework control-flow errors (a string `digest` starting with `NEXT_`, e.g. `redirect()` / `notFound()`) are rethrown instead of becoming a masked 500. Input that cannot be sanitized (too deep, circular) is a `400`, not a `500`.
+- Python middlewares process bodies for every method, reject malformed JSON with `400` when the content type says JSON, forward a JSON body byte-for-byte when sanitization changed nothing, write non-ASCII text unescaped when they do rewrite it, and fix `content-length` after a rewrite. `logging` must be a dict (checked at construction).
+
+### Added
+- `querySchema` (TypeScript) / `query_schema` (Python): validates query parameters for every method, converting string values to the schema's `number` / `boolean` types first.
+- `max_body_bytes` for the Python middlewares (default 10 MiB) → `413` for larger JSON / form / text bodies.
+- The raw request body for signature verification in Python: `scope["vibeshield.raw_body"]` (ASGI) / `environ["vibeshield.raw_body"]` (WSGI).
+- `protect_flask_app(app, **options)`; exports `assertValidSchema` / `assert_valid_schema`, `VibeShieldSchemaError`, `validateQueryPairs` / `validate_query_pairs`, `isJsonContentType` / `is_json_content_type` and the format checkers (`isEmail`, `isUrl`, … / `vibeshield.formats`); `validateSchema(data, schema, { unknownFields: 'strip' })`; `pattern` may be a source string.
+- `test-vectors/schema-validator.json`: shared schema and query-validation vectors asserted by both test suites (regenerate with `npx vite-node scripts/generate-schema-vectors.ts`).
+
 ### Security — sanitizer rewrite (TypeScript + Python)
 - A `__proto__` key in the input no longer becomes the prototype of the sanitized object (the wrapper used to introduce a prototype injection that raw `JSON.parse` does not have). `constructor` and `prototype` keys are dropped too.
 - NoSQL operator keys can no longer be rebuilt from a tag prefix (`"<b>$where"` used to come out as `$where`). Any key that changes under sanitization is dropped.
