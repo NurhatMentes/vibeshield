@@ -1,6 +1,6 @@
 import time
 import pytest
-from src.cache import VibeShieldCache
+from vibeshield.cache import VibeShieldCache
 
 def test_cache_set_and_get():
     cache = VibeShieldCache(max_size=3, default_ttl=5.0)

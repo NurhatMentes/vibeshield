@@ -1,6 +1,6 @@
 import pytest
-from src.validation import validate_payload
-from src.logging import start_audit_timer, end_audit_timer
+from vibeshield.validation import validate_payload
+from vibeshield.logging import start_audit_timer, end_audit_timer
 
 schema = {
     "user": {

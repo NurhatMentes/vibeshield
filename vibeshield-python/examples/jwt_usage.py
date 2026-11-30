@@ -10,11 +10,11 @@ Run with: python examples/jwt_usage.py
 import os
 import sys
 
-# Allow importing from src/
+# Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src.jwt_validator import validate_jwt_secret
-from src.jwt_security import enforce_jwt_security
+from vibeshield.jwt_validator import validate_jwt_secret
+from vibeshield.jwt_security import enforce_jwt_security
 
 
 print("=============================================================")

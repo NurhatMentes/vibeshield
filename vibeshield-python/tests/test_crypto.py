@@ -1,5 +1,5 @@
 import pytest
-from src.security.crypto import (
+from vibeshield.security.crypto import (
     generate_hmac,
     verify_hmac,
     hash_password,

@@ -10,10 +10,10 @@ Run with: python examples/deserialization_usage.py
 import os
 import sys
 
-# Allow importing from src/
+# Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src import (
+from vibeshield import (
     safe_json_parse,
     detect_unsafe_deserialization,
     enforce_safe_json,

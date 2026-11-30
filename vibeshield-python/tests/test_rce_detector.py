@@ -1,5 +1,5 @@
 import pytest
-from src.rce_detector import detect_rce_patterns, mask_comments_and_strings
+from vibeshield.rce_detector import detect_rce_patterns, mask_comments_and_strings
 
 
 class TestRceDetector:
@@ -295,7 +295,7 @@ eval(dynamic_expr)
         assert result["findings"][1]["line"] == 4
 
     def test_is_dynamic_helpers(self):
-        from src.rce_detector import _is_dynamic
+        from vibeshield.rce_detector import _is_dynamic
         assert _is_dynamic("1000") is False
         assert _is_dynamic("3.14") is False
         assert _is_dynamic('"hello"') is False
