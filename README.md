@@ -307,12 +307,75 @@ Performs static URL analysis with **IP bypass decoding**:
 - ✅ Detects IDN homograph attacks (Latin/Cyrillic mixing)
 
 #### 💉 Command Injection Protection
-**Strict whitelist** approach — allows only `[a-zA-Z0-9_\-\.@:]+` in arguments.
+`safeExec` / `safe_exec` runs an **allow-listed external program with validated arguments**, without a shell.
+It is not a replacement for `eval()` / `exec()`: it never evaluates code.
 
-- 🛡️ Blocks shell metacharacters (`;`, `|`, `&`, `$`, `` ` ``)
-- 🛡️ Blocks null byte & newline injection
-- 🛡️ Blocks path traversal (`../../../etc/passwd`)
-- 🛡️ **Forces `shell: false`** in all spawn wrappers
+- 🛡️ **Per-command argument policy.** Every allowed program declares the options it accepts and what its positional
+  arguments must look like (`hostname`, `ip`, `hostname-or-ip`, `url` or a pattern). An argument starting with `-`
+  that is not one of the command's `allowedFlags` is rejected, so option injection (`-o file`, `-K config`, `-f file`) is impossible.
+- 🛡️ **Default allow-list:** `ping` (always with a bounded count), `nslookup`, `dig`, `host`, `whois` — programs that
+  cannot read or write local files or start other programs through their options. `curl`, `wget` and `git` are not
+  on it; register a policy explicitly if you need them.
+- 🛡️ Host names and IP addresses are validated strictly: no control characters or trailing newline, no `/`, no shorthand
+  IP forms (`2130706433`, `0x7f000001`, `0177.0.0.1`).
+- 🛡️ No shell (`shell` cannot be enabled), no stdin, a minimal environment (`PATH` and locale) unless you pass `env`.
+- 🛡️ **Resource limits:** 10 s timeout and 1 MiB of combined stdout + stderr by default; on either limit the program is
+  killed and `VibeShieldExecLimitError` is raised (rejected promise in TypeScript).
+- 🛡️ Error messages never contain the submitted command or argument.
+
+```ts
+import { safeExec, type CommandPolicyMap } from 'vibeshield-core';
+
+await safeExec('ping', ['example.com']);            // runs: ping -c 4 example.com
+await safeExec('ping', ['-f', 'example.com']);      // rejects: option not allowed
+await safeExec('curl', ['https://example.com/']);   // rejects: not in the allowed list
+
+const policies: CommandPolicyMap = {
+  curl: {
+    allowedFlags: ['--silent', { flag: '--max-time', value: /^[0-9]{1,2}$/ }],
+    defaultFlags: [{ flag: '--max-time', value: '5' }],
+    argument: 'url',            // http(s) only, no credentials
+    minPositionals: 1,
+    maxArgs: 4,
+    timeoutMs: 8000
+  }
+};
+await safeExec('curl', ['https://example.com/status'], { maxOutputBytes: 65536 }, policies);
+```
+
+```python
+import re
+from vibeshield import safe_exec
+
+safe_exec("ping", ["example.com"])                  # runs: ping -c 4 example.com
+policies = {
+    "curl": {
+        "allowed_flags": ["--silent", {"flag": "--max-time", "value": re.compile(r"[0-9]{1,2}")}],
+        "default_flags": [{"flag": "--max-time", "value": "5"}],
+        "argument": "url",
+        "min_positionals": 1,
+        "max_args": 4,
+        "timeout_ms": 8000,
+    }
+}
+safe_exec("curl", ["https://example.com/status"], {"max_output_bytes": 65536}, policies)
+```
+
+| Policy field (TS / Python) | Meaning |
+|---|---|
+| `allowedFlags` / `allowed_flags` | Exact options the command accepts; `{ flag, value }` declares an option that takes a value and how the value must look |
+| `argument` | Shape of positional arguments: `'hostname'`, `'ip'`, `'hostname-or-ip'`, `'url'` or a pattern (must match the whole value). Omitted: no positional argument is accepted |
+| `maxArgs` / `max_args` | Maximum number of arguments (default 8) |
+| `minPositionals` / `min_positionals` | Minimum number of positional arguments (default 0) |
+| `defaultFlags` / `default_flags` | Options added when the caller did not pass them |
+| `timeoutMs` / `timeout_ms` | Timeout for this command (default 10 000, at most 300 000) |
+
+`safeExec` options: `timeoutMs` / `timeout_ms`, `maxOutputBytes` / `max_output_bytes`, `cwd`, `env`. Anything else
+(`shell`, `stdio`, `stdout`, `capture_output`, …) is refused with `VibeShieldCommandPolicyError`.
+
+The policy checks the *syntax* of a command line. It does not decide which hosts may be contacted: `ping 10.0.0.1`
+is a valid command line. A pattern or a policy for an interpreter or shell (`sh`, `python`, `node`) that receives user
+input defeats the purpose.
 
 ---
 
@@ -323,8 +386,15 @@ Prevents the deadliest deserialization vulnerabilities:
 
 - 🚫 **Python:** Detects `pickle.loads()`, `yaml.load()` (unsafe), `marshal`, `shelve`, `dill`, `jsonpickle`
 - 🚫 **TypeScript:** Detects `node-serialize`, `eval(json)`, `new Function(json)`
-- 🛡️ **JSON Depth Limiter:** Prevents stack-overflow DoS attacks (max depth: 64)
-- 🛡️ **Prototype Pollution Block:** Strips `__proto__`, `constructor`, `prototype` keys recursively
+- 🛡️ **JSON limits (`safeJsonParse` / `safe_json_parse`):** nesting depth (default 64, clamped to 256) and size
+  (`maxBytes` / `max_bytes`, default 1 MiB) are checked before parsing; `NaN`, `Infinity` and numbers outside the
+  double range are rejected in both languages. TypeScript accepts only strings; Python accepts `str`, or UTF-8
+  `bytes` / `bytearray` (decoded first, so the limits also apply to raw request bodies).
+- 🛡️ **Prototype Pollution Block:** `__proto__` keys are dropped at every level. `constructor` and `prototype` are
+  ordinary data and are kept as own properties (if you deep-merge the result into another object, your merge must
+  still skip them).
+- 🛡️ **`enforceSafeJson` / `enforce_safe_json`** guards request bodies: returns an object (`{}` for an empty body) and
+  rejects any other JSON value. Every failure is a `VibeShieldDeserializationError`; the message never quotes the payload.
 
 #### ✅ Strict Schema Validator
 Zero-dependency recursive validation engine with **whitelist-only** property retention.
@@ -562,7 +632,7 @@ def chat_endpoint():
 | **SQL Injection** | `' OR '1'='1` | Left intact by default — use parameterized queries (`sql: 'escape'` opts into legacy quote doubling) |
 | **NoSQL Injection** | `{"$ne": "admin"}` | Stripped to `{}` |
 | **XSS** | `<script>alert(1)</script>Nice post!` | Sanitized to `Nice post!` |
-| **Command Injection** | `; rm -rf /` | Blocked (whitelist fail) |
+| **Command Injection** | `; rm -rf /`, `-o file`, `--help` | Blocked (argument policy) |
 | **SSRF** | `http://169.254.169.254/` | Blocked (metadata IP) |
 | **Prototype Pollution** | `{"__proto__": {"admin": true}}` | Key stripped |
 
@@ -657,7 +727,7 @@ VibeShield ships with **native rules files** for every major AI coding assistant
 - ✅ Automatic VibeShield middleware usage
 - ✅ Secure parsing patterns (`safeJsonParse`, `enforceSafeUrl`)
 - ✅ Auth/authorization decorators for every route
-- ✅ Command injection safe-exec wrappers
+- ✅ `safeExec` for starting allow-listed external programs (not a replacement for `eval`/`exec`)
 - ✅ Schema validation for all inputs
 - ✅ SSRF/RCE/Deserialization avoidance patterns
 
