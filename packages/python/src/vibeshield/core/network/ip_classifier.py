@@ -207,7 +207,10 @@ def format_ipv6(groups: List[int]) -> str:
 
 METADATA_IPV4: FrozenSet[int] = frozenset({
     0xA9FEA9FE,  # 169.254.169.254  AWS, GCP, Azure, DigitalOcean, OpenStack
-    0xA9FEAA02,  # 169.254.170.2    AWS ECS task metadata
+    0xA9FEAA02,  # 169.254.170.2    AWS ECS task metadata and credentials
+    0xA9FEAA17,  # 169.254.170.23   AWS EKS Pod Identity
+    0xA9FE0017,  # 169.254.0.23     Tencent Cloud
+    0xA83F8110,  # 168.63.129.16    Azure WireServer (a public-range address)
     0x646464C8,  # 100.100.100.200  Alibaba Cloud
     0xC00000C0,  # 192.0.0.192      Oracle Cloud
 })
@@ -283,8 +286,11 @@ def classify_ipv6(groups: List[int]) -> Optional[str]:
             return _classify_embedded(tail)  # ::ffff:a.b.c.d  IPv4-mapped
         if g4 == 0xFFFF and g5 == 0:
             return _classify_embedded(tail)  # ::ffff:0:a.b.c.d  IPv4-translated
-    if groups == [0xFD00, 0x0EC2, 0, 0, 0, 0, 0, 0x254]:
-        return "metadata"  # fd00:ec2::254  AWS IMDS over IPv6
+    if g2 == 0 and g3 == 0 and g4 == 0 and g5 == 0 and g6 == 0:
+        if g0 == 0xFD00 and g1 == 0x0EC2 and g7 in (0x254, 0x23):
+            return "metadata"  # fd00:ec2::254 AWS IMDS, fd00:ec2::23 EKS Pod Identity
+        if g0 == 0xFD20 and g1 == 0x00CE and g7 == 0x254:
+            return "metadata"  # fd20:ce::254  GCP metadata over IPv6
     if g0 == 0x64 and g1 == 0xFF9B:
         if g2 == 0 and g3 == 0 and g4 == 0 and g5 == 0:
             return _classify_embedded(tail)  # 64:ff9b::/96  NAT64
