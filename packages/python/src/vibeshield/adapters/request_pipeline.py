@@ -12,20 +12,22 @@ Fail-closed ilkeleri:
 """
 
 import json
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from types import MappingProxyType
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import parse_qsl, urlencode
 
 from ..core.cache.cache import CachedResponse, CacheReservation, VibeShieldCache
 from ..core.cache.cache_policy import (
     DEFAULT_CACHE_LIMIT,
     DEFAULT_CACHE_TTL_SECONDS,
+    DEFAULT_CREDENTIAL_HEADERS,
     DEFAULT_MAX_ENTRY_BYTES,
-    HeaderLookup,
+    assert_cache_ttl,
     assert_positive_integer,
-    assert_positive_number,
     build_cache_key,
     cache_rejection,
     header_lookup,
+    normalize_credential_headers,
     request_cache_key,
     vary_header_names,
 )
@@ -107,6 +109,7 @@ class MiddlewareOptions:
         vary_by_credentials: bool = False,
         max_entry_bytes: int = DEFAULT_MAX_ENTRY_BYTES,
         cache_store: Optional[VibeShieldCache] = None,
+        credential_headers: Sequence[str] = DEFAULT_CREDENTIAL_HEADERS,
     ):
         if logging is not None and not isinstance(logging, Mapping):
             raise TypeError('logging must be a dict such as {"audit": True, "performance_threshold_ms": 200}')
@@ -130,6 +133,7 @@ class MiddlewareOptions:
         # `None`: deponun kendi süresi geçerlidir (paylaşılan `cache_store`).
         self.cache_ttl = cache_ttl
         self.vary_by_credentials = vary_by_credentials
+        self.credential_headers = normalize_credential_headers(credential_headers, "credential_headers")
         self.max_entry_bytes = max_entry_bytes
         self.key_generator = key_generator
         self.crypto_secret = crypto_secret
@@ -157,12 +161,12 @@ def _resolve_cache(enabled: Any, ttl: Any, limit: Any, store: Any) -> Optional[V
 
     Her ara katman örneği kendi deposunu kurar: bir uygulamanın yanıtı, aynı yolu kullanan başka bir
     uygulamaya sunulamaz. Paylaşım yalnızca açıkça verilen `cache_store` ile olur. Uygulanamayan
-    seçenek (`NaN` / negatif süre, sıfır sınır ...) sessizce yok sayılmaz, `TypeError` fırlatır.
+    seçenek (`NaN` / negatif / bir yıldan uzun süre, sıfır sınır ...) sessizce yok sayılmaz, `TypeError` fırlatır.
     """
     if not isinstance(enabled, bool):
         raise TypeError("[VibeShield] cache_enabled must be a bool")
     if ttl is not None:
-        assert_positive_number(ttl, "cache_ttl")
+        assert_cache_ttl(ttl, "cache_ttl")
     if limit is not None:
         assert_positive_integer(limit, "cache_limit")
     if store is not None and not isinstance(store, VibeShieldCache):
@@ -440,61 +444,85 @@ def with_content_length(headers: List[Tuple[Any, Any]], length: int) -> List[Tup
 
 
 def cache_key_for(
-    options: MiddlewareOptions, method: str, host: str, path: str, query_string: str, request_headers: HeaderLookup
+    options: MiddlewareOptions, method: str, host: str, path: str, query_string: str, request_headers: Mapping[str, str]
 ) -> Optional[str]:
     """
     Yalnızca önbellek açıkken ve GET isteklerinde anahtar üretir. `None`: istek ne önbellekten
-    yanıtlanır ne de önbelleğe yazılır (kimlik bilgisi taşıyan istek, anahtar üretemeyen `key_generator`).
+    yanıtlanır ne de önbelleğe yazılır (kimlik bilgisi, gövde ya da koşul başlığı taşıyan istek;
+    anahtar üretemeyen `key_generator`).
+
+    `path` uygulamanın bağlandığı öneki de içermelidir (WSGI `SCRIPT_NAME`, ASGI `root_path`);
+    `request_headers` küçük harfli adlarla istek başlıklarıdır. `key_generator` bunları salt okunur
+    bir eşlem olarak `headers` anahtarında görür.
     """
     if options.cache is None or method != "GET":
         return None
 
     def base_key() -> Any:
         if options.key_generator:
-            return options.key_generator({"method": method, "host": host, "path": path, "query_string": query_string})
+            return options.key_generator({
+                "method": method,
+                "host": host,
+                "path": path,
+                "query_string": query_string,
+                "headers": MappingProxyType(dict(request_headers)),
+            })
         return build_cache_key("GET", host, path, query_string)
 
-    return request_cache_key(base_key, request_headers, options.vary_by_credentials)
+    return request_cache_key(base_key, request_headers.get, options.vary_by_credentials, options.credential_headers)
 
 
-def cached_response_for(options: MiddlewareOptions, cache_key: Optional[str], request_headers: HeaderLookup) -> Optional[CachedResponse]:
+def cached_response_for(options: MiddlewareOptions, cache_key: Optional[str], request_headers: Mapping[str, str]) -> Optional[CachedResponse]:
     if cache_key is None or options.cache is None:
         return None
-    return options.cache.get(cache_key, request_headers)
+    return options.cache.get(cache_key, request_headers.get)
 
 
 class CacheCapture:
     """
     Yanıt istemciye akarken önbellek kopyasını biriktirir; iki protokol de aynı kuralları kullanır.
 
-    - `start`: durum kodu ve başlıklar saklamaya uygunsa (bkz. `cache_rejection`) yer ayırır.
-    - `add`: geçen her parçayı kopyalar; `max_entry_bytes` aşılırsa biriktirmeyi bırakır.
+    - `start`: durum kodu ve başlıklar saklamaya uygun mu (bkz. `cache_rejection`) kararını verir.
+    - `add`: geçen her parçayı kopyalar. Yer ilk parçada ayrılır (hiç okunmayan yanıt yer tutmaz);
+      `max_entry_bytes` aşılırsa ya da ayrılan yerin süresi dolarsa biriktirme hemen bırakılır.
     - `commit`: yalnızca yanıt eksiksiz üretildiğinde çağrılır ve girdiyi yazar.
-    - `abandon`: yarım kalan / hata veren yanıtın kopyasını atar.
+    - `abandon`: yarım kalan / hata veren yanıtın kopyasını atar ve yeri bırakır.
     """
 
-    def __init__(self, options: MiddlewareOptions, cache_key: Optional[str], request_headers: HeaderLookup):
+    def __init__(self, options: MiddlewareOptions, cache_key: Optional[str], request_headers: Mapping[str, str]):
         self._options = options
         self._key = cache_key if options.cache is not None else None
         self._request_headers = request_headers
+        self._eligible = False
+        self._status_line: Optional[str] = None
         self._reservation: Optional[CacheReservation] = None
         self._chunks: List[bytes] = []
         self._size = 0
 
     @property
     def active(self) -> bool:
-        return self._reservation is not None
+        return self._eligible
 
-    def start(self, status: int, headers: List[Tuple[Any, Any]]) -> None:
+    def start(self, status: int, headers: List[Tuple[Any, Any]], status_line: Optional[str] = None) -> None:
         self.abandon()
         if self._key is None:
             return
-        if cache_rejection(status, header_lookup(headers), self._options.max_entry_bytes) is not None:
-            return
-        self._reservation = self._options.cache.reserve(self._options.cache_ttl)
+        self._eligible = cache_rejection(status, header_lookup(headers), self._options.max_entry_bytes) is None
+        self._status_line = status_line
+
+    def _reserved(self) -> bool:
+        """Yer ayrılmış ve hâlâ geçerli mi? Değilse biriktirme bırakılır."""
+        if not self._eligible:
+            return False
+        if self._reservation is None:
+            self._reservation = self._options.cache.reserve(self._options.cache_ttl)
+        if self._reservation is None or not self._reservation.alive:
+            self.abandon()
+            return False
+        return True
 
     def add(self, chunk: bytes) -> None:
-        if self._reservation is None:
+        if not self._reserved():
             return
         self._size += len(chunk)
         if self._size > self._options.max_entry_bytes:
@@ -504,20 +532,24 @@ class CacheCapture:
 
     def commit(self, status: int, headers: List[Tuple[Any, Any]], body: Optional[bytes] = None) -> None:
         """`body` verilirse biriktirilen parçaların yerine o saklanır (çözülmüş JSON yanıt)."""
-        reservation = self._reservation
-        if reservation is None:
+        if not self._reserved():
             return
         if body is None:
             body = b"".join(self._chunks)
-        vary_names = vary_header_names(header_lookup(headers)("vary"))
-        if vary_names is not None and len(body) <= self._options.max_entry_bytes:
-            reservation.commit(self._key, CachedResponse(status, list(headers), body), vary_names, self._request_headers)
+        # Karar, gönderilen son başlıklarla yeniden verilir (başlangıçtan beri değişmiş olabilirler).
+        lookup = header_lookup(headers)
+        vary_names = vary_header_names(lookup("vary"))
+        storable = cache_rejection(status, lookup, self._options.max_entry_bytes) is None and vary_names is not None
+        if storable and len(body) <= self._options.max_entry_bytes:
+            entry = CachedResponse(status, list(headers), body, self._status_line)
+            self._reservation.commit(self._key, entry, vary_names, self._request_headers.get)
         self.abandon()
 
     def abandon(self) -> None:
         if self._reservation is not None:
             self._reservation.release()
         self._reservation = None
+        self._eligible = False
         self._chunks = []
         self._size = 0
 

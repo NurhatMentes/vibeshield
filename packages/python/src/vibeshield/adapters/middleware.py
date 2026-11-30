@@ -16,10 +16,10 @@ için JSON yanıtlar, önbellek için GET yanıtları.
 
 import io
 import sys
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
 
 from ..core.cache.cache import VibeShieldCache
-from ..core.cache.cache_policy import DEFAULT_MAX_ENTRY_BYTES, HeaderLookup, build_cache_key, header_lookup
+from ..core.cache.cache_policy import DEFAULT_CREDENTIAL_HEADERS, DEFAULT_MAX_ENTRY_BYTES, build_cache_key, header_map
 from .request_pipeline import (
     BUFFER,
     DEFAULT_MAX_BODY_BYTES,
@@ -85,6 +85,7 @@ class _VibeShieldMiddleware:
         vary_by_credentials: bool = False,
         max_entry_bytes: int = DEFAULT_MAX_ENTRY_BYTES,
         cache_store: Optional[VibeShieldCache] = None,
+        credential_headers: Sequence[str] = DEFAULT_CREDENTIAL_HEADERS,
     ):
         self.app = app
         self.options = MiddlewareOptions(
@@ -101,6 +102,7 @@ class _VibeShieldMiddleware:
             vary_by_credentials=vary_by_credentials,
             max_entry_bytes=max_entry_bytes,
             cache_store=cache_store,
+            credential_headers=credential_headers,
         )
 
 
@@ -190,13 +192,23 @@ def _asgi_header(headers: List[Any], name: bytes) -> Optional[str]:
     return None
 
 
-def _asgi_host(scope, request_headers: HeaderLookup) -> str:
-    """Önbellek anahtarındaki sunucu adı: `Host` başlığı, yoksa sunucunun dinlediği adres."""
-    host = request_headers("host")
+def _asgi_host(scope, request_headers: Mapping[str, str]) -> str:
+    """
+    Önbellek anahtarındaki sunucu adı: `Host` başlığı, yoksa sunucunun dinlediği adres.
+    `X-Forwarded-Host` bilerek okunmaz: güvenilir bir vekil başlığı düzelticisi varsa ara katman onun
+    İÇİNDE durmalıdır, böylece uygulamayla aynı sunucu adını görür.
+    """
+    host = request_headers.get("host")
     if host is not None:
         return host
     server = scope.get("server")
     return f"{server[0]}:{server[1]}" if server else ""
+
+
+def _asgi_full_path(scope, path: str) -> str:
+    """Uygulamanın bağlandığı önek (`root_path`) anahtarın parçasıdır: iki önek aynı girdiyi paylaşamaz."""
+    root_path = scope.get("root_path") or ""
+    return f"{root_path}{path}" if isinstance(root_path, str) else path
 
 
 class _AsgiResponder:
@@ -306,14 +318,20 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
 
     Options: `validation_schema` (JSON body), `query_schema` (query string, every method),
     `max_body_bytes` (default 10 MiB; larger buffered bodies get 413), `crypto_secret`, `crypto_fields`,
-    `logging`, and the cache options `cache_enabled`, `cache_ttl` (seconds, default 60), `cache_limit`
-    (entries, default 500), `max_entry_bytes` (default 1 MiB), `vary_by_credentials`, `key_generator`
-    and `cache_store`.
+    `logging`, and the cache options `cache_enabled`, `cache_ttl` (seconds, default 60, at most one
+    year), `cache_limit` (entries, default 500), `max_entry_bytes` (default 1 MiB),
+    `vary_by_credentials`, `credential_headers`, `key_generator` and `cache_store`.
 
     Each middleware instance owns its cache; pass the same `VibeShieldCache` as `cache_store` to share
-    entries. Only complete `200` `GET` responses without `Set-Cookie`, `Cache-Control: no-store |
-    private | no-cache` or `Vary: *` are stored, and a request carrying `Authorization` or `Cookie`
-    bypasses the cache unless `vary_by_credentials=True`. Invalid cache options raise `TypeError`.
+    entries. Only complete, fresh `200` `GET` responses without `Set-Cookie`, `Cache-Control: no-store |
+    private | no-cache` or `Vary: *` are stored. A request carrying a credential header
+    (`credential_headers`: `Authorization`, `Cookie`, `X-Api-Key`, ...) bypasses the cache unless
+    `vary_by_credentials=True`; requests with a body, `Range` or a conditional header always bypass it.
+    Invalid cache options raise `TypeError`.
+
+    The key uses the `Host` header the middleware sees. Behind a trusted proxy-header fixer
+    (`ProxyHeadersMiddleware`, werkzeug `ProxyFix`) put this middleware INSIDE it, so that it sees the
+    same host as the application.
     """
 
     async def __call__(self, scope, receive, send):
@@ -335,8 +353,10 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
 
             # 2. Önbellek (yalnızca GET). İsabet de denetim/performans kaydından geçer.
             # Başlık dizini yalnızca önbellek açıkken kurulur.
-            request_headers = header_lookup((scope.get("headers") or []) if options.cache is not None else [])
-            cache_key = cache_key_for(options, method, _asgi_host(scope, request_headers), path, query_string, request_headers)
+            request_headers = header_map((scope.get("headers") or []) if options.cache is not None else [])
+            cache_key = cache_key_for(
+                options, method, _asgi_host(scope, request_headers), _asgi_full_path(scope, path), query_string, request_headers
+            )
             cached = cached_response_for(options, cache_key, request_headers)
             if cached:
                 audit.record(cached.status)
@@ -507,28 +527,55 @@ def _status_code(status_line: Optional[str]) -> int:
         return 200
 
 
+def _strict_status_code(status_line: Any) -> int:
+    """
+    Önbellek kararı için durum kodu: yalnızca `"200 OK"` biçimindeki (üç ASCII rakam, ardından boşluk
+    ya da son) satırlar kabul edilir. Bozuk bir satır 200 sayılmaz (0 döner: saklanmaz).
+    """
+    if not isinstance(status_line, str) or len(status_line) < 3:
+        return 0
+    code = status_line[:3]
+    if not (code.isascii() and code.isdigit()) or status_line[3:4] not in ("", " "):
+        return 0
+    return int(code)
+
+
 def _wsgi_header(headers: List[Any], name: str) -> Optional[str]:
     return next((value for key, value in headers if key.lower() == name), None)
 
 
-def _wsgi_request_headers(environ) -> HeaderLookup:
-    """İstek başlıklarını `environ` içinden okur (`HTTP_*`, ayrıca `CONTENT_TYPE` / `CONTENT_LENGTH`)."""
-    def lookup(name: str) -> Optional[str]:
-        variable = name.upper().replace("-", "_")
-        if variable not in ("CONTENT_TYPE", "CONTENT_LENGTH"):
-            variable = f"HTTP_{variable}"
-        value = environ.get(variable)
-        return value if isinstance(value, str) else None
-
-    return lookup
+def _wsgi_request_headers(environ) -> Dict[str, str]:
+    """
+    İstek başlıklarını `environ` içinden küçük harfli adlarla toplar (`HTTP_*`, ayrıca boş olmayan
+    `CONTENT_TYPE` / `CONTENT_LENGTH`: PEP 3333 bunları başlık yokken boş metin olarak verebilir).
+    """
+    headers: Dict[str, str] = {}
+    for variable, value in environ.items():
+        if not isinstance(variable, str) or not isinstance(value, str):
+            continue
+        if variable.startswith("HTTP_"):
+            headers[variable[5:].replace("_", "-").lower()] = value
+        elif variable in ("CONTENT_TYPE", "CONTENT_LENGTH") and value != "":
+            headers[variable.replace("_", "-").lower()] = value
+    return headers
 
 
 def _wsgi_host(environ) -> str:
-    """Önbellek anahtarındaki sunucu adı: `Host` başlığı, yoksa sunucunun adı ve kapısı (PEP 3333)."""
+    """
+    Önbellek anahtarındaki sunucu adı: `Host` başlığı, yoksa sunucunun adı ve kapısı (PEP 3333).
+    `X-Forwarded-Host` bilerek okunmaz: güvenilir bir vekil başlığı düzelticisi (`ProxyFix`) varsa ara
+    katman onun İÇİNDE durmalıdır, böylece uygulamayla aynı sunucu adını görür.
+    """
     host = environ.get("HTTP_HOST")
     if isinstance(host, str):
         return host
     return f"{environ.get('SERVER_NAME', '')}:{environ.get('SERVER_PORT', '')}"
+
+
+def _wsgi_full_path(environ, path: str) -> str:
+    """Uygulamanın bağlandığı önek (`SCRIPT_NAME`) anahtarın parçasıdır: iki önek aynı girdiyi paylaşamaz."""
+    script_name = environ.get("SCRIPT_NAME") or ""
+    return f"{script_name}{path}" if isinstance(script_name, str) else path
 
 
 class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
@@ -562,12 +609,15 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
             environ["QUERY_STRING"] = encode_wsgi_text(query_string)
 
             # 2. Önbellek (yalnızca GET). İsabet de denetim/performans kaydından geçer.
-            request_headers = _wsgi_request_headers(environ)
-            cache_key = cache_key_for(options, method, _wsgi_host(environ), path, query_string, request_headers)
+            request_headers = _wsgi_request_headers(environ) if options.cache is not None else {}
+            cache_key = cache_key_for(
+                options, method, _wsgi_host(environ), _wsgi_full_path(environ, path), query_string, request_headers
+            )
             cached = cached_response_for(options, cache_key, request_headers)
             if cached:
                 audit.record(cached.status)
-                start_response(_status_line(cached.status), headers_as(cached.headers, as_bytes=False))
+                # Uygulamanın özgün durum satırı yinelenir (ASGI'den gelen girdide yoktur).
+                start_response(cached.status_line or _status_line(cached.status), headers_as(cached.headers, as_bytes=False))
                 return [cached.body]
 
             # 3. Gövde: her metotta, gövde taşıyan her istek
@@ -585,7 +635,7 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
             state["headers"] = list(response_headers)
             content_type = _wsgi_header(state["headers"], "content-type")
             state["buffering"] = options.crypto_active and is_json_content_type(content_type)
-            capture.start(_status_code(status), state["headers"])
+            capture.start(_strict_status_code(status), state["headers"], status if isinstance(status, str) else None)
             if state["buffering"]:
                 # `write()` ile yazılan veri de gövdenin parçasıdır; atılmaz, biriktirilir.
                 return state["written"].append
