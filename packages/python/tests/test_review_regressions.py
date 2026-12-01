@@ -391,11 +391,23 @@ def test_json_shaped_body_over_the_limit_gets_413_but_other_bodies_stream(make):
     assert harness.request("POST", content=b"  " + b"x" * 500, headers={"Content-Type": "text/plain"})[0] == 200
 
 
-def test_multipart_starting_with_a_brace_is_never_buffered(make):
-    harness = make(max_body_bytes=16)
+def test_multipart_starting_with_a_brace_is_treated_like_any_other_json_looking_body(make):
+    """
+    F1 (crypto review): a body labelled multipart that starts with `{` used to be forwarded unread, so a
+    JSON body with that label skipped sanitisation and field encryption. It is now peeked like every
+    other type: buffered (and therefore limited), sanitised when it is JSON, replayed untouched when not.
+    """
+    headers = {"Content-Type": "multipart/form-data; boundary=x"}
     body = b'{"$where": 1}' + b"x" * 100
-    status, data = harness.request("POST", content=body, headers={"Content-Type": "multipart/form-data; boundary=x"})
-    assert status == 200 and data["hex"] == body.hex()
+    assert make(max_body_bytes=16).request("POST", content=body, headers=headers)[0] == 413
+    status, data = make().request("POST", content=body, headers=headers)
+    assert status == 200 and data["hex"] == body.hex()  # JSON değil: aynen geçer
+    status, data = make().request("POST", content=b'{"$where": 1, "a": "<b>x</b>"}', headers=headers)
+    assert status == 200 and json.loads(data["body"]) == {"a": "x"}
+    # Gerçek multipart gövdesi (`--sınır`) sınırdan etkilenmez ve okunmaz.
+    real = b"--x\r\n\r\n" + b'{"$where": 1}' * 20 + b"\r\n--x--"
+    status, data = make(max_body_bytes=16).request("POST", content=real, headers=headers)
+    assert status == 200 and data["hex"] == real.hex()
 
 
 @pytest.mark.asyncio

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode
 
 import pytest
 from fastapi import FastAPI, Request
@@ -25,6 +26,7 @@ SECRET = "a-test-secret-key-of-32-bytes!!!"
 OTHER_SECRET = "another-secret-key-of-32-bytes!!"
 FIELDS = ["ssn", "card", "flag", "nul", "zip"]
 CRYPTO = {"crypto_secret": SECRET, "crypto_fields": FIELDS}
+STRICT = {**CRYPTO, "crypto_allow_plaintext": False}
 MIDDLEWARES = {"asgi": VibeShieldASGIMiddleware, "wsgi": VibeShieldWSGIMiddleware}
 
 
@@ -168,8 +170,16 @@ def test_the_setup_error_does_not_contain_the_secret(kind):
     {"crypto_secret": SECRET, "crypto_fields": ["ssn"], "crypto_allow_legacy_ciphertext": 0},
     {"crypto_secret": SECRET, "crypto_allow_plaintext": 1},
     {"crypto_secret": SECRET, "crypto_fields": ["ssn"], "crypto_field": ["card"]},
+    {"crypto_secret": SECRET, "crypto_fields": ["ssn", "__proto__"]},
+    {"crypto_secret": SECRET, "crypto_fields": ["constructor"]},
+    {"crypto_secret": SECRET, "crypto_fields": ["prototype"]},
+    {"crypto_secret": SECRET, "crypto_fields": ["ssn"], "crypto_max_response_bytes": 0},
+    {"crypto_secret": SECRET, "crypto_fields": ["ssn"], "crypto_max_response_bytes": "1000"},
+    {"crypto_secret": SECRET, "crypto_max_response_bytes": float("inf")},
 ], ids=["fields as a str", "non-str field", "empty field name", "fields as a dict", "non-bool allow_plaintext",
-        "non-bool allow_legacy", "non-bool flag without fields", "unknown option"])
+        "non-bool allow_legacy", "non-bool flag without fields", "unknown option", "field __proto__ (F5)",
+        "field constructor (F5)", "field prototype (F5)", "max_response_bytes 0 (F10)", "max_response_bytes str (F10)",
+        "max_response_bytes inf (F10)"])
 def test_invalid_crypto_options_are_rejected_instead_of_silently_not_encrypting(kind, options):
     with pytest.raises(TypeError):
         MIDDLEWARES[kind](lambda *args: None, **options)
@@ -255,35 +265,57 @@ def test_frameworks_end_to_end():
 def _undecryptable_values():
     good = stored("ALICE-SSN")
     tampered = good[:-2] + ("BB" if good.endswith("AA") else "AA")
-    return [tampered, "gcm:enc:AAAA:AAAA:AAAA:AAAA", "vs2:s:AAAA:AAAA:AAAA:AAAA", "vs2:", good + ":x", stored("ALICE-SSN", "ssn", OTHER_SECRET)]
+    parts = good.split(":")
+    tag = base64.urlsafe_b64decode(parts[5] + "==")[:12]
+    short_tag = ":".join(parts[:5] + [base64.urlsafe_b64encode(tag).decode().rstrip("=")])
+    return [tampered, short_tag, "gcm:enc:AAAA:AAAA:AAAA:AAAA", "vs2:s:AAAA:AAAA:AAAA:AAAA", "vs2:", "vs2:hello", good + ":x",
+            stored("ALICE-SSN", "ssn", OTHER_SECRET)]
 
 
-@pytest.mark.parametrize("index", range(6))
-def test_a_response_field_that_cannot_be_decrypted_is_a_masked_500(kind, index):
+@pytest.mark.parametrize("index", range(8))
+def test_strict_mode_a_response_field_that_cannot_be_decrypted_is_a_masked_500(kind, index):
     value = _undecryptable_values()[index]
     for payload in ({"id": 1, "ssn": value}, [{"nested": {"ssn": value}}]):
-        assert_masked_500(Served(kind, json_response(payload), **CRYPTO).request(), ["ALICE-SSN"])
+        assert_masked_500(Served(kind, json_response(payload), **STRICT).request(), ["ALICE-SSN"])
+
+
+@pytest.mark.parametrize("index", range(8))
+def test_default_mode_such_a_value_is_returned_as_the_text_it_is(kind, index):
+    """Never a placeholder, never a plaintext."""
+    value = _undecryptable_values()[index]
+    result = Served(kind, json_response({"id": 1, "ssn": value}), **CRYPTO).request()
+    assert result.status == 200
+    assert result.json() == {"id": 1, "ssn": value}
+    assert "ALICE-SSN" not in result.text and "DECRYPTION_FAILED" not in result.text
 
 
 def test_a_chunked_undecryptable_response_is_a_single_masked_500(kind):
     body = json.dumps({"ssn": "vs2:s:AAAA:AAAA:AAAA:AAAA", "pad": "x" * 100}).encode()
     chunks = [body[:10], body[10:50], body[50:]]
-    served = Served(kind, lambda _request: (200, [("Content-Type", "application/json")], chunks), **CRYPTO)
+    served = Served(kind, lambda _request: (200, [("Content-Type", "application/json")], chunks), **STRICT)
     assert_masked_500(served.request())
 
 
-def test_a_ciphertext_copied_into_another_encrypted_field_is_a_masked_500(kind):
+def test_a_ciphertext_copied_into_another_encrypted_field_is_never_decrypted(kind):
     """K-05"""
     payload = {"ssn": stored("MALLORY-CARD", "card"), "card": stored("ALICE-SSN", "ssn")}
-    assert_masked_500(Served(kind, json_response(payload), **CRYPTO).request(), ["ALICE-SSN", "MALLORY-CARD"])
+    assert_masked_500(Served(kind, json_response(payload), **STRICT).request(), ["ALICE-SSN", "MALLORY-CARD"])
+    assert Served(kind, json_response(payload), **CRYPTO).request().json() == payload
 
 
-def test_a_truncated_tag_is_a_masked_500(kind):
-    """K-02 / G-33"""
-    parts = stored("ALICE-SSN").split(":")
-    tag = base64.urlsafe_b64decode(parts[5] + "==")[:12]
-    forged = ":".join(parts[:5] + [base64.urlsafe_b64encode(tag).decode().rstrip("=")])
-    assert_masked_500(Served(kind, json_response({"ssn": forged}), **CRYPTO).request(), ["ALICE-SSN"])
+def test_one_poisoned_row_does_not_break_a_list_response(kind, caplog):
+    """F4: logged once, without the value."""
+    rows = [{"id": 1, "ssn": stored("111")}, {"id": 2, "ssn": "vs2:hello-POISON"}, {"id": 3, "ssn": stored("333")},
+            {"id": 4, "ssn": "gcm:POISON"}]
+    logging.getLogger("VibeShield").setLevel(logging.ERROR)
+    with caplog.at_level(logging.ERROR, logger="VibeShield"):
+        result = Served(kind, json_response(rows), **CRYPTO).request()
+    assert result.status == 200
+    assert result.json() == [{"id": 1, "ssn": "111"}, {"id": 2, "ssn": "vs2:hello-POISON"}, {"id": 3, "ssn": "333"},
+                             {"id": 4, "ssn": "gcm:POISON"}]
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(messages) == 1 and '"ssn" (2)' in messages[0] and "POISON" not in messages[0]
+    assert_masked_500(Served(kind, json_response(rows), **STRICT).request(), ["111", "333"])
 
 
 def test_an_encryption_failure_on_the_request_path_is_a_masked_500_and_the_application_is_not_called(kind, monkeypatch):
@@ -317,20 +349,75 @@ def test_allow_plaintext(kind):
     assert strict.json() == {"ssn": "1", "card": None}
 
 
-def test_legacy_ciphertexts(kind):
+def test_legacy_ciphertexts_are_opt_in(kind):
+    """F3/F4"""
     legacy = next(entry for entry in VECTORS["legacy"]["valid"] if entry["value"] == "123")
     options = {"crypto_secret": VECTORS["secret"], "crypto_fields": ["ssn"]}
-    result = Served(kind, json_response({"ssn": legacy["ciphertext"]}), **options).request()
-    assert result.text.replace(" ", "") == '{"ssn":"123"}'
-    assert_masked_500(Served(kind, json_response({"ssn": legacy["ciphertext"]}), **options, crypto_allow_legacy_ciphertext=False).request())
+    payload = {"ssn": legacy["ciphertext"]}
+    enabled = Served(kind, json_response(payload), **options, crypto_allow_legacy_ciphertext=True).request()
+    assert enabled.text.replace(" ", "") == '{"ssn":"123"}'
+    assert Served(kind, json_response(payload), **options).request().json() == payload
+    assert_masked_500(Served(kind, json_response(payload), **options, crypto_allow_plaintext=False).request())
 
 
-def test_a_valid_ciphertext_for_the_field_is_not_encrypted_twice(kind):
-    value = encrypt_aes("123", SECRET, context="ssn")
+def test_a_stolen_ciphertext_submitted_as_the_attackers_own_field_comes_back_as_that_ciphertext(kind):
+    """F2: never as the victim's plaintext."""
+    victim = stored("VICTIM-SSN")
     served = Served(kind, echo, **CRYPTO)
-    result = served.request("POST", json.dumps({"ssn": value}).encode())
-    assert json.loads(served.seen[0])["ssn"] == value
-    assert result.json() == {"ssn": "123"}
+    result = served.request("POST", json.dumps({"ssn": victim, "card": victim}).encode())
+    seen = json.loads(served.seen[0])
+    assert seen["ssn"] != victim and seen["ssn"].startswith("vs2:s:")
+    assert "VICTIM-SSN" not in result.text
+    assert result.json() == {"ssn": victim, "card": victim}
+
+
+@pytest.mark.parametrize("content_type", ["multipart/form-data; boundary=x", "multipart/mixed", "MULTIPART/form-data"])
+def test_a_json_body_labelled_multipart_is_sanitised_and_encrypted(kind, content_type):
+    """F1: the handler reads it with `request.json()` / `get_json(force=True)`."""
+    served = Served(kind, echo, **CRYPTO)
+    result = served.request("POST", b'  {"ssn": "123-45-6789", "$where": 1, "name": "<b>Ada</b>"}', content_type=content_type)
+    seen = json.loads(served.seen[0])
+    assert seen["ssn"].startswith("vs2:s:") and seen["name"] == "Ada" and "$where" not in seen
+    assert b"123-45-6789" not in served.seen[0]
+    assert result.json() == {"ssn": "123-45-6789", "name": "Ada"}
+    # Şifreleme kapalıyken de temizlenir.
+    plain = Served(kind, echo)
+    plain.request("POST", b'{"a": {"$gt": ""}, "name": "<b>Ada</b>"}', content_type=content_type)
+    assert json.loads(plain.seen[0]) == {"a": {}, "name": "Ada"}
+
+
+def test_a_real_multipart_body_still_streams_byte_for_byte(kind):
+    body = b'--x\r\nContent-Disposition: form-data; name="ssn"\r\n\r\n{"ssn": "1", "$where": 1}\r\n--x--\r\n'
+    served = Served(kind, echo, **CRYPTO, max_body_bytes=16)
+    served.request("POST", body, content_type="multipart/form-data; boundary=x")
+    assert served.seen == [body]
+    # `{` ile başlayıp JSON olmayan gövde de aynen geçer.
+    odd = b"{not json " + b"x" * 50
+    lenient = Served(kind, echo, **CRYPTO)
+    lenient.request("POST", odd, content_type="multipart/form-data; boundary=x")
+    assert lenient.seen == [odd]
+
+
+def test_urlencoded_form_fields_named_like_an_encrypted_field_are_encrypted(kind):
+    """F3"""
+    victim = stored("VICTIM-SSN")
+    served = Served(kind, echo, **CRYPTO)
+    body = urlencode([("ssn", "123-45-6789"), ("ssn", victim), ("name", "Ada"), ("card", "vs2:hello"), ("other", "x y")])
+    served.request("POST", body.encode(), content_type="application/x-www-form-urlencoded")
+    pairs = parse_qsl(served.seen[0].decode())
+    values = [value for name, value in pairs if name == "ssn"]
+    assert len(values) == 2 and all(value.startswith("vs2:s:") and value != victim for value in values)
+    assert dict(pairs)["name"] == "Ada" and dict(pairs)["other"] == "x y"
+    assert b"123-45-6789" not in served.seen[0]
+    # Uygulama sakladığını JSON olarak geri verdiğinde: gönderilen metinler döner, kurbanın düz metni değil.
+    payload = {"rows": [{"ssn": value} for value in values], "card": dict(pairs)["card"]}
+    result = Served(kind, json_response(payload), **CRYPTO).request()
+    assert result.json() == {"rows": [{"ssn": "123-45-6789"}, {"ssn": victim}], "card": "vs2:hello"}
+    assert "VICTIM-SSN" not in result.text
+    # Şifreli alan taşımayan form aynen (bayt bayt) geçer.
+    untouched = Served(kind, echo, **CRYPTO)
+    untouched.request("POST", b"name=Ada&b=1", content_type="application/x-www-form-urlencoded")
+    assert untouched.seen == [b"name=Ada&b=1"]
 
 
 @pytest.mark.parametrize("value", ["vs2:s:AAAA:AAAA:AAAA:AAAA", "gcm:enc:AAAA:AAAA:AAAA:AAAA", "[[DECRYPTION_FAILED]]", "foreign"])
@@ -407,10 +494,135 @@ def test_a_non_json_wsgi_stream_is_not_buffered():
     assert produced == [0] and started == ["200 OK"]
 
 
-@pytest.mark.parametrize("body", [b"", b"not json", b'{"ssn":'])
+@pytest.mark.parametrize("body", [b"", b"not json", b'{"ssn":', b'{"ssn":"vs2:', b"{\xff}", "{\"ssn\":\"vs2:\"}".encode("utf-16")])
 def test_a_json_typed_body_that_is_not_json_is_passed_on_unchanged(kind, body):
-    result = Served(kind, json_response(body, extra_headers=[("X-A", "1")]), **CRYPTO).request()
-    assert result.status == 200 and result.body == body and result.header("x-a") == "1"
+    for options in (CRYPTO, STRICT):
+        result = Served(kind, json_response(body, extra_headers=[("X-A", "1")]), **options).request()
+        assert result.status == 200 and result.body == body and result.header("x-a") == "1"
+
+
+LOSSLESS = (
+    '{ "constructor": 1, "prototype": [2], "__proto__": {"a": 1}, "big": 12345678901234567890, "huge": 1e999,\n "z": 1, '
+    '"ssn": %s, "a": 2.50, "dup": 1, "dup": 2, "ş": "🔐" }'
+)
+
+
+def test_a_response_without_an_encrypted_value_keeps_its_exact_bytes(kind):
+    """F5"""
+    for ssn in ("null", '"plain"', "123"):
+        body = (LOSSLESS % ssn).encode("utf-8")
+        extra = [("Content-Length", str(len(body))), ("ETag", '"v1"')]
+        result = Served(kind, json_response(body, extra_headers=extra), **CRYPTO).request()
+        assert result.body == body
+        assert result.headers["content-length"] == [str(len(body))] and result.header("etag") == '"v1"'
+
+
+def test_when_a_value_is_decrypted_every_other_key_number_and_byte_is_preserved(kind):
+    """F5"""
+    cipher = encrypt_aes("123-45-6789", SECRET, context="ssn")
+    body = (LOSSLESS % json.dumps(cipher)).encode("utf-8")
+    result = Served(kind, json_response(body, extra_headers=[("Content-Length", str(len(body)))]), **CRYPTO).request()
+    assert result.text == LOSSLESS % '"123-45-6789"'
+    assert result.headers["content-length"] == [str(len(result.body))]
+
+
+@pytest.mark.parametrize("depth", [300, 5000])
+def test_a_failure_while_processing_the_response_is_a_masked_500_not_a_400(kind, depth):
+    """F9"""
+    cipher = encrypt_aes("1", SECRET, context="ssn")
+    body = ("[" * depth + '{"ssn":"%s"}' % cipher + "]" * depth).encode()
+    assert_masked_500(Served(kind, json_response(body), **CRYPTO).request())
+
+
+# --- F10: crypto_max_response_bytes ---
+
+def _big():
+    cipher = encrypt_aes("123", SECRET, context="ssn")
+    return cipher, json.dumps({"ssn": cipher, "pad": "x" * 5000}).encode()
+
+
+def test_a_response_within_the_limit_is_decrypted(kind):
+    _cipher, big = _big()
+    result = Served(kind, json_response(big), **CRYPTO, crypto_max_response_bytes=len(big)).request()
+    assert result.json()["ssn"] == "123"
+    large = json.dumps({"ssn": _cipher, "pad": "x" * (9 * 1024 * 1024)}).encode()
+    assert Served(kind, json_response(large), **CRYPTO).request().body.startswith(b'{"ssn": "123"')
+
+
+def test_a_declared_length_above_the_limit_is_passed_through_with_a_warning(kind, caplog):
+    cipher, big = _big()
+    declared = [("Content-Length", str(len(big)))]
+    logging.getLogger("VibeShield").setLevel(logging.ERROR)
+    with caplog.at_level(logging.ERROR, logger="VibeShield"):
+        result = Served(kind, json_response(big, extra_headers=declared), **CRYPTO, crypto_max_response_bytes=1000).request()
+    assert result.status == 200 and result.body == big
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(messages) == 1 and "crypto_max_response_bytes" in messages[0] and cipher not in messages[0]
+    strict = Served(kind, json_response(big, extra_headers=declared), **STRICT, crypto_max_response_bytes=1000).request()
+    assert_masked_500(strict)
+
+
+def test_an_undeclared_body_that_grows_past_the_limit_is_passed_through_byte_for_byte(kind):
+    _cipher, big = _big()
+    chunks = [big[:700], big[700:1500], big[1500:]]
+    respond = lambda _request: (201, [("Content-Type", "application/json"), ("X-A", "1")], list(chunks))  # noqa: E731
+    result = Served(kind, respond, **CRYPTO, crypto_max_response_bytes=1000).request()
+    assert (result.status, result.header("x-a"), result.body) == (201, "1", big)
+    assert_masked_500(Served(kind, respond, **STRICT, crypto_max_response_bytes=1000).request())
+
+
+def test_an_endless_json_typed_wsgi_stream_is_not_buffered_past_the_limit():
+    produced = []
+
+    def app(environ, start_response):
+        start_response("200 OK", [("Content-Type", "application/json")])
+
+        def stream():
+            while True:
+                produced.append(1)
+                yield b" " * 1024
+
+        return stream()
+
+    environ = {"REQUEST_METHOD": "GET", "PATH_INFO": "/x", "QUERY_STRING": "", "wsgi.input": None, "SERVER_NAME": "x", "SERVER_PORT": "80"}
+    started = []
+    middleware = VibeShieldWSGIMiddleware(app, **CRYPTO, crypto_max_response_bytes=16 * 1024)
+    stream = iter(middleware(environ, lambda status, headers, exc_info=None: started.append(status)))
+    first = next(stream)
+    assert started == ["200 OK"] and len(first) == 17 * 1024 and len(produced) == 17
+    assert next(stream) == b" " * 1024 and len(produced) == 18
+    stream.close()
+
+
+@pytest.mark.asyncio
+async def test_an_endless_json_typed_asgi_stream_is_not_buffered_past_the_limit():
+    sent = []
+
+    class Stop(Exception):
+        pass
+
+    async def send(message):
+        sent.append(message)
+        if sum(len(item.get("body", b"")) for item in sent) >= 64 * 1024:
+            raise Stop()
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
+        while True:
+            await send({"type": "http.response.body", "body": b" " * 1024, "more_body": True})
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    scope = {"type": "http", "method": "GET", "path": "/x", "query_string": b"", "headers": []}
+    middleware = VibeShieldASGIMiddleware(app, **CRYPTO, crypto_max_response_bytes=16 * 1024)
+    try:
+        await middleware(scope, receive, send)
+    except Stop:
+        pass
+    assert sent[0]["type"] == "http.response.start" and sent[0]["status"] == 200
+    assert sum(len(item.get("body", b"")) for item in sent) >= 64 * 1024
+    assert all(item.get("more_body") for item in sent[1:])
 
 
 def test_without_crypto_fields_responses_are_not_touched(kind):
