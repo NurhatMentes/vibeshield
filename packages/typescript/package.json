@@ -55,7 +55,7 @@
     "node": ">=20"
   },
   "devDependencies": {
-    "@types/node": "^20.11.0",
+    "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^1.6.1",
     "dependency-cruiser": "^16.10.4",
     "typescript": "^5.3.3",
