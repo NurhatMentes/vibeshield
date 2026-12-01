@@ -23,7 +23,7 @@ Modern AI coding assistants (Cursor, Claude, GitHub Copilot, Windsurf) can gener
 | Category | Hidden Dangers |
 |----------|----------------|
 | 🔓 **Injection Attacks** | SQL/NoSQL injection, XSS, Command Injection, RCE |
-| 🌐 **Network Attacks** | SSRF to AWS metadata, IP bypass attacks, IDN homographs |
+| 🌐 **Network Attacks** | SSRF to cloud metadata, IP-encoding bypasses, hostnames that resolve to internal addresses |
 | 🔑 **Auth Failures** | Weak JWT secrets, missing RBAC, IDOR vulnerabilities |
 | 📦 **Data Leaks** | Exposed stack traces, insecure deserialization (pickle), prototype pollution |
 | 💸 **Cost Explosions** | Recursive API loops, runaway AI calls, unbounded queries |
@@ -56,11 +56,11 @@ if (result.leaked) {
 ### ⏱️ Timing-Safe HMAC Comparison
 Prevent timing attacks with constant-time HMAC comparison. Unlike `===` comparison, this prevents attackers from guessing tokens based on response time differences.
 
-### 📊 Nanosecond Performance Monitoring
-Track endpoint performance with nanosecond precision using `process.hrtime.bigint()`. Identify slow endpoints before they impact users.
+### 📊 Performance Monitoring
+Track endpoint duration with the monotonic nanosecond clock of each runtime (`process.hrtime.bigint()` in TypeScript, `time.perf_counter_ns()` in Python), reported in milliseconds with three decimals. Identify slow endpoints before they impact users.
 
 ### 💸 Financial Circuit-Breaker
-Automatically stop runaway AI costs with VibeBudgeter. Set a daily request or dollar limit; once it is reached, `vibeFetch` blocks further outbound calls until the next UTC day.
+Automatically stop runaway AI costs with VibeBudgeter. Set a daily request or dollar limit; once it is reached, `vibeFetch` blocks further outbound calls until the next UTC day. `vibeFetch` also runs a DNS-aware SSRF check on the URL and on every redirect.
 
 ```typescript
 import { vibeFetch } from 'vibeshield-core';
@@ -68,9 +68,10 @@ import { vibeFetch } from 'vibeshield-core';
 await vibeFetch('https://api.example.com/v1/chat', init, {
   budget: {
     enabled: true,
+    name: 'llm',                    // budgets with the same name share one set of counters
     maxDailyRequests: 1000,
     dailyDollarLimit: 10.00,        // USD per UTC day
-    estimatedCostPerToken: 0.00001  // read from the response's usage.total_tokens
+    estimatedCostPerToken: 0.00001  // multiplied by the token usage in the JSON response
   }
 });
 ```
@@ -215,12 +216,37 @@ VibeShield is organized into **14 specialized security modules** across 4 phases
 ### 🎯 Phase 1 — Quick Wins
 
 #### 🔒 Stack Trace Sanitizer
-Auto-masks file paths, IP addresses, and database credentials leaked in error messages.
+Redacts what error messages and stack traces tend to leak, before they are logged (`sanitizeStackTrace` / `sanitize_traceback`). Both languages produce the same output (`test-vectors/stack-sanitizer.json`), every rule runs in linear time, and sanitizing a sanitized text changes nothing.
 
 ```
 Before: at /home/user/myapp/src/db.ts:42 postgres://admin:pass@192.168.1.100/db
-After:  at [PROJECT_ROOT]/src/db.ts:42 [REDACTED_DB_INFO]
+After:  at [PATH]/db.ts:42 [REDACTED_DB_INFO]
 ```
+
+This is exactly what is redacted; everything else is out of scope:
+
+| Leak | Becomes |
+|------|---------|
+| PEM private-key blocks | `[REDACTED_PRIVATE_KEY]` |
+| Connection strings of data stores and brokers (`postgres://`, `postgresql+psycopg2://`, `mongodb+srv://`, `redis://`, `sqlserver://`, `clickhouse://`, `amqp://`, …), whole | `[REDACTED_DB_INFO]` |
+| Credentials in the authority of any other URL (`https://user:pass@host/path`) | `https://[REDACTED_CREDENTIALS]@host/path`; an `@` in the path or query (`/@types/node`, `?email=a@b.com`) is left alone |
+| `Authorization:` header values of any scheme; `Cookie:` / `Set-Cookie:` values; a bare `Bearer` / `Basic` followed by a token of 16+ characters | `Authorization: Bearer [REDACTED]`, `Cookie: [REDACTED]` |
+| `password` / `passwd` / `pwd` / `passphrase` / `secret` / `token` / `api_key` / `access_key` / `private_key` / `client_secret` / `AccountKey` / `SharedAccessKey` pairs with `=` or `:`; quoted values may contain spaces and escaped quotes, an unterminated quote runs to the end of the line | `password=[REDACTED]` |
+| Query parameters `sig`, `signature`, `code`, `key` | `?sig=[REDACTED]` |
+| Key formats: `sk-…`, `sk_live_…` / `pk_test_…`, `whsec_…`, `ghp_…` / `github_pat_…`, `glpat-…`, `npm_…`, `AKIA…`, `AIza…`, `xox?-…`, JWTs, Slack webhook URLs | `[REDACTED_SECRET]` |
+| SQL statements written with UPPER-CASE keywords (`SELECT … FROM`, `INSERT INTO`, `UPDATE … SET`, `DELETE FROM`, `CREATE` / `ALTER` / `DROP …`, `IDENTIFIED BY`, `CALL`, `EXEC`, and `FROM … WHERE` / `WHERE …` / `VALUES (` fragments), to the end of the statement across continuation lines, including a following SQLAlchemy `[parameters: …]` line | `SELECT [REDACTED_DB_INFO]` |
+| Object names in database errors (`relation "users"`, `Duplicate entry '…' for key '…'`, `user "admin"`) | `relation [REDACTED_DB_INFO]` |
+| File paths that start at a filesystem root (`/Users/`, `/home/`, `/root/`, `/var/`, `/opt/`, `/srv/`, `/app/`, `/usr/`, `/etc/`, `/tmp/`, `/mnt/`, `/private/`, `/workspace(s)/`, `/data/`, `/proc/`, `/run/`, `/builds/`, `/github/`, `~/`, `file://`, `C:\`, `C:/`, `\\host\share`), also with spaces in directory names, and any other slash-separated token that ends in a file extension | `[PATH]/<file name>` with a following `:line:column` kept; no directory name survives, and a path without a file extension becomes `[PATH]` |
+| IPv4 and IPv6 addresses (compressed forms included) | `[REDACTED_IP]` |
+
+Deliberate limits, chosen so that ordinary text stays readable:
+
+- Lower-case SQL (`select id from users`) is treated as prose and is not recognised.
+- After `key: ` or `key = ` (with a space), a plain word followed by another word is prose (`password: must be at least 8 characters`); a pass phrase of plain words written that way is not recognised.
+- Routes and other slash-separated text without a file extension stay (`GET /api/users/42`, `text/html`, `../../etc/passwd`).
+- A dotted quad after `version ` or `v`, or followed by a further `.digit`, is a version; any other dotted quad is treated as an address. `abc::def`-style identifiers without digits are not addresses.
+- Credentials without a URL scheme (`user:pass@host`), a password containing an unencoded `/`, host names and e-mail addresses are not redacted.
+- The result is at most 16 384 characters (cut after redaction); input beyond 262 144 characters is not scanned.
 
 #### 🔐 JWT Security Validator
 Checks that an HMAC signing secret is long enough for HS256 and not guessable. Secrets produced by a CSPRNG pass
@@ -256,19 +282,66 @@ enforce_jwt_security(os.environ.get("JWT_SECRET"))  # raises VibeShieldJwtSecuri
 - **Limits.** This is a heuristic and cannot prove randomness. Of the weak secrets collected for the review in `test-vectors/weak-corpus.json`, the only one still accepted is a random-looking key behind a `django-insecure-` prefix. Still accepted in general: a long sentence or passphrase made mostly of words the embedded lists do not know (other languages, names, jargon), text encoded in a way other than hex / base64 (base32, URL-encoding), and a secret copied from a place this library has never seen. Generate secrets; do not invent them.
 
 #### 🌐 CORS Security Validator
-Blocks insecure CORS configurations AI assistants commonly produce:
+Three standalone functions (CORS is not an option of `vibeShield()` or the Python middlewares):
 
-- 🚫 Wildcard origins (`*`) in production
-- 🚫 Wildcard + credentials (CRITICAL vulnerability)
-- 🚫 Sensitive headers exposed (`Authorization`, `Set-Cookie`)
-- 🚫 Dangerous HTTP methods (`TRACE`, `CONNECT`)
+| Function | What it does |
+|----------|--------------|
+| `validateCorsConfig(config)` / `validate_cors_config(config)` | Returns `{ valid, errors, warnings }`. Never throws, even for a configuration whose getters throw (`CORS configuration could not be read.`). |
+| `enforceCorsPolicy(config)` / `enforce_cors_policy(config)` | Call once at startup. An invalid configuration throws `VibeShieldCorsError` in production and returns `allowed: false` elsewhere; findings are logged with a `VS-CORS-XXXXXXXX` tracking ID. |
+| `resolveCorsHeaders(origin, config)` / `resolve_cors_headers(origin, config)` | Call per request. Returns the response headers to add, or `null` / `None` (see below). |
 
-**Subdomain wildcards:**
 ```typescript
-cors: {
-  origins: ['https://example.com', '*.example.com'] // Allows all subdomains
+import { enforceCorsPolicy, resolveCorsHeaders } from 'vibeshield-core';
+
+const corsConfig = {
+  allowedOrigins: ['https://app.example.com', 'https://*.customers.example.com'],
+  allowedMethods: ['GET', 'POST'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowCredentials: false,
+  maxAge: 600,
+};
+enforceCorsPolicy(corsConfig); // startup: throws in production if the configuration is insecure
+
+export async function GET(request: Request) {
+  const cors = resolveCorsHeaders(request.headers.get('origin'), corsConfig);
+  return Response.json({ ok: true }, { headers: cors ?? {} });
 }
 ```
+
+```python
+from vibeshield import enforce_cors_policy, resolve_cors_headers
+
+cors_config = {"allowed_origins": ["https://app.example.com"], "allow_credentials": True, "allowed_methods": ["GET", "POST"]}
+enforce_cors_policy(cors_config)
+headers = resolve_cors_headers(request.headers.get("origin"), cors_config, preflight=request.method == "OPTIONS") or {}
+```
+
+**Keys.** Keys are matched without regard to letter case and `_` / `-` separators. Understood: `allowedOrigins`, `allowCredentials`, `allowedMethods`, `allowedHeaders`, `exposedHeaders`, `maxAge`, and the spellings of other CORS layers that mean the same (`origin`, `origins`, `credentials`, `methods`, `allow_origins`, `allowOrigins`, `allow_credentials`, `supports_credentials`, `allow_methods`, `allowMethods`, `allow_headers`, `allowHeaders`, `expose_headers`, `exposeHeaders`, `max_age`). Any other key that contains `origin`, `credential`, `method`, `header` or `age` is an **error**: the real CORS layer might honour it while the validator cannot check it. Unrelated unknown keys are warnings. Both languages return the same verdicts and messages (`test-vectors/cors.json`); messages name the key and index, never the configured value.
+
+| Rule | Result |
+|------|--------|
+| `*`, or `origin: true` (reflect any origin), with credentials | error, always |
+| `*` / `origin: true` without credentials | error in production, warning elsewhere |
+| A regular expression as an origin (a `RegExp`, a compiled Python pattern, or a key such as `allow_origin_regex`) | error, always. A caller's pattern cannot be proven safe (unanchored patterns, look-alike domains, catastrophic backtracking) and is never evaluated. List exact origins or use a subdomain wildcard |
+| Subdomain wildcard (`https://*.example.com`, or `*.example.com` meaning https) over a TLD, a registry suffix (`*.co.uk`, `*.com.tr`, `*.gov.in`, `*.eu.org`) or a shared hosting domain (`*.github.io`, `*.vercel.app`, `*.run.app`, `*.amazonaws.com`, …), or together with credentials | error |
+| Origin that is not `scheme://host[:port]` (no scheme, path, whitespace or trailing newline, port outside 1–65535, non-canonical IP such as `127.1`, underscore in the host), the `null` origin, a non-string in the list, an origin callback | error |
+| Production only: loopback / private-network origins (`localhost`, `127.0.0.2`, `192.168.x.x`, `198.18.x.x`, `[::1]`, `[fd00::1]`, single-label names, `*.internal`, `*.corp`, `*.home`, `*.test`, `localtest.me`, …), plain `http://` origin with credentials | error |
+| `TRACE` / `CONNECT` / `TRACK`; `*` in methods or headers with credentials; invalid method or header names; `maxAge` that is not a finite non-negative integer; more than 1000 origins or 200 method / header names | error |
+| `Authorization` / `Set-Cookie` and similar in exposed headers; plain `http://` origin in production; `*` methods without credentials; `maxAge` above 24 h; no origins | warning |
+
+The public-suffix check is a **curated heuristic, not the full Public Suffix List**: a short list of registry suffixes, the rule that `co|com|net|org|gov|edu|ac|or|ne|go|mil` under a two-letter country code is a suffix, and a list of hosting platforms (matched at any depth). A suffix that is not listed is not detected.
+
+**`resolveCorsHeaders`** parses the request origin and compares its canonical form with the exact origins and the validated subdomain wildcards (same scheme and port). It never matches by substring or suffix (`https://app.example.com.evil.com`) and never reflects an origin that is not allowed.
+
+| Situation | Result |
+|-----------|--------|
+| Allowed origin | `Access-Control-Allow-Origin` (the canonical origin), `Vary: Origin`, credentials / exposed headers as configured; `preflight: true` adds `Access-Control-Allow-Methods`, `-Headers` and `-Max-Age` |
+| Refused, malformed or missing origin while the policy lists origins | `{ "Vary": "Origin" }` only, so a shared cache never serves the answer to another origin |
+| Invalid configuration, or a policy that allows no origin | `null` / `None` |
+
+The configuration is compiled once per object and reused; changed keys, values and list elements are detected and the policy is compiled again.
+
+> **Environment.** "Production" means: none of `NODE_ENV`, `ENV`, `PYTHON_ENV`, `VIBESHIELD_ENV` is set to `development`, `dev`, `test` or `local` (case-insensitive; only spaces, tabs and line breaks around the value are ignored), or one of them holds any other value. An unset or unknown value (`prod`, `staging`, a typo) is production. Pass `{ production: true | false }` (`production=` in Python) to decide explicitly.
 
 #### 🧼 Input Sanitizer
 
@@ -320,15 +393,56 @@ Uses a **custom lexical state machine** to scan AI-generated code for remote cod
 **Detects:** `eval()`, `exec()`, `Function()`, `child_process.exec`, `vm.runInNewContext`, `process.mainModule`, `require(variable)`
 
 #### 🌍 SSRF URL Validator
-Performs static URL analysis with **IP bypass decoding**:
 
-- ✅ Blocks AWS/GCP metadata (`169.254.169.254`)
-- ✅ Blocks private subnets (`10.x`, `172.16.x`, `192.168.x`)
-- ✅ **Decodes bypass attempts:**
-  - Decimal IP: `http://2130706433/` → `127.0.0.1`
-  - Hex IP: `http://0x7f000001/` → `127.0.0.1`
-  - Octal IP: `http://0177.0.0.1/` → `127.0.0.1`
-- ✅ Detects IDN homograph attacks (Latin/Cyrillic mixing)
+Two checks, same options, same verdicts in TypeScript and Python (pinned by `test-vectors/ssrf.json`):
+
+| Function | What it does | Network |
+|----------|--------------|---------|
+| `validateUrl(url, options?)` / `validate_url(url, **options)` | Static check of the URL text. Returns `{ safe, reason?, code? }`. | none |
+| `enforceSafeUrl(url, options?)` / `enforce_safe_url(url, **options)` | Same check, throws `VibeShieldSSRFError`. | none |
+| `resolveAndValidateUrl(url, options?)` / `resolve_and_validate_url(url, **options)` (async) | Static check, then resolves the hostname and rejects the URL if **any** resolved address is blocked. A name that does not resolve is rejected. | DNS |
+
+**The static check**
+
+- Accepts only `http:` and `https:`. Rejects URLs with credentials (`user@host`), backslashes, control characters or whitespace, and `http:/host` / `http:///host` spellings, instead of guessing which host is meant.
+- Normalises the host the way a WHATWG URL parser does before checking it: percent-decoding (`127.0.0.%31`), Unicode compatibility forms (fullwidth `１２７`, circled digits), ideographic dots (`127。0。0。1`), a trailing dot (`localhost.`), and decimal / octal / hex IPv4 (`2130706433`, `0177.0.0.1`, `0x7f000001`, `127.1`).
+- Blocks, for IPv4 and IPv6: loopback, private, link-local, carrier-grade NAT, multicast, documentation, benchmarking and reserved ranges, `0.0.0.0/8`, unique-local, site-local (`fec0::/10`) and discard-only (`100::/64`) addresses. IPv6 forms that embed an IPv4 address are judged by the embedded address: IPv4-mapped, IPv4-compatible, IPv4-translated, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4 (`2002::/16`), Teredo (`2001::/32`) and ISATAP.
+- Blocks the names `localhost`, `*.localhost`, `localhost.localdomain`, `ip6-localhost`, `ip6-loopback`; the metadata names `metadata.google.internal`, `metadata`, `metadata.goog`, `instance-data`; and `kubernetes`, `kubernetes.default`, `kubernetes.default.svc` (and names under it). Cloud metadata addresses are reported as `metadata`: `169.254.169.254`, `169.254.170.2` (ECS task credentials), `169.254.170.23` and `fd00:ec2::23` (EKS Pod Identity), `fd00:ec2::254`, `fd20:ce::254` (GCP over IPv6), `169.254.0.23` (Tencent), `100.100.100.200` (Alibaba), `192.0.0.192` (Oracle) and `168.63.129.16` (Azure WireServer, a public-range address that is blocked by default like the rest).
+- The reason is a fixed text and `code` a fixed identifier; neither contains the submitted URL. `VibeShieldSSRFError.message` holds the reason only (the URL is on `error.url`).
+
+**Options**
+
+| Option (TypeScript / Python) | Meaning | Default |
+|------------------------------|---------|---------|
+| `allowHosts` / `allow_hosts` | Hostnames or IP literals that are always allowed (exact match after normalisation). An allowed host is neither range-checked nor resolved. | none |
+| `allowPrivateNetworks` / `allow_private_networks` | Allow loopback, private, CGNAT, link-local, unique-local and site-local addresses and `localhost` / `kubernetes…` names. Cloud metadata endpoints stay blocked; open one with `allowHosts` if you must. | `false` |
+| `allowInternationalHosts` / `allow_international_hosts` | Allow hostnames with non-ASCII labels. With `false`, the Unicode, percent-encoded and punycode (`xn--`) spellings are all rejected. | `true` |
+| `lookup` | Resolver for the DNS-aware check: receives the ASCII hostname, returns its addresses (sync or async). Defaults to `dns.promises.lookup(host, { all: true })` / `socket.getaddrinfo` in a worker thread. | system resolver |
+
+Unknown option names and wrong types throw (`TypeError`).
+
+```typescript
+import { validateUrl, resolveAndValidateUrl } from 'vibeshield-core';
+
+validateUrl('http://2130706433/');                                 // { safe: false, reason: 'Loopback IP address blocked', code: 'loopback' }
+validateUrl('http://localhost:3000/', { allowHosts: ['localhost'] }); // { safe: true }
+await resolveAndValidateUrl('http://127.0.0.1.nip.io/');             // { safe: false, reason: 'Hostname resolves to a blocked IP address', code: 'resolved_address' }
+```
+
+```python
+from vibeshield import validate_url, resolve_and_validate_url
+
+validate_url("http://2130706433/")                               # {'safe': False, 'reason': 'Loopback IP address blocked', 'code': 'loopback'}
+validate_url("http://localhost:3000/", allow_hosts=["localhost"])  # {'safe': True}
+await resolve_and_validate_url("http://127.0.0.1.nip.io/")        # {'safe': False, 'reason': 'Hostname resolves to a blocked IP address', ...}
+```
+
+**Limitations**
+
+- `validateUrl` / `enforceSafeUrl` never resolve a name. A public-looking hostname that points at an internal address (`127.0.0.1.nip.io`, your own DNS record) passes the static check. Use `resolveAndValidateUrl`, or better `vibeFetch`, which also validates redirects.
+- **DNS rebinding.** A DNS answer can change between the check and the connection. `resolveAndValidateUrl` followed by your own `fetch(url)` resolves the name twice. In TypeScript this also applies to `vibeFetch`: the global `fetch` gives no way to pin the connection to the address that was checked. Python `vibe_fetch` connects to the checked address (the hostname is still used for `Host` and TLS), so it is not affected. If rebinding is in your threat model on Node, send outbound traffic through an egress proxy or firewall that enforces the same ranges.
+- Internationalized names are not a homograph detector: `allowInternationalHosts: false` rejects every non-ASCII hostname, legitimate or not; with the default they are allowed.
+- Hostname handling follows Unicode NFKC plus lowercasing and rejects any character that is not a letter, mark or digit. The IDNA contextual characters are accepted where real names use them: the middle dot between two `l` (`paral·lel.cat`), and the zero-width non-joiner / joiner after a virama or (non-joiner) between two Arabic-script letters (Persian names). This is stricter than UTS #46 in places (emoji and a few valid names with unusual characters are rejected), and for characters added to Unicode very recently the verdict depends on the Unicode version of the runtime.
 
 #### 💉 Command Injection Protection
 `safeExec` / `safe_exec` runs an **allow-listed external program with validated arguments**, without a shell.
@@ -722,7 +836,7 @@ def chat_endpoint():
 | **NoSQL Injection** | `{"$ne": "admin"}` | Stripped to `{}` |
 | **XSS** | `<script>alert(1)</script>Nice post!` | Sanitized to `Nice post!` |
 | **Command Injection** | `; rm -rf /`, `-o file`, `--help` | Blocked (argument policy) |
-| **SSRF** | `http://169.254.169.254/` | Blocked (metadata IP) |
+| **SSRF** | `http://169.254.169.254/`, `http://metadata.google.internal/` | Blocked (metadata address / hostname) |
 | **Prototype Pollution** | `{"__proto__": {"admin": true}}` | Key stripped |
 
 ---
@@ -731,22 +845,60 @@ def chat_endpoint():
 
 ## 🔧 Advanced Features
 
-### 💸 VibeBudgeter — Financial Circuit Breaker
+### 💸 VibeBudgeter — Financial Circuit Breaker (`vibeFetch`)
 
-Stop runaway AI/API costs automatically.
+`vibeFetch(input, init?, options?)` (Python: `await vibe_fetch(url, options=None, *, method, headers, data, timeout, max_response_bytes)`) is a guarded client for server-side outbound calls.
+
+**What every call does**
+
+1. **SSRF check, on by default.** The URL goes through the DNS-aware check described under *SSRF URL Validator*. `ssrf: { ... }` takes the same options; `ssrf: false` (Python `"ssrf": False`) turns the check off explicitly.
+2. **Manual redirects.** The runtime never follows a redirect on its own. Each `Location` is validated with the same check and at most 5 hops are followed. `301`/`302` turn a `POST` into `GET`, `303` turns everything except `GET`/`HEAD` into `GET`. A `Location` with spaces or non-ASCII characters is followed percent-encoded; one with control characters or a backslash is rejected.
+3. **Headers on a cross-origin redirect.** When a redirect leaves the origin, only `accept`, `accept-language`, `accept-encoding` and `user-agent` are sent on, plus `content-type` when the body is sent again. Everything else is dropped: `Authorization`, `Cookie`, and API-key headers under any name (`X-Api-Key`, `x-goog-api-key`, `api-key`, …). List headers that must cross origins in `forwardHeadersOnRedirect` / `forward_headers_on_redirect`.
+4. **Timeout.** 30 seconds by default. `timeoutMs` in TypeScript covers the DNS check, redirects, waiting for the budget and budget accounting until the final response headers; reading the returned body is bounded by your own `signal`, which keeps working after `vibeFetch` returns (Node 20.3 or later; on 20.0–20.2 abort the body through the `Response` itself). `timeout` (seconds) in Python covers the whole call including the body: every socket operation gets the time that is left and the connection is closed at the deadline.
+5. **Response size.** TypeScript returns a `Response`; the body is a stream that you read (or cap) yourself. Python reads the body into memory and refuses one larger than `max_response_bytes` (default 50 MiB) with `VibeShieldFetchError` (`code == "response_too_large"`).
+6. **Budget**, when `budget.enabled` is `true`.
 
 ```typescript
-// Passed as the third argument of vibeFetch (Python: vibe_fetch(url, options={"budget": {...}}))
-budget: {
-  enabled: true,
-  maxDailyRequests: 1000,
-  dailyDollarLimit: 10.00,        // USD per UTC day
-  estimatedCostPerToken: 0.00001
-}
+import { vibeFetch, VibeShieldBudgetError } from 'vibeshield-core';
 
-// When exceeded, vibeFetch throws:
-// [VIBESHIELD BUDGET EXCEEDED] External API calls blocked to prevent unexpected cloud bills.
+try {
+  const res = await vibeFetch('https://api.example.com/v1/chat', { method: 'POST', body }, {
+    budget: { enabled: true, name: 'chat', maxDailyRequests: 1000, dailyDollarLimit: 10.00, estimatedCostPerToken: 0.00001 },
+    timeoutMs: 20_000,
+  });
+} catch (err) {
+  if (err instanceof VibeShieldBudgetError) { /* [VIBESHIELD BUDGET EXCEEDED] ... */ }
+}
 ```
+
+```python
+from vibeshield import vibe_fetch, VibeShieldBudgetError
+
+status, headers, body = await vibe_fetch(
+    "https://api.example.com/v1/chat",
+    {"budget": {"enabled": True, "name": "chat", "max_daily_requests": 1000, "daily_dollar_limit": 10.00, "estimated_cost_per_token": 0.00001}},
+    method="POST", data=payload, timeout=20,
+)
+headers.get_all("set-cookie")   # repeated response headers are kept
+```
+
+**How the budget counts**
+
+- **Which counter.** Counters live in a tracker. A budget uses, in this order: `budget.tracker` when given (`createBudgetTracker(options)` / `create_budget_tracker(options)`); otherwise the tracker registered for `budget.name`; otherwise the tracker registered for its limit values (`maxDailyRequests`, `dailyDollarLimit`, `estimatedCostPerToken`). So the same budget written inline in every call keeps one set of counters, budgets with different names or different limits never consume each other's quota, and two budgets with identical limits share counters unless you give them different names. The registry never evicts a tracker; it holds at most 1,024 distinct budgets and throws beyond that (`RangeError` / `ValueError`) — pass explicit trackers if you create budgets dynamically. `globalBudgetTracker` / `global_budget_tracker` is used only when you pass it as `tracker`.
+- **Day.** Counters reset when the UTC date changes.
+- **What counts as a request.** A call counts once a connection to the upstream exists, whatever happens next (error status, reset, timeout while waiting for the response). A call blocked by the SSRF check or by DNS does not count. A call that could not connect does not count either: Python knows this exactly; TypeScript recognises it from the `fetch` error code (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `EHOSTUNREACH`, `ENETUNREACH`, `EADDRNOTAVAIL`, `UND_ERR_CONNECT_TIMEOUT`). In TypeScript a call that hits `timeoutMs` or is aborted after `fetch` has started always counts, because `fetch` does not say whether it had connected.
+- **Cost.** `tokens × estimatedCostPerToken`, where tokens are read from a JSON response: `usage.total_tokens`, else `usage.input_tokens + usage.output_tokens`, else `usage.prompt_tokens + usage.completion_tokens`, else `usageMetadata.totalTokenCount`. Values must be finite and non-negative; anything else (negative, text, out of range) is ignored. The cost is recorded before `vibeFetch` returns.
+- **Concurrency under a dollar limit.** Every call in flight is reserved at the highest per-call cost seen today (capped at the limit). A new call starts only while `spent + in-flight × highest cost seen` is below the limit, otherwise it waits; so at most `ceil(remaining / highest cost seen)` calls are in flight. Until a response **with usage** has been seen today, calls run **one at a time** — a call whose usage is unknown (error status, stream, body without usage) does not open the gate. 50 parallel calls against `dailyDollarLimit: 1` at $1 each therefore produce one upstream call, also when the very first call failed. A request limit alone never makes calls wait.
+- **Validation.** Options are checked on every use and a mistake throws: `dailyDollarLimit` without `estimatedCostPerToken`, a negative / `NaN` / infinite / out-of-range number, a non-integer `maxDailyRequests`, a non-boolean `enabled`, an empty `name`, an unknown key. Python accepts `max_daily_requests`, `daily_dollar_limit`, `estimated_cost_per_token` and the camelCase names.
+
+**Limitations**
+
+- **Only non-streaming JSON is read.** A response is parsed for usage only when its `Content-Type` is JSON and it is at most 1 MiB. `text/event-stream`, other content types, compressed bodies the transport did not decode, and larger bodies count as a request but cost $0 unless you report the usage yourself: `tracker.recordUsage(tokens)` / `tracker.record_usage(tokens)` once the stream has ended (this needs an explicit tracker). With a dollar limit and an API that never reports usage, calls stay one at a time.
+- **The limit can be passed.** A call is allowed while today's spend is below the limit, and its cost is only known afterwards, so the last call can exceed it. Calls are reserved at the highest cost *seen so far*: if later calls cost more than any earlier one, the calls already in flight can exceed the limit by that difference each.
+- **Estimate, not a bill.** One price per token; input/output price differences, cached tokens and non-token charges are not modelled.
+- **In memory, per process.** Counters are not shared between workers, containers or serverless instances and restart from zero with the process.
+- **DNS rebinding (TypeScript).** See *SSRF URL Validator → Limitations*.
+- **Python transport.** Built on `http.client`, run on the library's own pool of at most 32 worker threads (further calls wait in line within their timeout; the application's default executor is not used). Environment proxies (`HTTP_PROXY` / `HTTPS_PROXY`) are not used, and only the first resolved address is tried.
 
 ### 🔐 AES-256-GCM Transparent Encryption
 
@@ -762,16 +914,17 @@ crypto: {
 // Response returns: { creditCard: "1234-5678-9012-3456" }
 ```
 
-### ⏱️ Nanosecond Performance Monitoring
+### ⏱️ Performance Monitoring
 
 ```typescript
-performanceThresholdMs: 200
+logging: { audit: true, performanceThresholdMs: 200 }
 
-// Output:
-// ⚠️ [VIBESHIELD PERFORMANCE WARNING]
-// Route: POST /api/heavy-calculation
-// Duration: 558 ms (threshold exceeded)
+// Output (one line per event; Python prints the same text):
+// [VIBESHIELD AUDIT] POST /api/heavy-calculation - Status: 200 - Duration: 558.214ms
+// [VIBESHIELD PERFORMANCE WARNING] POST /api/heavy-calculation - Duration: 558.214ms - Threshold: 200.000ms
 ```
+
+Python: `logging={"audit": True, "performance_threshold_ms": 200}`. Line breaks, control and invisible characters (and the backslash itself) in the method or path are escaped, so a request cannot forge a log line. A value of the wrong type is printed as `?`; logging never throws.
 
 ### ⚡ In-Memory Response Cache
 
@@ -944,8 +1097,8 @@ languages; see [docs/architecture.md](docs/architecture.md).
 | `security.sql` | `'off'` \| `'escape'` | Legacy SQL quote doubling | `'off'` |
 | `security.skipFields` | string[] | Fields that are never modified | password fields |
 | `security.maxDepth` | number | Maximum nesting depth of sanitized input | `64` |
-| `errors.maskErrors` | boolean | Replace exceptions with a safe message + tracking code | `true` |
-| `errors.logErrors` | boolean | Log full stack traces server-side | `true` |
+| `errors.maskErrors` | boolean | Answer unhandled exceptions with `{ "error": "Internal Server Error", "message": "An unexpected error occurred. Reference: VS-XXXXXXXX", "trackingId": "VS-XXXXXXXX" }` (same shape in Python). With `false`, `message` is the error message, passed through the stack-trace sanitizer and cut to 16 384 characters after redaction (a thrown plain object is written as compact JSON) | `true` |
+| `errors.logErrors` | boolean | Log the sanitized stack trace and `cause` chain server-side as one line, with the tracking ID (credentials, paths, IPs and SQL are redacted; it is not the raw trace). Python logs through the `VibeShield` logger and does not configure logging: call `logging.basicConfig()` or attach a handler to see it | `true` |
 | `cache.enabled` | boolean | Cache complete `200` `GET` responses in memory (see [In-Memory Response Cache](#-in-memory-response-cache)) | `false` |
 | `cache.ttl` | number | Entry lifetime in seconds (positive, at most one year) | `60` |
 | `cache.limit` | number | Maximum number of entries (positive integer); least recently used is evicted | `500` |
@@ -960,10 +1113,16 @@ languages; see [docs/architecture.md](docs/architecture.md).
 | `crypto.encryptFields` | string[] | Fields to encrypt (requires a non-empty `crypto.secretKey`; otherwise `vibeShield()` throws) | `[]` |
 | `logging.audit` | boolean | Log every request with its duration | `false` |
 | `logging.performanceThresholdMs` | number | Warn when a request is slower than this | — |
-| `budget.enabled` (`vibeFetch`) | boolean | Budget circuit-breaker | `false` |
-| `budget.maxDailyRequests` (`vibeFetch`) | number | Max outbound calls per UTC day | — |
-| `budget.dailyDollarLimit` (`vibeFetch`) | number | Max estimated USD per UTC day | — |
-| `budget.estimatedCostPerToken` (`vibeFetch`) | number | USD per token, for cost tracking | — |
+| `budget.enabled` (`vibeFetch`) | boolean | Budget circuit-breaker (required when `budget` is given) | — |
+| `budget.name` (`vibeFetch`) | string | Budgets with the same name share counters; without a name the limit values are the key | — |
+| `budget.maxDailyRequests` (`vibeFetch`) | integer ≥ 0 | Max outbound calls per UTC day | — |
+| `budget.dailyDollarLimit` (`vibeFetch`) | number ≥ 0 | Max estimated USD per UTC day; requires `estimatedCostPerToken` | — |
+| `budget.estimatedCostPerToken` (`vibeFetch`) | number ≥ 0 | USD per token, multiplied by the usage in a JSON response | — |
+| `budget.tracker` (`vibeFetch`) | `BudgetTracker` | Counters to draw from, instead of the tracker registered for the name / limit values | by name or limits |
+| `ssrf` (`vibeFetch`) | `false` \| `{ allowHosts, allowPrivateNetworks, allowInternationalHosts, lookup }` | DNS-aware SSRF check on the URL and every redirect; `false` turns it off | on |
+| `timeoutMs` (`vibeFetch`; Python `timeout`, seconds) | number > 0 | Time allowed until the final response headers (Python: whole call) | `30000` (`30`) |
+| `forwardHeadersOnRedirect` (`vibeFetch`; Python `forward_headers_on_redirect`) | string[] | Extra request headers that may follow a redirect to another origin | none |
+| `max_response_bytes` (Python `vibe_fetch` only) | integer > 0 | Largest response body accepted | 50 MiB |
 
 Python middlewares (`VibeShieldASGIMiddleware`, `VibeShieldWSGIMiddleware`, `protect_flask_app`) take keyword arguments: `validation_schema`, `query_schema`, `max_body_bytes` (default `10 * 1024 * 1024`; `None` disables the limit), `crypto_secret`, `crypto_fields`, `logging` (a dict; any other type raises `TypeError` at startup), and the cache options `cache_enabled`, `cache_ttl`, `cache_limit`, `max_entry_bytes`, `vary_by_credentials`, `credential_headers`, `key_generator`, `cache_store` (same meaning and defaults as the `cache.*` rows above; invalid values raise `TypeError` at startup).
 

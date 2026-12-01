@@ -7,7 +7,7 @@ describe('Stack Trace Sanitizer', () => {
     const dirty = 'Error: ENOENT at /home/user/secret/db_password.js:42:10';
     const clean = sanitizeStackTrace(dirty);
     expect(clean).not.toContain('/home/user/secret/db_password');
-    expect(clean).toContain('[PROJECT_ROOT]/...');
+    expect(clean).toContain('[PATH]');
   });
 
   // 2. macOS path redaction
@@ -15,7 +15,7 @@ describe('Stack Trace Sanitizer', () => {
     const dirty = 'TypeError: Cannot read at /Users/nurhat/projects/vibeshield/src/db.ts:15:3';
     const clean = sanitizeStackTrace(dirty);
     expect(clean).not.toContain('/Users/nurhat');
-    expect(clean).toContain('[PROJECT_ROOT]/...');
+    expect(clean).toContain('[PATH]');
   });
 
   // 3. Windows path redaction
@@ -23,7 +23,7 @@ describe('Stack Trace Sanitizer', () => {
     const dirty = 'Error at C:\\Users\\nurha\\Desktop\\Uygulamalar\\VibeShield\\src\\index.ts:10:5';
     const clean = sanitizeStackTrace(dirty);
     expect(clean).not.toContain('C:\\Users\\nurha');
-    expect(clean).toContain('[PROJECT_ROOT]/...');
+    expect(clean).toContain('[PATH]');
   });
 
   // 4. node_modules path redaction
@@ -31,7 +31,7 @@ describe('Stack Trace Sanitizer', () => {
     const dirty = 'at Module._compile (node_modules/typescript/lib/tsc.js:1234:56)';
     const clean = sanitizeStackTrace(dirty);
     expect(clean).not.toContain('node_modules/typescript');
-    expect(clean).toContain('[NODE_MODULES]/...');
+    expect(clean).toContain('[PATH]');
   });
 
   // 5. IPv4 address redaction
@@ -92,7 +92,7 @@ describe('Stack Trace Sanitizer', () => {
     const clean = sanitizeStackTrace(err);
     expect(clean).not.toContain('/home/user/secret');
     expect(clean).not.toContain('192.168.1.100');
-    expect(clean).toContain('[PROJECT_ROOT]/...');
+    expect(clean).toContain('[PATH]');
     expect(clean).toContain('[REDACTED_IP]');
   });
 
@@ -128,21 +128,21 @@ describe('Stack Trace Sanitizer', () => {
     expect(clean).not.toContain('postgres://');
     expect(clean).not.toContain('s3cret');
     expect(clean).not.toContain('node_modules/express');
-    expect(clean).toContain('[PROJECT_ROOT]/...');
+    expect(clean).toContain('[PATH]');
     expect(clean).toContain('[REDACTED_IP]');
     expect(clean).toContain('[REDACTED_DB_INFO]');
-    expect(clean).toContain('[NODE_MODULES]/...');
+    expect(clean).toContain('[PATH]');
   });
 
   it('should redact container paths', () => {
     const stack = 'Error at /app/src/index.js:10:5';
-    expect(sanitizeStackTrace(stack)).toContain('[PROJECT_ROOT]');
+    expect(sanitizeStackTrace(stack)).toContain('[PATH]');
     expect(sanitizeStackTrace(stack)).not.toContain('/app/');
   });
 
   it('should redact Kubernetes paths', () => {
     const stack = 'Error at /srv/app/dist/bundle.js:1:1';
-    expect(sanitizeStackTrace(stack)).toContain('[PROJECT_ROOT]');
+    expect(sanitizeStackTrace(stack)).toContain('[PATH]');
     expect(sanitizeStackTrace(stack)).not.toContain('/srv/');
   });
 });
