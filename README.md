@@ -480,39 +480,58 @@ and checked by both test suites):
 | Rule | Detector | Language | Severity | Reports |
 |------|----------|----------|----------|---------|
 | `js-eval` | RCE, deserialization | JavaScript / TypeScript | critical | eval() with a non-literal argument |
+| `js-eval-literal` | RCE | JavaScript / TypeScript | high | eval() with a constant argument |
 | `js-function-constructor` | RCE, deserialization | JavaScript / TypeScript | critical | Function constructor with a non-literal argument |
+| `js-function-constructor-literal` | RCE | JavaScript / TypeScript | high | Function constructor with constant arguments |
 | `js-function-constructor-indirect` | RCE | JavaScript / TypeScript | high | Function constructor reached through .constructor.constructor or Reflect.construct |
+| `js-timer-string-dynamic` | RCE | JavaScript / TypeScript | critical | setTimeout/setInterval with an assembled string argument |
 | `js-timer-string` | RCE | JavaScript / TypeScript | high | setTimeout/setInterval with a string argument |
+| `js-timer-identifier` | RCE | JavaScript / TypeScript | warning | setTimeout/setInterval with an identifier that is not a function defined in this file |
 | `js-child-process-exec` | RCE | JavaScript / TypeScript | critical | child_process.exec/execSync or shelljs.exec with a non-literal command |
-| `js-child-process-shell-option` | RCE | JavaScript / TypeScript | critical | child_process spawn/execFile with the shell option enabled |
+| `js-child-process-shell-option` | RCE | JavaScript / TypeScript | critical | child_process spawn/execFile with a shell option that is not the literal false |
 | `js-child-process-shell-binary` | RCE | JavaScript / TypeScript | critical | child_process spawn/execFile running a shell binary |
-| `js-child-process-dynamic-command` | RCE | JavaScript / TypeScript | warning | child_process spawn/execFile/fork with a non-literal program |
+| `js-child-process-dynamic-command` | RCE | JavaScript / TypeScript | critical | child_process spawn/execFile with a non-literal program |
+| `js-child-process-fork` | RCE | JavaScript / TypeScript | warning | child_process.fork with a non-literal module path |
+| `js-child-process-literal` | RCE | JavaScript / TypeScript | warning | child_process call with a constant command |
 | `js-vm-run` | RCE | JavaScript / TypeScript | critical | vm module compiling or running non-literal code |
+| `js-vm-run-literal` | RCE | JavaScript / TypeScript | high | vm module compiling or running a constant string |
 | `js-process-internals` | RCE | JavaScript / TypeScript | critical | Access to process.mainModule, process.binding, process._linkedBinding or process.dlopen |
 | `js-dynamic-require` | RCE | JavaScript / TypeScript | high | require() with a non-literal module name |
-| `js-dynamic-import` | RCE | JavaScript / TypeScript | warning | import() with a non-literal module name |
+| `js-dynamic-import` | RCE | JavaScript / TypeScript | high | import() with a non-literal module name |
+| `js-sink-reference` | RCE | JavaScript / TypeScript | high | Code-execution function passed as a value |
 | `js-unsafe-deserializer-call` | deserialization | JavaScript / TypeScript | critical | node-serialize/serialize-to-js/funcster deserialize call |
 | `js-unsafe-deserializer-import` | deserialization | JavaScript / TypeScript | high | Import of node-serialize, serialize-to-js, funcster or funcserialize |
 | `js-v8-deserialize` | deserialization | JavaScript / TypeScript | warning | v8.deserialize() call |
 | `py-eval` | RCE | Python | critical | eval() with a non-literal argument |
 | `py-exec` | RCE | Python | critical | exec() with a non-literal argument |
-| `py-compile` | RCE | Python | high | compile() with a non-literal source |
+| `py-compile` | RCE | Python | critical | compile() with a non-literal source |
+| `py-code-literal` | RCE | Python | high | eval(), exec() or compile() with a constant argument |
 | `py-shell-command` | RCE | Python | critical | os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command |
-| `py-subprocess-shell` | RCE | Python | critical | subprocess call with shell=True and a non-literal command |
-| `py-process-dynamic-command` | RCE | Python | warning | Process started with a non-literal program or argument list |
+| `py-shell-command-literal` | RCE | Python | high | os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a constant command |
+| `py-os-exec` | RCE | Python | critical | os.exec*, os.spawn* or pty.spawn with a non-literal argument |
+| `py-os-exec-literal` | RCE | Python | high | os.exec*, os.spawn* or pty.spawn with constant arguments |
+| `py-subprocess-shell` | RCE | Python | critical | subprocess call with a shell argument that is not the literal False and a non-literal command |
+| `py-subprocess-shell-literal` | RCE | Python | high | subprocess call with a shell argument that is not the literal False and a constant command |
+| `py-process-dynamic-command` | RCE | Python | warning | subprocess call with a non-literal program or argument list |
 | `py-dunder-import` | RCE | Python | high | __import__() with a non-literal module name |
+| `py-dunder-import-literal` | RCE | Python | warning | __import__() with a constant module name |
+| `py-globals-locals` | RCE | Python | warning | globals() or locals() call |
+| `py-dynamic-attribute` | RCE | Python | high | getattr() or setattr() with a non-literal attribute name |
+| `py-sink-reference` | RCE | Python | high | Code-execution function passed as a value |
 | `py-pickle-load` | deserialization | Python | critical | pickle, cPickle, dill or cloudpickle load/loads/Unpickler |
 | `py-marshal-load` | deserialization | Python | critical | marshal.load/loads |
 | `py-jsonpickle-decode` | deserialization | Python | critical | jsonpickle.decode |
-| `py-yaml-load` | deserialization | Python | critical | yaml.load/load_all without a safe loader |
+| `py-yaml-load` | deserialization | Python | critical | yaml.load, load_all or full_load without a safe loader |
 | `py-yaml-unsafe-load` | deserialization | Python | critical | yaml.unsafe_load/unsafe_load_all |
 | `py-shelve-open` | deserialization | Python | high | shelve.open |
 | `py-pickle-wrapper-load` | deserialization | Python | high | pandas.read_pickle or joblib.load |
-| `py-numpy-allow-pickle` | deserialization | Python | high | numpy.load with allow_pickle=True |
+| `py-numpy-allow-pickle` | deserialization | Python | high | numpy.load with an allow_pickle argument that is not the literal False |
 | `py-torch-load` | deserialization | Python | high | torch.load without weights_only=True |
+| `py-deserializer-reference` | deserialization | Python | high | Unsafe deserializer passed as a value |
 | `auth-admin-route` | missing auth | both | critical | Admin route without a visible authentication or role check |
 | `auth-state-changing-route` | missing auth | both | high | POST/PUT/PATCH/DELETE handler without a visible authentication check |
 | `auth-object-route` | missing auth | both | warning | Route reading a user-scoped object by id without a visible authentication or ownership check |
+| `auth-unguarded-route` | missing auth | Python | warning | Read-only route in a file that shows no authentication at all |
 <!-- END STATIC DETECTOR RULES -->
 
 **Measured on a held-out corpus.** After the rules were frozen, 601 realistic snippets that are not part of the rule

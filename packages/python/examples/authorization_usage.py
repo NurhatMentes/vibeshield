@@ -165,14 +165,15 @@ def get_user_profile(user_id: int):
     return db.query_user(user_id)
 """.strip()
 
-print("Scanning the unguarded block (expected: admin route on line 1, user route on line 6, nothing for the public post route):")
+print("Scanning the unguarded block (expected: admin route on line 1, user route on line 6; the read-only post route on")
+print("line 10 is a warning because nothing in the block shows any authentication):")
 scan_result = detect_missing_auth_middleware(unsafe_code)
 for finding in scan_result["findings"]:
     print(f"  - [{finding['severity'].upper()}] Line {finding['line']}: {finding['rule']}: {finding['pattern']}")
     print(f"    Excerpt: {finding['excerpt']}")
     print(f"    Suggestion: {finding['suggestion']}")
 reported = [(finding["rule"], finding["line"]) for finding in scan_result["findings"]]
-if reported != [("auth-admin-route", 1), ("auth-object-route", 6)]:
+if reported != [("auth-admin-route", 1), ("auth-object-route", 6), ("auth-unguarded-route", 10)]:
     raise SystemExit(f"unexpected scan result: {reported}")
 
 print("\nScanning the guarded block (expected: no findings):")

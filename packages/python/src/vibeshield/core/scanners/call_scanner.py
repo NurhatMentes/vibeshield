@@ -1,9 +1,10 @@
-"""Rule engine for the ``call``, ``access``, ``import`` and ``tokens`` rule kinds (RCE and deserialization detectors).
+"""Rule engine for the ``call``, ``reference``, ``access``, ``import`` and ``tokens`` rule kinds (RCE and
+deserialization detectors).
 
 It walks the token stream once. Along the way it keeps a table of names bound by imports, ``require``,
 destructuring and plain aliases (``run = subprocess.run``), so that a call is matched by what the name
-refers to and not by how it is spelled. Scopes are not modelled: a binding holds from where it is
-written to the end of the file, or until the name is bound again.
+refers to and not by how it is spelled. A binding made inside a block (JavaScript ``{...}``) or a
+function body (Python ``def``) ends with it; nothing else about scopes is modelled.
 
 TypeScript tarafı (``call-scanner.ts``) bu dosyanın karşılığıdır; ikisi aynı kararları vermek zorundadır.
 """
@@ -12,31 +13,51 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .rules import STATIC_DETECTOR_DATA
 from .scan_context import TOKEN_WINDOW, ScanContext
-from .source_lexer import TOKEN_IDENTIFIER, TOKEN_NUMBER, TOKEN_STRING
+from .source_lexer import TOKEN_IDENTIFIER, TOKEN_NUMBER, TOKEN_PUNCTUATION, TOKEN_STRING
 
 _SEVERITY_RANK = {"warning": 1, "high": 2, "critical": 3}
 _MAX_CHAIN_SEGMENTS = 8
 _MAX_LITERAL_TOKENS = 64
 _MAX_STAR_MODULES = 8
+_MAX_DECLARATORS = 16
+_MAX_GROUP_TOKENS = 16
+_UNCLOSED_CALL_WINDOW = 32
 _JS_GLOBAL_OBJECTS = frozenset(("globalThis", "window", "global", "self"))
-_PY_BUILTIN_MODULES = frozenset(("builtins", "__builtins__"))
+_PY_GLOBAL_OBJECTS = frozenset(("builtins", "__builtins__"))
 _JS_INDIRECT_CALLS = frozenset(("call", "apply"))
-_STATEMENT_ENDS = frozenset((";", ",", ")", "}"))
+_STATEMENT_ENDS = frozenset((";", ",", ")", "}", "]"))
+_LITERAL_PUNCTUATION = frozenset((",", "+", "[", "]", "(", ")"))
+_JS_FALSE_VALUES = frozenset(("false", "null", "undefined", "0"))
+_PY_FALSE_VALUES = frozenset(("False", "None", "0"))
+_NOT_A_FUNCTION_VALUE = frozenset(("undefined", "null", "true", "false"))
+#: Keywords after which ``(`` starts a parenthesised expression, not a call.
+_JS_KEYWORDS_BEFORE_GROUP = frozenset(("await", "return", "new", "typeof", "void", "delete", "throw", "yield", "case", "in", "of", "else", "do"))
+_PY_KEYWORDS_BEFORE_GROUP = frozenset((
+    "return", "await", "yield", "in", "not", "and", "or", "if", "else", "elif", "while", "assert", "del", "raise", "lambda",
+))
 #: Bound to a name that was redefined locally, so it no longer refers to a watched function.
 _LOCAL_BINDING = ["<local>"]
 
+#: (rule, pattern, compiled firstArgString or None)
+_CallRule = Tuple[Dict[str, Any], Dict[str, Any], Optional["re.Pattern[str]"]]
+#: (path, token index after the chain, already resolved, segments as written)
+_Chain = Tuple[List[str], int, bool, int]
+_BindingNames = List[Tuple[str, Optional[str]]]
+
 
 class _CompiledRules:
-    def __init__(self) -> None:
-        #: target -> list of (rule, pattern, compiled firstArgString or None)
-        self.calls: Dict[str, List[Tuple[Dict[str, Any], Dict[str, Any], Optional["re.Pattern[str]"]]]] = {}
+    def __init__(self, language: str) -> None:
+        self.calls: Dict[str, List[_CallRule]] = {}
+        self.references: Dict[str, Dict[str, Any]] = {}
         self.access: Dict[str, Dict[str, Any]] = {}
         self.imports: Dict[str, Dict[str, Any]] = {}
         self.tokens: List[Tuple[Dict[str, Any], List[List[str]]]] = []
         #: Every target and every dotted prefix of a target: the paths worth remembering as a binding.
-        self.interesting: Set[str] = set()
+        self.interesting: Set[str] = set(_PY_GLOBAL_OBJECTS if language == "python" else _JS_GLOBAL_OBJECTS)
         #: First segments of all targets.
         self.roots: Set[str] = set()
+        #: True when a rule needs to know which names are functions defined in the file.
+        self.needs_functions = False
 
     def add_target(self, target: str) -> None:
         segments = target.split(".")
@@ -53,7 +74,7 @@ def _compile_rules(detector: str, language: str) -> _CompiledRules:
     cached = _compiled_cache.get(key)
     if cached is not None:
         return cached
-    compiled = _CompiledRules()
+    compiled = _CompiledRules(language)
     for rule in STATIC_DETECTOR_DATA["rules"]:
         if rule["language"] != language or detector not in rule["detectors"]:
             continue
@@ -62,9 +83,15 @@ def _compile_rules(detector: str, language: str) -> _CompiledRules:
         if kind == "call":
             first_arg = pattern.get("firstArgString")
             entry = (rule, pattern, None if first_arg is None else re.compile(first_arg))
+            if pattern["args"] == "identifier":
+                compiled.needs_functions = True
             for target in pattern["targets"]:
                 compiled.add_target(target)
                 compiled.calls.setdefault(target, []).append(entry)
+        elif kind == "reference":
+            for target in pattern["targets"]:
+                compiled.add_target(target)
+                compiled.references[target] = rule
         elif kind == "access":
             for target in pattern["targets"]:
                 compiled.add_target(target)
@@ -78,29 +105,61 @@ def _compile_rules(detector: str, language: str) -> _CompiledRules:
     return compiled
 
 
+class _Scope:
+    __slots__ = ("limit", "saved")
+
+    def __init__(self, limit: int) -> None:
+        #: JavaScript: index of the closing brace. Python: column of the ``def`` statement.
+        self.limit = limit
+        self.saved: Dict[str, Optional[List[str]]] = {}
+
+
 class _CallScanner:
     def __init__(self, ctx: ScanContext, rules: _CompiledRules) -> None:
         self.ctx = ctx
         self.rules = rules
         self.js = ctx.language == "javascript"
+        self.globals = _JS_GLOBAL_OBJECTS if self.js else _PY_GLOBAL_OBJECTS
         self.bindings: Dict[str, List[str]] = {}
+        self.scopes: List[_Scope] = []
         self.star_modules: List[List[str]] = []
+        self.option_cache: Dict[Tuple[str, int], bool] = {}
+        self.functions: Set[str] = set()
         for name, target in STATIC_DETECTOR_DATA["defaultBindings"][ctx.language].items():
             if target in rules.interesting:
                 self.bindings[name] = target.split(".")
+        if self.js and rules.needs_functions:
+            self._collect_functions()
 
     def run(self) -> None:
         ctx = self.ctx
         tokens = ctx.tokens
-        count, kind, text = tokens.count, tokens.kind, tokens.text
+        count, kind, text, close, column, depth, first = (
+            tokens.count, tokens.kind, tokens.text, tokens.close, tokens.column, tokens.depth, tokens.first
+        )
         is_id, is_punct = ctx.is_id, ctx.is_punct
         js = self.js
+        scopes = self.scopes
+        statement_column = 0
         for i in range(count):
-            if kind[i] != TOKEN_IDENTIFIER:
-                if js and text[i] == "(" and is_punct(i, "(") and ctx.is_number(i + 1) and is_punct(i + 2, ",") and is_id(i + 3):
-                    self._comma_call(i + 3)
+            if js:
+                while scopes and i > scopes[-1].limit:
+                    self._leave_scope()
+            elif first[i] and depth[i] == 0:
+                statement_column = column[i]
+                while scopes and statement_column <= scopes[-1].limit:
+                    self._leave_scope()
+            token_kind = kind[i]
+            if token_kind != TOKEN_IDENTIFIER:
+                if token_kind != TOKEN_PUNCTUATION:
+                    continue
+                if text[i] == "{" and js and close[i] >= 0:
+                    scopes.append(_Scope(close[i]))
+                elif text[i] == "(" and self._is_grouping(i):
+                    self._reference(i)
                 continue
-            if is_punct(i - 1, "."):
+            # `a.b` üye erişimidir; `...b` (yayma) değildir.
+            if is_punct(i - 1, ".") and not is_punct(i - 2, "."):
                 continue
             word = text[i]
             if js:
@@ -127,10 +186,13 @@ class _CallScanner:
                     continue
                 if (word == "def" or word == "class") and is_id(i + 1):
                     self._shadow(text[i + 1])
+                    # İşlev gövdesindeki atamalar yalnızca o gövdede geçerlidir.
+                    if word == "def":
+                        scopes.append(_Scope(statement_column))
                     continue
                 if is_id(i - 1, "def") or is_id(i - 1, "class"):
                     continue
-                if self._starts_statement(i) and tokens.depth[i] == 0 and is_punct(i + 1, "=") and not is_punct(i + 2, "="):
+                if self._starts_statement(i) and depth[i] == 0 and is_punct(i + 1, "=") and not is_punct(i + 2, "="):
                     self._bind_from([(word, None)], i + 2)
                     continue
             self._reference(i)
@@ -139,6 +201,26 @@ class _CallScanner:
                 for at in ctx.occurrences(sequence):
                     ctx.report(rule, at)
 
+    # ---- scopes and bindings ---------------------------------------------------------------------
+
+    def _leave_scope(self) -> None:
+        scope = self.scopes.pop()
+        for name, previous in scope.saved.items():
+            if previous is None:
+                self.bindings.pop(name, None)
+            else:
+                self.bindings[name] = previous
+
+    def _set_binding(self, name: str, path: Optional[List[str]]) -> None:
+        if self.scopes:
+            saved = self.scopes[-1].saved
+            if name not in saved:
+                saved[name] = self.bindings.get(name)
+        if path is None:
+            self.bindings.pop(name, None)
+        else:
+            self.bindings[name] = path
+
     def _starts_statement(self, i: int) -> bool:
         ctx = self.ctx
         if ctx.starts_line(i):
@@ -146,22 +228,34 @@ class _CallScanner:
         return ctx.is_punct(i - 1, ";") or ctx.is_punct(i - 1, "{") or ctx.is_punct(i - 1, "}") or (not self.js and ctx.is_punct(i - 1, ":"))
 
     def _ends_statement(self, i: int) -> bool:
-        tokens = self.ctx.tokens
-        if i >= tokens.count or tokens.line[i] > tokens.line[i - 1]:
+        ctx = self.ctx
+        tokens = ctx.tokens
+        if i >= tokens.count or ctx.starts_line(i):
             return True
-        return tokens.kind[i] != TOKEN_IDENTIFIER and tokens.kind[i] != TOKEN_STRING and tokens.text[i] in _STATEMENT_ENDS
+        if tokens.kind[i] == TOKEN_PUNCTUATION:
+            return tokens.text[i] in _STATEMENT_ENDS
+        # TypeScript: `require('x') as typeof import('x')`
+        return self.js and tokens.kind[i] == TOKEN_IDENTIFIER and tokens.text[i] == "as"
 
     def _shadow(self, name: str) -> None:
         """Marks ``name`` as locally redefined when it would otherwise resolve to a watched function."""
         if name in self.bindings or name in self.rules.roots:
-            self.bindings[name] = _LOCAL_BINDING
+            self._set_binding(name, _LOCAL_BINDING)
+
+    def _normalize(self, path: List[str]) -> List[str]:
+        """Drops leading global objects: ``globalThis.eval`` and ``builtins.eval`` are ``eval``."""
+        start = 0
+        while start < len(path) - 1 and path[start] in self.globals:
+            start += 1
+        return path if start == 0 else path[start:]
 
     def _bind(self, name: str, path: List[str], at: int) -> None:
-        joined = ".".join(path)
+        normal = self._normalize(path)
+        joined = ".".join(normal)
         if joined not in self.rules.interesting:
             self._shadow(name)
             return
-        self.bindings[name] = path
+        self._set_binding(name, normal)
         access_rule = self.rules.access.get(joined)
         if access_rule is not None:
             self.ctx.report(access_rule, at)
@@ -175,102 +269,152 @@ class _CallScanner:
     def _module_name(literal: str) -> str:
         return literal[5:] if literal.startswith("node:") else literal
 
-    def _parse_chain(self, i: int) -> Tuple[List[str], int, bool]:
-        """Returns (path, token index after the chain, starts with a module expression)."""
+    # ---- expressions -----------------------------------------------------------------------------
+
+    def _is_grouping(self, i: int) -> bool:
+        """True when the ``(`` at ``i`` groups an expression instead of opening a call."""
+        tokens = self.ctx.tokens
+        kind, text, close = tokens.kind, tokens.text, tokens.close
+        if close[i] < 0 or close[i] - i > _MAX_GROUP_TOKENS:
+            return False
+        # Python'da satır başındaki `(` her zaman bir ifadedir; JavaScript'te önceki satırın çağrısı olabilir.
+        if i == 0 or (not self.js and self.ctx.starts_line(i)):
+            return True
+        before = kind[i - 1]
+        if before == TOKEN_STRING or before == TOKEN_NUMBER:
+            return False
+        if before == TOKEN_IDENTIFIER:
+            return text[i - 1] in (_JS_KEYWORDS_BEFORE_GROUP if self.js else _PY_KEYWORDS_BEFORE_GROUP)
+        return text[i - 1] != ")" and text[i - 1] != "]"
+
+    def _parse_chain(self, i: int) -> Optional[_Chain]:
+        """Reads a chain that starts at token ``i``: a name, ``require('x')``, ``__import__('x')`` or a
+        parenthesised expression whose last comma element is a chain (``(eval)``, ``(0, eval)``,
+        ``(await import('x'))``), followed by member accesses. Returns None when ``i`` does not start one."""
         ctx = self.ctx
-        text = ctx.tokens.text
+        tokens = ctx.tokens
+        text, close = tokens.text, tokens.close
         is_id, is_punct, is_string = ctx.is_id, ctx.is_punct, ctx.is_string
-        word = text[i]
-        path = [word]
-        j = i + 1
-        module = False
-        if self.js:
-            if (word == "require" or word == "import") and is_punct(i + 1, "(") and is_string(i + 2) and is_punct(i + 3, ")"):
-                name = self._module_name(text[i + 2])
-                self._import_hit(name, i)
-                path = [name]
-                j = i + 4
-                module = True
-        else:
-            name_at = -1
-            if word == "__import__" and is_punct(i + 1, "(") and is_string(i + 2) and is_punct(i + 3, ")"):
-                name_at = i + 2
-            elif (
-                word == "importlib" and is_punct(i + 1, ".") and is_id(i + 2, "import_module")
-                and is_punct(i + 3, "(") and is_string(i + 4) and is_punct(i + 5, ")")
-            ):
-                name_at = i + 4
-            if name_at >= 0:
-                segments = text[name_at].split(".")
-                path = segments if len(segments) <= _MAX_CHAIN_SEGMENTS else [text[name_at]]
-                self._import_hit(text[name_at], i)
-                j = name_at + 2
-                module = True
         js = self.js
+        resolved = False
+        if is_punct(i, "("):
+            closing = close[i]
+            if closing < 0 or closing - i > _MAX_GROUP_TOKENS:
+                return None
+            start = i + 1
+            inner_depth = tokens.depth[i] + 1
+            for k in range(i + 1, closing):
+                if is_punct(k, ",") and tokens.depth[k] == inner_depth:
+                    start = k + 1
+            if js and is_id(start, "await"):
+                start += 1
+            if not is_id(start):
+                return None
+            inner = self._parse_chain(start)
+            if inner is None or inner[1] != closing:
+                return None
+            path = self._resolve(inner)
+            j = closing + 1
+            resolved = True
+        elif is_id(i):
+            word = text[i]
+            path = [word]
+            j = i + 1
+            if js:
+                if (word == "require" or word == "import") and is_punct(i + 1, "(") and is_string(i + 2) and is_punct(i + 3, ")"):
+                    name = self._module_name(text[i + 2])
+                    self._import_hit(name, i)
+                    path = [name]
+                    j = i + 4
+                    resolved = True
+            else:
+                name_at = -1
+                if word == "__import__" and is_punct(i + 1, "(") and is_string(i + 2) and is_punct(i + 3, ")"):
+                    name_at = i + 2
+                elif (
+                    word == "importlib" and is_punct(i + 1, ".") and is_id(i + 2, "import_module")
+                    and is_punct(i + 3, "(") and is_string(i + 4) and is_punct(i + 5, ")")
+                ):
+                    name_at = i + 4
+                if name_at >= 0:
+                    segments = text[name_at].split(".")
+                    path = segments if len(segments) <= _MAX_CHAIN_SEGMENTS else [text[name_at]]
+                    self._import_hit(text[name_at], i)
+                    # Sabit adla yapılan `__import__('os')` çağrısı da (düşük önem derecesiyle) bildirilir.
+                    if word == "__import__":
+                        self._call(["__import__"], i, i + 1, False)
+                    j = name_at + 2
+                    resolved = True
+        else:
+            return None
+        written = len(path)
+        extra = 0
         while len(path) < _MAX_CHAIN_SEGMENTS:
+            # TypeScript'in `!` (non-null) işareti zinciri bölmez.
+            if js and is_punct(j, "!") and not is_punct(j + 1, "="):
+                j += 1
             if is_punct(j, ".") and is_id(j + 1):
-                path.append(text[j + 1])
+                path = path + [text[j + 1]]
                 j += 2
             elif js and is_punct(j, "?") and is_punct(j + 1, ".") and is_id(j + 2):
-                path.append(text[j + 2])
+                path = path + [text[j + 2]]
                 j += 3
             elif js and is_punct(j, "[") and is_string(j + 1) and is_punct(j + 2, "]"):
-                path.append(text[j + 1])
+                path = path + [text[j + 1]]
                 j += 3
             elif js and is_punct(j, "?") and is_punct(j + 1, ".") and is_punct(j + 2, "[") and is_string(j + 3) and is_punct(j + 4, "]"):
-                path.append(text[j + 3])
+                path = path + [text[j + 3]]
                 j += 5
             else:
                 break
-        return path, j, module
+            extra += 1
+        return path, j, resolved, 2 if resolved else written + extra
 
-    def _resolve(self, path: List[str], module: bool) -> List[str]:
-        if module:
-            return path
-        if self.js:
-            while len(path) > 1 and path[0] in _JS_GLOBAL_OBJECTS:
-                path = path[1:]
-        elif len(path) > 1 and path[0] in _PY_BUILTIN_MODULES:
-            path = path[1:]
-        bound = self.bindings.get(path[0])
+    def _resolve(self, chain: _Chain) -> List[str]:
+        path = chain[0]
+        if chain[2]:
+            return self._normalize(path)
+        start = 0
+        while start < len(path) - 1 and path[start] in self.globals and path[start] not in self.bindings:
+            start += 1
+        bound = self.bindings.get(path[start])
         if bound is not None:
-            return bound + path[1:]
-        if len(path) == 1:
+            return self._normalize(bound + path[start + 1:])
+        if len(path) - start == 1:
             for module_segments in self.star_modules:
-                candidate = module_segments + path
+                candidate = module_segments + [path[start]]
                 if ".".join(candidate) in self.rules.calls:
                     return candidate
-        return path
-
-    def _comma_call(self, i: int) -> None:
-        """``(0, eval)(x)``"""
-        path, end, module = self._parse_chain(i)
-        if self.ctx.is_punct(end, ")") and self.ctx.is_punct(end + 1, "("):
-            self._call(self._resolve(path, module), i, end + 1, False)
+        return path if start == 0 else path[start:]
 
     def _reference(self, i: int) -> None:
-        """A name used in an expression: reports access rules and, when it is called, call rules."""
+        """A name (or parenthesised expression) used in an expression: reports access, call and reference rules."""
         ctx = self.ctx
-        written, end, module = self._parse_chain(i)
-        path = self._resolve(written, module)
+        chain = self._parse_chain(i)
+        if chain is None:
+            return
+        path = self._resolve(chain)
+        end = chain[1]
         indirect = False
         if self.js and len(path) >= 2 and path[-1] in _JS_INDIRECT_CALLS and ctx.is_punct(end, "("):
             path = path[:-1]
             indirect = True
-        self._access(path, i)
+        at = i + 1 if ctx.is_punct(i, "(") else i
+        self._access(path, at)
         open_at = -1
         if ctx.is_punct(end, "("):
             open_at = end
         elif self.js and ctx.is_punct(end, "?") and ctx.is_punct(end + 1, ".") and ctx.is_punct(end + 2, "("):
             open_at = end + 2
         if open_at < 0:
+            self._value_reference(path, i, end)
             return
-        if self.js and len(written) == 1 and not module:
-            # `exec(args) { ... }` bir yöntem tanımıdır, çağrı değil.
-            close = ctx.tokens.close[open_at]
-            if close >= 0 and ctx.is_punct(close + 1, "{"):
+        if self.js and chain[3] == 1:
+            # `exec(args) {` bir yöntem tanımıdır, çağrı değil; ayraç aynı satırda açılır.
+            closing = ctx.tokens.close[open_at]
+            if closing >= 0 and ctx.is_punct(closing + 1, "{") and ctx.tokens.line[closing + 1] == ctx.tokens.line[closing]:
                 return
-        self._call(path, i, open_at, indirect)
+        self._call(path, at, open_at, indirect)
 
     def _access(self, path: List[str], at: int) -> None:
         access = self.rules.access
@@ -283,6 +427,46 @@ class _CallScanner:
             if rule is not None:
                 self.ctx.report(rule, at)
                 return
+
+    def _value_reference(self, path: List[str], i: int, end: int) -> None:
+        """``xs.map(eval)``, ``map(os.system, cmds)``, ``Thread(target=os.system)``: the function itself is handed over."""
+        references = self.rules.references
+        if not references:
+            return
+        rule = references.get(".".join(path))
+        if rule is None:
+            return
+        ctx = self.ctx
+        tokens = ctx.tokens
+        is_id, is_punct = ctx.is_id, ctx.is_punct
+        if not is_punct(end, ",") and not is_punct(end, ")") and not is_punct(end, "]"):
+            return
+        before = i - 1
+        if not self.js and is_punct(before, "=") and is_id(before - 1) and tokens.depth[i] > 0:
+            before -= 2
+        if not is_punct(before, "(") and not is_punct(before, ",") and not is_punct(before, "["):
+            return
+        # Çevreleyen ayracı bul: parametre listesi (işlev tanımı) ve promisify(...) değer aktarımı sayılmaz.
+        opener = before
+        steps = 0
+        while steps < _MAX_LITERAL_TOKENS and opener >= 0 and not is_punct(opener, "(") and not is_punct(opener, "[") and not is_punct(opener, "{"):
+            opener = tokens.open[opener] - 1 if tokens.open[opener] >= 0 else opener - 1
+            steps += 1
+        # Yalnızca çağrı bağımsız değişkenleri ve dizi öğeleri: `{ exec, spawn }` bir yapı çözme ya da içe aktarma listesidir.
+        if opener < 0 or is_punct(opener, "{"):
+            return
+        if is_punct(opener, "("):
+            if is_id(opener - 1, "promisify") or is_id(opener - 1, "function") or is_id(opener - 2, "function") or is_id(opener - 2, "def"):
+                return
+            if is_id(opener - 1, "import"):
+                return
+            closing = tokens.close[opener]
+            if self.js and closing >= 0 and (is_punct(closing + 1, "{") or (is_punct(closing + 1, "=") and is_punct(closing + 2, ">"))):
+                return
+            # `(0, eval)(x)`: çağrı, parantezli ifadenin kendisi üzerinden bildirilir.
+            if closing >= 0 and is_punct(closing + 1, "(") and self._is_grouping(opener):
+                return
+        ctx.report(rule, i + 1 if tokens.text[i] == "(" else i)
 
     def _call(self, path: List[str], at: int, open_at: int, indirect: bool) -> None:
         candidates = self.rules.calls.get(".".join(path))
@@ -297,25 +481,61 @@ class _CallScanner:
         if best is not None:
             self.ctx.report(best[0], at)
 
-    def _arguments_match(self, candidate: Tuple[Dict[str, Any], Dict[str, Any], Optional["re.Pattern[str]"]], open_at: int, indirect: bool) -> bool:
+    # ---- arguments -------------------------------------------------------------------------------
+
+    def _arguments_end(self, open_at: int) -> int:
+        """End (exclusive) of the argument list that opens at token ``open_at``."""
+        closing = self.ctx.tokens.close[open_at]
+        # Kapanmayan bir çağrının yalnızca ilk birkaç belirtecine bakılır; yoksa her açık ayraç uzun bir tarama başlatır.
+        return closing if closing >= 0 else min(self.ctx.tokens.count, open_at + 1 + _UNCLOSED_CALL_WINDOW)
+
+    def _next_comma(self, start: int, limit: int) -> int:
+        """Index of the next ``,`` at the nesting level of ``start``, or ``limit``. Brackets are skipped as a whole."""
+        is_punct = self.ctx.is_punct
+        close = self.ctx.tokens.close
+        k = start
+        while k < limit:
+            if is_punct(k, ","):
+                return k
+            k = close[k] + 1 if close[k] > k else k + 1
+        return limit
+
+    def _argument_start(self, open_at: int, index: int, limit: int) -> int:
+        """First token of the argument at position ``index``, or -1."""
+        start = open_at + 1
+        for _ in range(index):
+            comma = self._next_comma(start, limit)
+            if comma >= limit:
+                return -1
+            start = comma + 1
+        return start if start < limit else -1
+
+    def _arguments_match(self, candidate: _CallRule, open_at: int, indirect: bool) -> bool:
         ctx = self.ctx
         tokens = ctx.tokens
         _rule, pattern, first_arg_string = candidate
         first = open_at + 1
-        closing = tokens.close[open_at]
-        limit = closing if closing >= 0 else min(tokens.count, first + TOKEN_WINDOW)
-        args = pattern["args"]
-        if args == "dynamic":
-            if first >= limit:
+        limit = self._arguments_end(open_at)
+        mode = pattern["args"]
+        if mode == "dynamic" or mode == "static":
+            arg_index = pattern.get("argIndex")
+            if arg_index is None:
+                start = first if first < limit else -1
+            else:
+                start = self._argument_start(open_at, arg_index, limit)
+            dynamic = start >= 0 and (indirect or not self._argument_is_literal(start, limit))
+            if dynamic != (mode == "dynamic"):
                 return False
-            if not indirect and self._first_argument_is_literal(first, limit):
+        elif mode == "dynamic-any" or mode == "static-all":
+            dynamic = first < limit and (indirect or not self._all_arguments_are_literal(first, limit))
+            if dynamic != (mode == "dynamic-any"):
                 return False
-        elif args == "dynamic-any":
-            if first >= limit:
+        elif mode == "identifier":
+            if not ctx.is_id(first) or not (first + 1 >= limit or ctx.is_punct(first + 1, ",")):
                 return False
-            if not indirect and self._all_arguments_are_literal(first, limit):
+            if tokens.text[first] in _NOT_A_FUNCTION_VALUE or tokens.text[first] in self.functions:
                 return False
-        elif args == "string":
+        if pattern.get("firstArg") == "string":
             if not (ctx.is_string(first) or ctx.is_punct(first, "`") or ctx.is_punct(first, '"') or ctx.is_punct(first, "'")):
                 return False
         if first_arg_string is not None:
@@ -324,28 +544,32 @@ class _CallScanner:
                 return False
             if first_arg_string.search(tokens.text[first]) is None:
                 return False
+        option = pattern.get("option")
+        if option is not None and not self._option_enabled(option, open_at, limit):
+            return False
         arg_tokens = pattern.get("argTokens")
         if arg_tokens is not None and not ctx.any_sequence_in(arg_tokens, first, limit):
             return False
         not_arg_tokens = pattern.get("notArgTokens")
         if not_arg_tokens is not None and ctx.any_sequence_in(not_arg_tokens, first, limit):
-            return False
-        return True
-
-    def _all_arguments_are_literal(self, first: int, limit: int) -> bool:
-        """True when the argument list holds nothing but string and number literals, ``,`` and ``+``."""
-        ctx = self.ctx
-        kind = ctx.tokens.kind
-        if limit - first > _MAX_LITERAL_TOKENS:
-            return False
-        for k in range(first, limit):
-            if kind[k] != TOKEN_STRING and kind[k] != TOKEN_NUMBER and not ctx.is_punct(k, ",") and not ctx.is_punct(k, "+"):
+            unless = pattern.get("notArgTokensUnless")
+            if unless is None or not ctx.any_sequence_in(unless, first, limit):
                 return False
         return True
 
-    def _first_argument_is_literal(self, first: int, limit: int) -> bool:
-        """True when the first argument consists of literals only: strings and numbers, joined by ``+``,
-        or a bracketed list of them (``['git', 'status']``)."""
+    def _all_arguments_are_literal(self, first: int, limit: int) -> bool:
+        """True when the argument list holds nothing but string and number literals, ``,``, ``+`` and list brackets."""
+        kind, text = self.ctx.tokens.kind, self.ctx.tokens.text
+        if limit - first > _MAX_LITERAL_TOKENS:
+            return False
+        for k in range(first, limit):
+            if kind[k] != TOKEN_STRING and kind[k] != TOKEN_NUMBER and (kind[k] != TOKEN_PUNCTUATION or text[k] not in _LITERAL_PUNCTUATION):
+                return False
+        return True
+
+    def _argument_is_literal(self, first: int, limit: int) -> bool:
+        """True when the argument that starts at ``first`` consists of literals only: strings and numbers,
+        joined by ``+``, or a bracketed list of them (``['git', 'status']``)."""
         ctx = self.ctx
         kind, close = ctx.tokens.kind, ctx.tokens.close
         j = first
@@ -372,100 +596,250 @@ class _CallScanner:
             j += 1
         return False
 
-    def _bind_from(self, names: List[Tuple[str, Optional[str]]], r: int) -> None:
-        """Binds ``names`` (local name, member or None) to what the expression starting at token ``r`` refers to."""
+    def _is_false_value(self, start: int, end: int) -> bool:
+        """True when the value in ``[start, end)`` is one of the literals that switch an option off."""
+        tokens = self.ctx.tokens
+        if end - start != 1 or (tokens.kind[start] != TOKEN_IDENTIFIER and tokens.kind[start] != TOKEN_NUMBER):
+            return False
+        return tokens.text[start] in (_JS_FALSE_VALUES if self.js else _PY_FALSE_VALUES)
+
+    def _option_enabled(self, name: str, open_at: int, limit: int) -> bool:
+        """True when the call passes option ``name`` with a value that is not a "false" literal: a property of
+        an object literal argument (JavaScript) or a keyword argument (Python). Only the top level counts."""
+        key = (name, open_at)
+        cached = self.option_cache.get(key)
+        if cached is not None:
+            return cached
+        ctx = self.ctx
+        text, close = ctx.tokens.text, ctx.tokens.close
+        is_id, is_punct = ctx.is_id, ctx.is_punct
+        enabled = False
+        start = open_at + 1
+        while start < limit and not enabled:
+            end = self._next_comma(start, limit)
+            if self.js:
+                closing = close[start] if is_punct(start, "{") else -1
+                if start < closing < limit:
+                    entry = start + 1
+                    while entry < closing and not enabled:
+                        entry_end = self._next_comma(entry, closing)
+                        named = is_id(entry, name) or (ctx.is_string(entry) and text[entry] == name)
+                        if named and is_punct(entry + 1, ":"):
+                            enabled = not self._is_false_value(entry + 2, entry_end)
+                        elif is_id(entry, name) and entry + 1 == entry_end:
+                            enabled = True
+                        entry = entry_end + 1
+            elif is_id(start, name) and is_punct(start + 1, "=") and not is_punct(start + 2, "="):
+                enabled = not self._is_false_value(start + 2, end)
+            start = end + 1
+        self.option_cache[key] = enabled
+        return enabled
+
+    def _collect_functions(self) -> None:
+        """Names that are functions in this file: declarations, function-valued constants and Promise executor parameters."""
+        ctx = self.ctx
+        tokens = ctx.tokens
+        count, text, close = tokens.count, tokens.text, tokens.close
+        is_id, is_punct = ctx.is_id, ctx.is_punct
+
+        def is_function_at(j: int) -> bool:
+            k = j
+            if is_id(k, "async"):
+                k += 1
+            if is_id(k, "function"):
+                return True
+            if is_id(k) and is_punct(k + 1, "=") and is_punct(k + 2, ">"):
+                return True
+            return is_punct(k, "(") and close[k] >= 0 and is_punct(close[k] + 1, "=") and is_punct(close[k] + 2, ">")
+
+        for i in range(count):
+            if not is_id(i):
+                continue
+            word = text[i]
+            if word == "function" and is_id(i + 1):
+                self.functions.add(text[i + 1])
+            elif (word == "const" or word == "let" or word == "var") and is_id(i + 1) and is_punct(i + 2, "=") and is_function_at(i + 3):
+                self.functions.add(text[i + 1])
+            elif word == "Promise" and is_punct(i + 1, "("):
+                # `new Promise((resolve, reject) => ...)`: yürütücünün parametreleri işlevdir.
+                k = i + 2
+                if is_id(k, "async"):
+                    k += 1
+                if is_id(k, "function"):
+                    k += 2 if is_id(k + 1) else 1
+                if is_id(k) and is_punct(k + 1, "="):
+                    self.functions.add(text[k])
+                elif is_punct(k, "("):
+                    if is_id(k + 1):
+                        self.functions.add(text[k + 1])
+                    if is_punct(k + 2, ",") and is_id(k + 3):
+                        self.functions.add(text[k + 3])
+
+    # ---- binding statements ----------------------------------------------------------------------
+
+    def _bind_from(self, names: _BindingNames, r: int) -> int:
+        """Binds ``names`` (local name, member or None) to what the expression starting at token ``r`` refers to.
+        Returns the token index after that expression, or -1 when it is not a plain chain."""
         ctx = self.ctx
         start = r
-        if ctx.is_id(start, "await"):
+        if self.js and ctx.is_punct(start, "<"):
+            # TypeScript tip dönüşümü: `<any>require('x')`
+            for k in range(start + 1, start + 8):
+                if ctx.is_punct(k, ">"):
+                    start = k + 1
+                    break
+        if self.js and ctx.is_id(start, "await"):
             start += 1
-        if not ctx.is_id(start):
+        chain = self._parse_chain(start) if ctx.is_id(start) or ctx.is_punct(start, "(") else None
+        if chain is None:
             for name, _member in names:
                 self._shadow(name)
-            return
-        written, end, module = self._parse_chain(start)
-        path = self._resolve(written, module)
+            return -1
+        path = self._resolve(chain)
+        end = chain[1]
         if self.js and path[-1] == "promisify" and ctx.is_punct(end, "(") and ctx.is_id(end + 1):
             # `const run = promisify(exec)` sarmalanan işlevle aynı şeyi çalıştırır.
-            written, inner_end, module = self._parse_chain(end + 1)
-            if ctx.is_punct(inner_end, ")"):
-                path = self._resolve(written, module)
-                end = inner_end + 1
+            chain = self._parse_chain(end + 1)
+            if chain is not None and ctx.is_punct(chain[1], ")"):
+                path = self._resolve(chain)
+                end = chain[1] + 1
         if not self._ends_statement(end):
             for name, _member in names:
                 self._shadow(name)
-            return
+            return -1
         for name, member in names:
             self._bind(name, path if member is None else path + [member], start)
+        return end
+
+    def _destructured_names(self, open_at: int, closing: int) -> Optional[_BindingNames]:
+        """Reads the names of ``{ a, b: c, d = 1, ...rest }`` between ``open_at`` and its closing brace; None when it is not a pattern."""
+        ctx = self.ctx
+        text = ctx.tokens.text
+        names: _BindingNames = []
+        k = open_at + 1
+        while k < closing:
+            entry_end = self._next_comma(k, closing)
+            if ctx.is_punct(k, "."):
+                pass  # `...rest` hiçbir adı bağlamaz.
+            elif ctx.is_id(k):
+                member = text[k]
+                local: Optional[str] = member
+                if ctx.is_punct(k + 1, ":"):
+                    local = text[k + 2] if ctx.is_id(k + 2) else None
+                if local is not None:
+                    names.append((local, member))
+            else:
+                return None
+            k = entry_end + 1
+        return names
 
     def _declaration(self, j: int) -> None:
-        """``const x = ...`` or ``const { a, b: c } = ...``; ``j`` is the token after the keyword."""
+        """``const x = ..., { a, b: c } = ...``; ``j`` is the token after the keyword."""
         ctx = self.ctx
-        text, close = ctx.tokens.text, ctx.tokens.close
-        if ctx.is_id(j) and ctx.is_punct(j + 1, "=") and not ctx.is_punct(j + 2, "="):
-            self._bind_from([(text[j], None)], j + 2)
-            return
-        if not ctx.is_punct(j, "{"):
-            return
-        closing = close[j]
-        if closing < 0 or closing - j > _MAX_LITERAL_TOKENS or not ctx.is_punct(closing + 1, "="):
-            return
-        names: List[Tuple[str, Optional[str]]] = []
-        k = j + 1
-        while k < closing:
-            if not ctx.is_id(k):
+        tokens = ctx.tokens
+        count, kind, text, close = tokens.count, tokens.kind, tokens.text, tokens.close
+        is_id, is_punct = ctx.is_id, ctx.is_punct
+        at = j
+        for _ in range(_MAX_DECLARATORS):
+            names: Optional[_BindingNames] = None
+            after = at
+            if is_id(at):
+                names = [(text[at], None)]
+                after = at + 1
+            elif is_punct(at, "{") and close[at] >= 0 and close[at] - at <= _MAX_LITERAL_TOKENS:
+                names = self._destructured_names(at, close[at])
+                after = close[at] + 1
+            if names is None:
                 return
-            member = text[k]
-            local = member
-            k += 1
-            if ctx.is_punct(k, ":") and ctx.is_id(k + 1):
-                local = text[k + 1]
-                k += 2
-            names.append((local, member))
-            if ctx.is_punct(k, ","):
-                k += 1
-            elif k < closing:
+            if is_punct(after, ":"):
+                # TypeScript tip bildirimi: atamadaki `=` işaretine kadar atlanır.
+                stop = min(count, after + _MAX_LITERAL_TOKENS)
+                k = after + 1
+                while k < stop and not (is_punct(k, "=") and not is_punct(k + 1, ">")) and not is_punct(k, ";") and not is_punct(k, ","):
+                    k = close[k] + 1 if close[k] > k else k + 1
+                after = k
+            if not is_punct(after, "=") or is_punct(after + 1, "="):
+                for name, _member in names:
+                    self._shadow(name)
+                if not is_punct(after, ","):
+                    return
+                at = after + 1
+                continue
+            end = self._bind_from(names, after + 1)
+            if end < 0:
+                # Düz bir zincir değil: aynı bildirimin sonraki değişkenine kadar ifadeyi atla.
+                end = after + 1
+                stop = min(count, end + _MAX_LITERAL_TOKENS)
+                while (
+                    end < stop and not is_punct(end, ",") and not is_punct(end, ";") and not is_punct(end, ")")
+                    and not is_punct(end, "}") and not is_punct(end, "]")
+                ):
+                    # Yeni satırda bir işleçle sürmeyen ifade bitmiştir.
+                    if end > after + 1 and ctx.starts_line(end) and kind[end] != TOKEN_PUNCTUATION and kind[end - 1] != TOKEN_PUNCTUATION:
+                        return
+                    # Kapanmayan bir ayraçtan sonra ifadenin nerede bittiği bilinemez.
+                    if close[end] < 0 and (is_punct(end, "(") or is_punct(end, "[") or is_punct(end, "{")):
+                        return
+                    end = close[end] + 1 if close[end] > end else end + 1
+            elif self.js and is_id(end, "as"):
+                # `= require('x') as T, next = ...`
+                stop = min(count, end + _MAX_LITERAL_TOKENS)
+                while end < stop and not is_punct(end, ",") and not is_punct(end, ";") and not ctx.starts_line(end):
+                    end = close[end] + 1 if close[end] > end else end + 1
+            if not is_punct(end, ","):
                 return
-        self._bind_from(names, closing + 2)
+            at = end + 1
 
     def _es_import(self, i: int) -> None:
         ctx = self.ctx
         text, close = ctx.tokens.text, ctx.tokens.close
+        is_id, is_punct = ctx.is_id, ctx.is_punct
         j = i + 1
         if ctx.is_string(j):
             self._import_hit(self._module_name(text[j]), i)
             return
-        if ctx.is_id(j, "type") and not ctx.is_id(j + 1, "from") and not ctx.is_punct(j + 1, ","):
+        if is_id(j) and is_punct(j + 1, "=") and is_id(j + 2, "require"):
+            # TypeScript: `import cp = require('child_process')`
+            self._bind_from([(text[j], None)], j + 2)
+            return
+        if is_id(j, "type") and not is_id(j + 1, "from") and not is_punct(j + 1, ","):
             j += 1
-        names: List[Tuple[str, Optional[str]]] = []
-        if ctx.is_id(j) and not ctx.is_id(j, "from"):
+        names: _BindingNames = []
+        if is_id(j) and not is_id(j, "from"):
             names.append((text[j], None))
             j += 1
-            if ctx.is_punct(j, ","):
+            if is_punct(j, ","):
                 j += 1
-        if ctx.is_punct(j, "*") and ctx.is_id(j + 1, "as") and ctx.is_id(j + 2):
+        if is_punct(j, "*") and is_id(j + 1, "as") and is_id(j + 2):
             names.append((text[j + 2], None))
             j += 3
-        elif ctx.is_punct(j, "{"):
+        elif is_punct(j, "{"):
             closing = close[j]
             if closing < 0 or closing - j > TOKEN_WINDOW:
                 return
             k = j + 1
             while k < closing:
-                if not ctx.is_id(k):
+                # `{ exec, type ExecOptions }`: tip içe aktarımı ad bağlamaz ama listeyi de bozmaz.
+                type_only = is_id(k, "type") and is_id(k + 1) and not is_id(k + 1, "as")
+                if type_only:
+                    k += 1
+                if not is_id(k):
                     return
                 member = text[k]
                 local = member
                 k += 1
-                if ctx.is_id(k, "as") and ctx.is_id(k + 1):
+                if is_id(k, "as") and is_id(k + 1):
                     local = text[k + 1]
                     k += 2
-                names.append((local, member))
-                if ctx.is_punct(k, ","):
+                # `{ default as cp }` modülün kendisidir.
+                if not type_only:
+                    names.append((local, None if member == "default" else member))
+                if is_punct(k, ","):
                     k += 1
                 elif k < closing:
                     return
             j = closing + 1
-        if not ctx.is_id(j, "from") or not ctx.is_string(j + 1):
+        if not is_id(j, "from") or not ctx.is_string(j + 1):
             return
         name = self._module_name(text[j + 1])
         self._import_hit(name, i)
@@ -501,7 +875,7 @@ class _CallScanner:
                 j += 2
             else:
                 # `import pickle` adı kendisine bağlar; önceki yerel tanım geçersiz kalır.
-                self.bindings.pop(segments[0], None)
+                self._set_binding(segments[0], None)
             if not ctx.is_punct(j, ","):
                 return
             j += 1
@@ -522,8 +896,6 @@ class _CallScanner:
                 self.star_modules.append(module_segments)
             return
         for _ in range(TOKEN_WINDOW):
-            while ctx.is_punct(j, "\\"):
-                j += 1
             if not ctx.is_id(j):
                 return
             member = text[j]
@@ -539,5 +911,5 @@ class _CallScanner:
 
 
 def scan_calls(ctx: ScanContext, detector: str) -> None:
-    """Runs every ``call`` / ``access`` / ``import`` / ``tokens`` rule of ``detector`` for the language of ``ctx``."""
+    """Runs every ``call`` / ``reference`` / ``access`` / ``import`` / ``tokens`` rule of ``detector`` for the language of ``ctx``."""
     _CallScanner(ctx, _compile_rules(detector, ctx.language)).run()

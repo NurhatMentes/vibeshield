@@ -45,16 +45,36 @@ export interface CallPattern {
   /** Dotted names after import and alias resolution, for example `child_process.exec`. */
   targets: string[];
   /**
-   * `any`: every call. `dynamic`: the first argument is not a literal. `dynamic-any`: some argument is
-   * not a literal. `string`: the first argument starts with a string literal.
+   * `any`: every call. `dynamic`: the argument at `argIndex` (default: the first) is not a literal.
+   * `static`: the opposite of `dynamic` (no argument, or a literal one). `dynamic-any`: some argument is
+   * not a literal. `static-all`: the opposite of `dynamic-any`. `identifier`: the first argument is a
+   * single identifier that is not a function defined in the scanned file.
    */
-  args: 'any' | 'dynamic' | 'dynamic-any' | 'string';
+  args: 'any' | 'dynamic' | 'static' | 'dynamic-any' | 'static-all' | 'identifier';
+  /** Position of the argument `dynamic` looks at. */
+  argIndex?: number;
+  /** `string`: the first argument must start with a string literal. */
+  firstArg?: 'string';
+  /**
+   * Name of an option that must be present with a value other than the literal `false` / `0` / `null` /
+   * `undefined` (Python: `False` / `0` / `None`): a property of an object literal passed as an argument
+   * (JavaScript) or a keyword argument (Python). Nested objects and calls do not count.
+   */
+  option?: string;
   /** At least one of these token sequences must occur between the parentheses. `<str>` stands for a string literal. */
   argTokens?: string[][];
-  /** None of these token sequences may occur between the parentheses. */
+  /** None of these token sequences may occur between the parentheses ... */
   notArgTokens?: string[][];
+  /** ... unless one of these occurs as well (a conditional expression can still pick the unsafe value). */
+  notArgTokensUnless?: string[][];
   /** The first argument must be a string literal whose content matches this expression. */
   firstArgString?: string;
+}
+
+/** The name is used as a value (passed as an argument) instead of being called. */
+export interface ReferencePattern {
+  kind: 'reference';
+  targets: string[];
 }
 
 export interface AccessPattern {
@@ -74,7 +94,7 @@ export interface TokenPattern {
 
 export interface RoutePattern {
   kind: 'route';
-  check: 'admin' | 'state-changing' | 'object-reference';
+  check: 'admin' | 'state-changing' | 'object-reference' | 'unguarded';
 }
 
 export interface StaticDetectorRule {
@@ -84,12 +104,17 @@ export interface StaticDetectorRule {
   severity: FindingSeverity;
   description: string;
   suggestion: string;
-  pattern: CallPattern | AccessPattern | ImportPattern | TokenPattern | RoutePattern;
+  pattern: CallPattern | ReferencePattern | AccessPattern | ImportPattern | TokenPattern | RoutePattern;
 }
 
 /** Word lists of the missing-auth heuristic. */
 export interface AuthHeuristics {
+  /** Expression matched against an identifier (ASCII lower-cased, underscores removed) to decide whether it looks like a guard. */
   guardIdentifier: string;
+  /** Additional guard expressions that only apply to one language. */
+  guardIdentifierByLanguage: Record<'javascript' | 'python', string>;
+  /** Names that say the opposite (`noAuth`, `skipAuth`, `publicRoute`) are not guards. */
+  guardNegation: string;
   guardSequences: string[][];
   /** String literals that count as a guard when they appear as a whole literal (header names). */
   guardStrings: string[];
@@ -100,6 +125,11 @@ export interface AuthHeuristics {
   jsRouteMethods: string[];
   pythonRouteMethods: string[];
   nextMethods: string[];
+  /** A name assigned from a call to one of these (`express()`, `Router()`, `Flask(...)`) is a router. */
+  frameworkConstructors: string[];
+  /** Receiver names that are routers by convention, and name endings that are. */
+  conventionalReceivers: string[];
+  conventionalReceiverSuffixes: string[];
 }
 
 export interface StaticDetectorData {

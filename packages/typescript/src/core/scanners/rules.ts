@@ -23,6 +23,23 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
       }
     },
     {
+      "id": "js-eval-literal",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "eval() with a constant argument",
+      "suggestion": "Write the code directly instead of evaluating a string. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "eval"
+        ],
+        "args": "static"
+      }
+    },
+    {
       "id": "js-function-constructor",
       "language": "javascript",
       "detectors": [
@@ -38,6 +55,23 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
           "Function"
         ],
         "args": "dynamic-any"
+      }
+    },
+    {
+      "id": "js-function-constructor-literal",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "Function constructor with constant arguments",
+      "suggestion": "Use an ordinary function declaration. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "Function"
+        ],
+        "args": "static-all"
       }
     },
     {
@@ -70,6 +104,25 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
       }
     },
     {
+      "id": "js-timer-string-dynamic",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "critical",
+      "description": "setTimeout/setInterval with an assembled string argument",
+      "suggestion": "Pass a function to setTimeout/setInterval. A string is evaluated as code in browsers.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "setTimeout",
+          "setInterval"
+        ],
+        "args": "dynamic",
+        "firstArg": "string"
+      }
+    },
+    {
       "id": "js-timer-string",
       "language": "javascript",
       "detectors": [
@@ -84,7 +137,26 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
           "setTimeout",
           "setInterval"
         ],
-        "args": "string"
+        "args": "static",
+        "firstArg": "string"
+      }
+    },
+    {
+      "id": "js-timer-identifier",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "warning",
+      "description": "setTimeout/setInterval with an identifier that is not a function defined in this file",
+      "suggestion": "If the variable holds a string, it is evaluated as code in browsers. Pass a function, or make sure the value is one.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "setTimeout",
+          "setInterval"
+        ],
+        "args": "identifier"
       }
     },
     {
@@ -113,7 +185,7 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
         "rce"
       ],
       "severity": "critical",
-      "description": "child_process spawn/execFile with the shell option enabled",
+      "description": "child_process spawn/execFile with a shell option that is not the literal false",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "pattern": {
         "kind": "call",
@@ -124,29 +196,7 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
           "child_process.execFileSync"
         ],
         "args": "any",
-        "argTokens": [
-          [
-            "shell",
-            ":",
-            "true"
-          ],
-          [
-            "shell",
-            ":",
-            "!",
-            "0"
-          ],
-          [
-            "shell",
-            ":",
-            "1"
-          ],
-          [
-            "shell",
-            ":",
-            "<str>"
-          ]
-        ]
+        "option": "shell"
       }
     },
     {
@@ -176,8 +226,8 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
       "detectors": [
         "rce"
       ],
-      "severity": "warning",
-      "description": "child_process spawn/execFile/fork with a non-literal program",
+      "severity": "critical",
+      "description": "child_process spawn/execFile with a non-literal program",
       "suggestion": "Make sure the program path is fixed or comes from an allow-list, never from a request.",
       "pattern": {
         "kind": "call",
@@ -185,10 +235,48 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
           "child_process.spawn",
           "child_process.spawnSync",
           "child_process.execFile",
-          "child_process.execFileSync",
+          "child_process.execFileSync"
+        ],
+        "args": "dynamic"
+      }
+    },
+    {
+      "id": "js-child-process-fork",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "warning",
+      "description": "child_process.fork with a non-literal module path",
+      "suggestion": "Make sure the module path is fixed or comes from an allow-list, never from a request.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
           "child_process.fork"
         ],
         "args": "dynamic"
+      }
+    },
+    {
+      "id": "js-child-process-literal",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "warning",
+      "description": "child_process call with a constant command",
+      "suggestion": "Keep the command constant and never append request data to it. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "child_process.exec",
+          "child_process.execSync",
+          "child_process.spawn",
+          "child_process.spawnSync",
+          "child_process.execFile",
+          "child_process.execFileSync"
+        ],
+        "args": "static"
       }
     },
     {
@@ -211,6 +299,28 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
           "vm.SourceTextModule"
         ],
         "args": "dynamic"
+      }
+    },
+    {
+      "id": "js-vm-run-literal",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "vm module compiling or running a constant string",
+      "suggestion": "The vm module is not a security boundary. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "vm.runInNewContext",
+          "vm.runInContext",
+          "vm.runInThisContext",
+          "vm.compileFunction",
+          "vm.Script",
+          "vm.SourceTextModule"
+        ],
+        "args": "static"
       }
     },
     {
@@ -256,7 +366,7 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
       "detectors": [
         "rce"
       ],
-      "severity": "warning",
+      "severity": "high",
       "description": "import() with a non-literal module name",
       "suggestion": "Use static module names, or look the name up in an allow-list before importing it.",
       "pattern": {
@@ -265,6 +375,28 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
           "import"
         ],
         "args": "dynamic"
+      }
+    },
+    {
+      "id": "js-sink-reference",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "Code-execution function passed as a value",
+      "suggestion": "The function will be called with whatever the receiver passes to it. Wrap it in a function that fixes or validates the argument.",
+      "pattern": {
+        "kind": "reference",
+        "targets": [
+          "eval",
+          "Function",
+          "child_process.exec",
+          "child_process.execSync",
+          "vm.runInNewContext",
+          "vm.runInContext",
+          "vm.runInThisContext"
+        ]
       }
     },
     {
@@ -365,7 +497,7 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
       "detectors": [
         "rce"
       ],
-      "severity": "high",
+      "severity": "critical",
       "description": "compile() with a non-literal source",
       "suggestion": "Compiling text is the first half of executing it. Do not compile input you do not control.",
       "pattern": {
@@ -374,6 +506,25 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
           "compile"
         ],
         "args": "dynamic"
+      }
+    },
+    {
+      "id": "py-code-literal",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "eval(), exec() or compile() with a constant argument",
+      "suggestion": "Write the code directly instead of evaluating a string. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "eval",
+          "exec",
+          "compile"
+        ],
+        "args": "static"
       }
     },
     {
@@ -399,59 +550,39 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
       }
     },
     {
-      "id": "py-subprocess-shell",
+      "id": "py-shell-command-literal",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a constant command",
+      "suggestion": "Prefer subprocess.run with an argument list and no shell. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "os.system",
+          "os.popen",
+          "subprocess.getoutput",
+          "subprocess.getstatusoutput",
+          "asyncio.create_subprocess_shell",
+          "asyncio.subprocess.create_subprocess_shell"
+        ],
+        "args": "static"
+      }
+    },
+    {
+      "id": "py-os-exec",
       "language": "python",
       "detectors": [
         "rce"
       ],
       "severity": "critical",
-      "description": "subprocess call with shell=True and a non-literal command",
-      "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
-      "pattern": {
-        "kind": "call",
-        "targets": [
-          "subprocess.run",
-          "subprocess.Popen",
-          "subprocess.call",
-          "subprocess.check_call",
-          "subprocess.check_output"
-        ],
-        "args": "dynamic",
-        "argTokens": [
-          [
-            "shell",
-            "=",
-            "True"
-          ],
-          [
-            "shell",
-            "=",
-            "1"
-          ]
-        ]
-      }
-    },
-    {
-      "id": "py-process-dynamic-command",
-      "language": "python",
-      "detectors": [
-        "rce"
-      ],
-      "severity": "warning",
-      "description": "Process started with a non-literal program or argument list",
+      "description": "os.exec*, os.spawn* or pty.spawn with a non-literal argument",
       "suggestion": "Make sure the program is fixed or comes from an allow-list and no argument is built from a request without validation.",
       "pattern": {
         "kind": "call",
         "targets": [
-          "subprocess.run",
-          "subprocess.Popen",
-          "subprocess.call",
-          "subprocess.check_call",
-          "subprocess.check_output",
-          "asyncio.create_subprocess_exec",
-          "pty.spawn",
-          "os.posix_spawn",
-          "os.posix_spawnp",
           "os.execl",
           "os.execle",
           "os.execlp",
@@ -467,7 +598,111 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
           "os.spawnv",
           "os.spawnve",
           "os.spawnvp",
-          "os.spawnvpe"
+          "os.spawnvpe",
+          "os.posix_spawn",
+          "os.posix_spawnp",
+          "pty.spawn"
+        ],
+        "args": "dynamic-any"
+      }
+    },
+    {
+      "id": "py-os-exec-literal",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "os.exec*, os.spawn* or pty.spawn with constant arguments",
+      "suggestion": "Prefer subprocess.run with an argument list. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "os.execl",
+          "os.execle",
+          "os.execlp",
+          "os.execlpe",
+          "os.execv",
+          "os.execve",
+          "os.execvp",
+          "os.execvpe",
+          "os.spawnl",
+          "os.spawnle",
+          "os.spawnlp",
+          "os.spawnlpe",
+          "os.spawnv",
+          "os.spawnve",
+          "os.spawnvp",
+          "os.spawnvpe",
+          "os.posix_spawn",
+          "os.posix_spawnp",
+          "pty.spawn"
+        ],
+        "args": "static-all"
+      }
+    },
+    {
+      "id": "py-subprocess-shell",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "critical",
+      "description": "subprocess call with a shell argument that is not the literal False and a non-literal command",
+      "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "subprocess.run",
+          "subprocess.Popen",
+          "subprocess.call",
+          "subprocess.check_call",
+          "subprocess.check_output"
+        ],
+        "args": "dynamic",
+        "option": "shell"
+      }
+    },
+    {
+      "id": "py-subprocess-shell-literal",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "subprocess call with a shell argument that is not the literal False and a constant command",
+      "suggestion": "Drop shell=True and pass the program and its arguments as a list. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "subprocess.run",
+          "subprocess.Popen",
+          "subprocess.call",
+          "subprocess.check_call",
+          "subprocess.check_output"
+        ],
+        "args": "static",
+        "option": "shell"
+      }
+    },
+    {
+      "id": "py-process-dynamic-command",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "warning",
+      "description": "subprocess call with a non-literal program or argument list",
+      "suggestion": "Make sure the program is fixed or comes from an allow-list and no argument is built from a request without validation.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "subprocess.run",
+          "subprocess.Popen",
+          "subprocess.call",
+          "subprocess.check_call",
+          "subprocess.check_output",
+          "asyncio.create_subprocess_exec"
         ],
         "args": "dynamic"
       }
@@ -487,6 +722,80 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
           "__import__"
         ],
         "args": "dynamic"
+      }
+    },
+    {
+      "id": "py-dunder-import-literal",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "warning",
+      "description": "__import__() with a constant module name",
+      "suggestion": "Use an import statement. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "__import__"
+        ],
+        "args": "static"
+      }
+    },
+    {
+      "id": "py-globals-locals",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "warning",
+      "description": "globals() or locals() call",
+      "suggestion": "Do not expose or modify the symbol table with names that come from input.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "globals",
+          "locals"
+        ],
+        "args": "any"
+      }
+    },
+    {
+      "id": "py-dynamic-attribute",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "getattr() or setattr() with a non-literal attribute name",
+      "suggestion": "Restrict the attribute name with an allow-list before the lookup.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "getattr",
+          "setattr"
+        ],
+        "args": "dynamic",
+        "argIndex": 1
+      }
+    },
+    {
+      "id": "py-sink-reference",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "Code-execution function passed as a value",
+      "suggestion": "The function will be called with whatever the receiver passes to it. Wrap it in a function that fixes or validates the argument.",
+      "pattern": {
+        "kind": "reference",
+        "targets": [
+          "eval",
+          "exec",
+          "os.system",
+          "os.popen",
+          "subprocess.getoutput"
+        ]
       }
     },
     {
@@ -561,13 +870,15 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
         "deserialization"
       ],
       "severity": "critical",
-      "description": "yaml.load/load_all without a safe loader",
+      "description": "yaml.load, load_all or full_load without a safe loader",
       "suggestion": "Use yaml.safe_load, or pass Loader=yaml.SafeLoader.",
       "pattern": {
         "kind": "call",
         "targets": [
           "yaml.load",
-          "yaml.load_all"
+          "yaml.load_all",
+          "yaml.full_load",
+          "yaml.full_load_all"
         ],
         "args": "any",
         "notArgTokens": [
@@ -582,6 +893,17 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
           ],
           [
             "CBaseLoader"
+          ]
+        ],
+        "notArgTokensUnless": [
+          [
+            "else"
+          ],
+          [
+            "or"
+          ],
+          [
+            "and"
           ]
         ]
       }
@@ -646,7 +968,7 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
         "deserialization"
       ],
       "severity": "high",
-      "description": "numpy.load with allow_pickle=True",
+      "description": "numpy.load with an allow_pickle argument that is not the literal False",
       "suggestion": "Leave allow_pickle at its default (False) for files you did not write.",
       "pattern": {
         "kind": "call",
@@ -654,13 +976,7 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
           "numpy.load"
         ],
         "args": "any",
-        "argTokens": [
-          [
-            "allow_pickle",
-            "=",
-            "True"
-          ]
-        ]
+        "option": "allow_pickle"
       }
     },
     {
@@ -684,6 +1000,28 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
             "=",
             "True"
           ]
+        ]
+      }
+    },
+    {
+      "id": "py-deserializer-reference",
+      "language": "python",
+      "detectors": [
+        "deserialization"
+      ],
+      "severity": "high",
+      "description": "Unsafe deserializer passed as a value",
+      "suggestion": "The function will be called with whatever the receiver passes to it. Deserialize with json.loads instead.",
+      "pattern": {
+        "kind": "reference",
+        "targets": [
+          "pickle.loads",
+          "pickle.load",
+          "marshal.loads",
+          "dill.loads",
+          "cloudpickle.loads",
+          "jsonpickle.decode",
+          "yaml.unsafe_load"
         ]
       }
     },
@@ -728,14 +1066,33 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
         "kind": "route",
         "check": "object-reference"
       }
+    },
+    {
+      "id": "auth-unguarded-route",
+      "language": "python",
+      "detectors": [
+        "auth"
+      ],
+      "severity": "warning",
+      "description": "Read-only route in a file that shows no authentication at all",
+      "suggestion": "Confirm that every route of this file is meant to be public, or add an authentication check (@require_auth).",
+      "pattern": {
+        "kind": "route",
+        "check": "unguarded"
+      }
     }
   ],
   "defaultBindings": {
     "javascript": {
+      "exec": "child_process.exec",
       "execSync": "child_process.execSync",
+      "spawn": "child_process.spawn",
       "spawnSync": "child_process.spawnSync",
       "execFile": "child_process.execFile",
-      "execFileSync": "child_process.execFileSync"
+      "execFileSync": "child_process.execFileSync",
+      "runInNewContext": "vm.runInNewContext",
+      "runInContext": "vm.runInContext",
+      "runInThisContext": "vm.runInThisContext"
     },
     "python": {
       "Popen": "subprocess.Popen",
@@ -744,7 +1101,12 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
     }
   },
   "auth": {
-    "guardIdentifier": "auth(?!or(?!i[sz]))|permission|ownership|adminonly|(?:require|ensure|verify|assert)(?:role|admin|user|login|loggedin|owner|access|signedin)|(?:is|has|check)(?:role|admin|owner|loggedin|signedin|access)|current(?:user|admin|account|principal|identity)|getsession|getserversession|(?:verify|validate|check|decode|require)(?:token|jwt|session|apikey|accesstoken)|(?:login|admin|role|roles|token|jwt|user|staff|superuser|session|apikey)required|serversession|jwt|apikey|bearer|protect|guard|rbac",
+    "guardIdentifier": "auth(?!or(?!i[sz]))|permission|ownership|adminonly|(?:require|ensure|verify|assert)(?:role|admin|user|login|loggedin|owner|access|signedin)|(?:is|has|check)(?:role|admin|owner|loggedin|signedin|access)|current(?:user|admin|account|principal|identity)|getserversession|(?:verify|validate|check|decode|require)(?:token|jwt|session|apikey|accesstoken)|(?:login|admin|role|roles|token|jwt|user|staff|superuser|session|apikey)required|serversession|jwt|apikey|bearer|protect|guard|rbac",
+    "guardIdentifierByLanguage": {
+      "javascript": "^getsession$",
+      "python": "^$"
+    },
+    "guardNegation": "^no(?=auth|guard|protect|login|permission|jwt|token)|^(?:skip|public|without|disable|bypass|ignore|optional|allowanon|anonymous)|unprotected|unauthenticated|unguarded|unsecured",
     "guardSequences": [
       [
         "req",
@@ -855,7 +1217,6 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
       "health",
       "healthz",
       "ping",
-      "status",
       "contact",
       "subscribe",
       "newsletter",
@@ -942,11 +1303,59 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
       "PUT",
       "PATCH",
       "DELETE"
+    ],
+    "frameworkConstructors": [
+      "express",
+      "Router",
+      "Fastify",
+      "fastify",
+      "Hono",
+      "Koa",
+      "KoaRouter",
+      "Elysia",
+      "restify",
+      "createServer",
+      "polka",
+      "Flask",
+      "FastAPI",
+      "APIRouter",
+      "Blueprint",
+      "Quart",
+      "Sanic",
+      "Starlette",
+      "Bottle",
+      "Api",
+      "Namespace",
+      "APIBlueprint"
+    ],
+    "conventionalReceivers": [
+      "app",
+      "router",
+      "server",
+      "fastify",
+      "bp",
+      "blueprint"
+    ],
+    "conventionalReceiverSuffixes": [
+      "router",
+      "routes",
+      "_bp",
+      "blueprint",
+      "app"
     ]
   }
 };
 
+function deepFreeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    for (const item of Object.values(value)) deepFreeze(item);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+// Tablo dondurulur: bir çağıran, herkes için geçerli olan bir kuralı değiştiremez.
+deepFreeze(STATIC_DETECTOR_DATA);
+
 /** The rules behind `detectRcePatterns`, `detectUnsafeDeserialization` and `detectMissingAuthMiddleware`. */
-export const STATIC_DETECTOR_RULES: ReadonlyArray<Readonly<StaticDetectorRule>> = Object.freeze(
-  STATIC_DETECTOR_DATA.rules.map((rule) => Object.freeze(rule))
-);
+export const STATIC_DETECTOR_RULES: ReadonlyArray<Readonly<StaticDetectorRule>> = STATIC_DETECTOR_DATA.rules;

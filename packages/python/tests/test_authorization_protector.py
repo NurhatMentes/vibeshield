@@ -180,10 +180,39 @@ def test_scanner_sensitive_user_route_with_ownership():
 
 
 def test_scanner_route_handler_missing_auth():
-    """A state-changing handler without a check is reported; a public read route is not (audit AZ-11)."""
+    code = """
+    @app.get("/posts")
+    def get_posts():
+        return []
+    """
+    res = detect_missing_auth_middleware(code)
+    assert res["safe"] is False
+    assert any(f["rule"] == "auth-unguarded-route" for f in res["findings"])
+
+
+def test_scanner_route_handler_with_auth():
+    code = """
+    @app.get("/posts")
+    @require_auth(roles=['user'])
+    def get_posts():
+        return []
+    """
+    res = detect_missing_auth_middleware(code)
+    rule_3_findings = [f for f in res["findings"] if f["rule"] == "auth-unguarded-route"]
+    assert len(rule_3_findings) == 0
+    assert res["safe"] is True
+
+
+def test_scanner_state_changing_route_is_reported_per_route():
+    """A state-changing handler is judged by its own code, not by the rest of the file (audit AZ-11)."""
     code = """
     @app.post("/posts")
     def create_post():
+        return []
+
+    @app.post("/comments")
+    @require_auth(roles=['user'])
+    def create_comment():
         return []
 
     @app.get("/posts")
@@ -191,16 +220,6 @@ def test_scanner_route_handler_missing_auth():
         return []
     """
     assert _rules(code) == [("auth-state-changing-route", 2)]
-
-
-def test_scanner_route_handler_with_auth():
-    code = """
-    @app.post("/posts")
-    @require_auth(roles=['user'])
-    def create_post():
-        return []
-    """
-    assert detect_missing_auth_middleware(code)["safe"] is True
 
 
 def test_scanner_guard_word_in_comment_or_depends_is_not_a_guard():

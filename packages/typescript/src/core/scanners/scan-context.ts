@@ -1,3 +1,4 @@
+import { countCodePoints, truncateCodePoints } from './code-points.js';
 import {
   TOKEN_IDENTIFIER,
   TOKEN_NUMBER,
@@ -8,7 +9,7 @@ import {
   type LexLanguage,
   type TokenStream
 } from './source-lexer.js';
-import type { DetectionResult, Finding, StaticDetectorRule, StaticScanOptions } from './types.js';
+import type { DetectionResult, Finding, FindingSeverity, StaticScanOptions } from './types.js';
 
 /** Default input limit in code points. */
 export const DEFAULT_SCAN_MAX_LENGTH = 1_048_576;
@@ -23,13 +24,28 @@ const EXCERPT_TOKENS_BEFORE = 12;
 const EXCERPT_TOKENS_AFTER = 24;
 const EXCERPT_TOKEN_LENGTH = 40;
 const STRING_PLACEHOLDER = "'…'";
-const SCAN_LIMIT_FINDING: Finding = {
-  rule: 'scan-limit',
-  line: 1,
+const LINE_BREAKS = /\r\n|\r|\n/g;
+
+/** What a finding needs from a rule; the two pseudo-rules below have no row in the rule table. */
+export interface ReportedRule {
+  id: string;
+  severity: FindingSeverity;
+  description: string;
+  suggestion: string;
+}
+
+const SCAN_LIMIT_RULE: ReportedRule = {
+  id: 'scan-limit',
   severity: 'high',
-  pattern: 'Input larger than the scan limit',
-  suggestion: 'The source was not scanned. Split it, or raise the limit if the input is trusted.',
-  excerpt: ''
+  description: 'Input larger than the scan limit',
+  suggestion: 'The source was not scanned. Split it, or raise the limit if the input is trusted.'
+};
+const SCAN_INCOMPLETE_RULE: ReportedRule = {
+  id: 'scan-incomplete',
+  severity: 'high',
+  description: 'Template literal, block comment, JSX text or multi-line string that is never closed',
+  suggestion:
+    'The construct that opens on this line is still open at the end of the input, so the code after it could not be classified reliably. The scan restarted on the next line; review the rest of the file by hand.'
 };
 
 export interface ResolvedOptions {
@@ -40,62 +56,30 @@ export interface ResolvedOptions {
 /** Validates the arguments of a detector call. Throws `TypeError` for anything that is not understood. */
 export function resolveScanOptions(code: unknown, options: StaticScanOptions | undefined): ResolvedOptions {
   if (typeof code !== 'string') throw new TypeError('code must be a string');
-  if (options !== undefined && (options === null || typeof options !== 'object' || Array.isArray(options))) {
-    throw new TypeError('options must be an object');
-  }
   let language: LexLanguage = 'javascript';
   let maxLength = DEFAULT_SCAN_MAX_LENGTH;
-  for (const key of Object.keys(options ?? {})) {
+  if (options === undefined) return { language, maxLength };
+  // Yalnızca düz nesneler: Map, Date ya da prototipinden `language` devralan bir nesne seçenek değildir.
+  const prototype = options === null || typeof options !== 'object' ? undefined : Object.getPrototypeOf(options);
+  if (prototype !== Object.prototype && prototype !== null) throw new TypeError('options must be a plain object');
+  const own = options as Record<string, unknown>;
+  for (const key of Object.keys(own)) {
     if (key !== 'language' && key !== 'maxLength') throw new TypeError('unknown option; supported options: language, maxLength');
   }
-  if (options?.language !== undefined) {
-    const value = options.language;
+  if (Object.hasOwn(own, 'language') && own.language !== undefined) {
+    const value = own.language;
     if (value === 'python') language = 'python';
     else if (value === 'javascript' || value === 'typescript') language = 'javascript';
     else throw new TypeError("language must be 'javascript', 'typescript' or 'python'");
   }
-  if (options?.maxLength !== undefined) {
-    const value = options.maxLength;
+  if (Object.hasOwn(own, 'maxLength') && own.maxLength !== undefined) {
+    const value = own.maxLength;
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
       throw new TypeError('maxLength must be a positive integer');
     }
     maxLength = value;
   }
   return { language, maxLength };
-}
-
-/** `true` when `text` has more than `max` code points. */
-function exceedsCodePoints(text: string, max: number): boolean {
-  if (text.length <= max) return false;
-  if (text.length > max * 2) return true;
-  let count = 0;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-      const low = text.charCodeAt(i + 1);
-      if (low >= 0xdc00 && low <= 0xdfff) i++;
-    }
-    count++;
-    if (count > max) return true;
-  }
-  return false;
-}
-
-function truncateCodePoints(text: string, max: number): string {
-  if (text.length <= max) return text;
-  let count = 0;
-  let cut = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (count === max - 1) cut = i;
-    if (count === max) return text.slice(0, cut) + '…';
-    const code = text.charCodeAt(i);
-    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-      const low = text.charCodeAt(i + 1);
-      if (low >= 0xdc00 && low <= 0xdfff) i++;
-    }
-    count++;
-  }
-  return text;
 }
 
 function lowerBound(sorted: number[], value: number): number {
@@ -109,17 +93,40 @@ function lowerBound(sorted: number[], value: number): number {
   return lo;
 }
 
+/** 1-based line of `offset`. */
+function lineAt(source: string, offset: number): number {
+  let line = 1;
+  LINE_BREAKS.lastIndex = 0;
+  for (let match = LINE_BREAKS.exec(source); match !== null && match.index < offset; match = LINE_BREAKS.exec(source)) line++;
+  return line;
+}
+
+interface Hit {
+  rule: ReportedRule;
+  /** Source offset the finding is sorted by. */
+  offset: number;
+  /** Token the excerpt is built around, or -1 for a finding without an excerpt. */
+  token: number;
+  line: number;
+}
+
 /** Tokens of one source text plus the helpers every rule kind needs. */
 export class ScanContext {
   readonly language: LexLanguage;
   readonly tokens: TokenStream;
-  private readonly hits: Array<{ rule: StaticDetectorRule; token: number }> = [];
+  private readonly hits: Hit[] = [];
   private readonly seen = new Set<string>();
   private readonly sequenceCache = new Map<string, number[]>();
+  private incomplete = false;
 
   constructor(code: string, language: LexLanguage) {
     this.language = language;
-    this.tokens = tokenize(lexSource(code, language));
+    const lexed = lexSource(code, language);
+    this.tokens = tokenize(lexed);
+    for (const offset of lexed.unterminated) {
+      this.incomplete = true;
+      this.hits.push({ rule: SCAN_INCOMPLETE_RULE, offset, token: -1, line: lineAt(code, offset) });
+    }
   }
 
   isId(i: number, value?: string): boolean {
@@ -142,9 +149,9 @@ export class ScanContext {
     return i >= 0 && i < t.count && t.kind[i] === TOKEN_NUMBER;
   }
 
-  /** `true` when token `i` is the first token of its line. */
+  /** `true` when token `i` is the first token of its line (a line joined by a Python backslash does not count). */
   startsLine(i: number): boolean {
-    return i === 0 || this.tokens.line[i - 1] < this.tokens.line[i];
+    return i >= 0 && i < this.tokens.count && this.tokens.first[i];
   }
 
   /** Sorted token indices at which `sequence` occurs. `<str>` matches any string literal. */
@@ -186,14 +193,15 @@ export class ScanContext {
     return false;
   }
 
-  report(rule: StaticDetectorRule, token: number): void {
+  report(rule: ReportedRule, token: number): void {
     const key = `${rule.id}\u0000${token}`;
     if (this.seen.has(key)) return;
     this.seen.add(key);
-    this.hits.push({ rule, token });
+    this.hits.push({ rule, offset: this.tokens.pos[token], token, line: this.tokens.line[token] });
   }
 
   private excerpt(token: number): string {
+    if (token < 0) return '';
     const t = this.tokens;
     const line = t.line[token];
     let first = token;
@@ -203,36 +211,39 @@ export class ScanContext {
     const parts: string[] = [];
     if (first > 0 && t.line[first - 1] === line) parts.push('… ');
     for (let i = first; i <= last; i++) {
-      const isStringToken = t.kind[i] === TOKEN_STRING;
       // Kaynakta bitişik olan belirteçler bitişik, aralarında boşluk ya da yorum olanlar tek boşlukla yazılır.
       if (i > first && t.end[i - 1] < t.pos[i]) parts.push(' ');
-      parts.push(isStringToken ? STRING_PLACEHOLDER : truncateCodePoints(t.text[i], EXCERPT_TOKEN_LENGTH));
+      parts.push(t.kind[i] === TOKEN_STRING ? STRING_PLACEHOLDER : truncateCodePoints(t.text[i], EXCERPT_TOKEN_LENGTH));
     }
     if (last + 1 < t.count && t.line[last + 1] === line) parts.push(' …');
     return truncateCodePoints(parts.join(''), MAX_EXCERPT_LENGTH);
   }
 
   result(): DetectionResult {
-    const hits = this.hits.slice().sort((a, b) => a.token - b.token);
+    const hits = this.hits.slice().sort((a, b) => a.offset - b.offset);
     // Aynı kural aynı satırda bir kez bildirilir.
-    const distinct: typeof hits = [];
+    const distinct: Hit[] = [];
     const reported = new Set<string>();
     for (const hit of hits) {
-      const key = `${hit.rule.id}\u0000${this.tokens.line[hit.token]}`;
+      const key = `${hit.rule.id}\u0000${hit.line}`;
       if (reported.has(key)) continue;
       reported.add(key);
       distinct.push(hit);
     }
-    const complete = distinct.length <= MAX_SCAN_FINDINGS;
-    const findings: Finding[] = distinct.slice(0, MAX_SCAN_FINDINGS).map(({ rule, token }) => ({
-      rule: rule.id,
-      line: this.tokens.line[token],
-      severity: rule.severity,
-      pattern: rule.description,
-      suggestion: rule.suggestion,
-      excerpt: this.excerpt(token)
+    const findings: Finding[] = distinct.slice(0, MAX_SCAN_FINDINGS).map((hit) => ({
+      rule: hit.rule.id,
+      line: hit.line,
+      severity: hit.rule.severity,
+      pattern: hit.rule.description,
+      suggestion: hit.rule.suggestion,
+      excerpt: this.excerpt(hit.token)
     }));
-    return { safe: findings.length === 0, heuristic: true, complete, findings };
+    return {
+      safe: findings.length === 0,
+      heuristic: true,
+      complete: distinct.length <= MAX_SCAN_FINDINGS && !this.incomplete,
+      findings
+    };
   }
 }
 
@@ -243,8 +254,20 @@ export class ScanContext {
 export function runScan(code: unknown, options: StaticScanOptions | undefined, scan: (context: ScanContext) => void): DetectionResult {
   const resolved = resolveScanOptions(code, options);
   const source = code as string;
-  if (exceedsCodePoints(source, resolved.maxLength)) {
-    return { safe: false, heuristic: true, complete: false, findings: [{ ...SCAN_LIMIT_FINDING }] };
+  if (countCodePoints(source, 0, source.length, resolved.maxLength) > resolved.maxLength) {
+    return {
+      safe: false,
+      heuristic: true,
+      complete: false,
+      findings: [{
+        rule: SCAN_LIMIT_RULE.id,
+        line: 1,
+        severity: SCAN_LIMIT_RULE.severity,
+        pattern: SCAN_LIMIT_RULE.description,
+        suggestion: SCAN_LIMIT_RULE.suggestion,
+        excerpt: ''
+      }]
+    };
   }
   const context = new ScanContext(source, resolved.language);
   scan(context);
