@@ -51,8 +51,11 @@ export { validatePassword, calculateShannonEntropy, generatePasswordPolicyReport
 export { validatePasswordMiddleware } from './adapters/http/password-validator.js';
 export type { PasswordContext, PasswordValidationResult, PasswordPolicyOptions } from './core/auth/password-protector.js';
 
-export { detectPromptInjection, sanitizeForLLM, detectPromptLeak, detectJailbreak, generateCanaryToken, PromptShield } from './core/ai/prompt-shield.js';
-export type { PromptShieldResult, PromptShieldOptions, CanaryToken } from './core/ai/prompt-shield.js';
+export { detectPromptInjection, sanitizeForLLM, detectPromptLeak, detectJailbreak, generateCanaryToken, appendCanary, PromptShield } from './core/ai/prompt-shield.js';
+export type {
+  PromptShieldResult, PromptShieldOptions, CanaryToken, PromptThreat, PromptRiskLevel, PromptCategory,
+  CustomPattern, CustomPatterns, PatternItem, PayloadScanOptions, SanitizeForLLMResult,
+} from './core/ai/prompt-shield.js';
 export { promptShieldMiddleware } from './adapters/http/prompt-shield-middleware.js';
 export type { PromptShieldMiddlewareOptions } from './adapters/http/prompt-shield-middleware.js';
 
