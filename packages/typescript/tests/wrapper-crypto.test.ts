@@ -9,6 +9,7 @@ const vectors = JSON.parse(readFileSync(new URL('../../../test-vectors/crypto.js
 const SECRET = 'a-test-secret-key-of-32-bytes!!!';
 const OTHER_SECRET = 'another-secret-key-of-32-bytes!!';
 const CRYPTO = { secretKey: SECRET, encryptFields: ['ssn', 'card', 'flag', 'nul', 'zip'] };
+const STRICT = { ...CRYPTO, allowPlaintext: false };
 
 const post = (body: unknown, headers: Record<string, string> = {}) =>
   new Request('http://localhost/api', {
@@ -31,11 +32,11 @@ function echo(options: Parameters<typeof vibeShield>[1]) {
 }
 
 const silently = async <T>(run: () => Promise<T>): Promise<T> => {
-  const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const spies = [vi.spyOn(console, 'error').mockImplementation(() => {}), vi.spyOn(console, 'warn').mockImplementation(() => {})];
   try {
     return await run();
   } finally {
-    spy.mockRestore();
+    for (const spy of spies) spy.mockRestore();
   }
 };
 
@@ -97,6 +98,12 @@ describe('W-04 / P-34 — field encryption needs a usable secret at setup', () =
     ['a non-boolean allowPlaintext', { secretKey: SECRET, encryptFields: ['ssn'], allowPlaintext: 'false' }],
     ['a non-boolean allowLegacyCiphertext', { secretKey: SECRET, encryptFields: ['ssn'], allowLegacyCiphertext: 0 }],
     ['a non-boolean flag without fields', { secretKey: SECRET, allowPlaintext: 1 }],
+    ['a field named __proto__ (F5)', { secretKey: SECRET, encryptFields: ['ssn', '__proto__'] }],
+    ['a field named constructor (F5)', { secretKey: SECRET, encryptFields: ['constructor'] }],
+    ['a field named prototype (F5)', { secretKey: SECRET, encryptFields: ['prototype'] }],
+    ['maxResponseBytes: 0 (F10)', { secretKey: SECRET, encryptFields: ['ssn'], maxResponseBytes: 0 }],
+    ['maxResponseBytes as a string (F10)', { secretKey: SECRET, encryptFields: ['ssn'], maxResponseBytes: '1000' }],
+    ['maxResponseBytes: Infinity (F10)', { secretKey: SECRET, maxResponseBytes: Infinity }],
     ['an unknown option', { secretKey: SECRET, encryptFields: ['ssn'], encryptfields: ['card'] }],
     ['a misspelt option', { secretKey: SECRET, fields: ['ssn'] }],
     ['not an object', 'secret'],
@@ -172,24 +179,50 @@ describe('K-03 — failures are explicit', () => {
     for (const value of forbidden) expect(text).not.toContain(value);
   }
 
-  it('a response field that cannot be decrypted is a masked 500, not a 200 with a placeholder', async () => {
+  const undecryptable = () => {
     const good = stored('ALICE-SSN');
     const tampered = `${good.slice(0, -2)}${good.endsWith('AA') ? 'BB' : 'AA'}`;
-    for (const value of [tampered, 'gcm:enc:AAAA:AAAA:AAAA:AAAA', 'vs2:s:AAAA:AAAA:AAAA:AAAA', 'vs2:', `${good}:x`, stored('ALICE-SSN', 'ssn', OTHER_SECRET)]) {
-      await expectMasked500(await respond({ id: 1, ssn: value }), ['ALICE-SSN']);
-      await expectMasked500(await respond([{ nested: { ssn: value } }]), ['ALICE-SSN']);
+    const parts = good.split(':');
+    const shortTag = [...parts.slice(0, 5), Buffer.from(parts[5], 'base64url').subarray(0, 12).toString('base64url')].join(':');
+    return [tampered, shortTag, 'gcm:enc:AAAA:AAAA:AAAA:AAAA', 'vs2:s:AAAA:AAAA:AAAA:AAAA', 'vs2:', 'vs2:hello', `${good}:x`, stored('ALICE-SSN', 'ssn', OTHER_SECRET)];
+  };
+
+  it('strict mode: a response field that cannot be decrypted is a masked 500, not a 200 with a placeholder', async () => {
+    for (const value of undecryptable()) {
+      await expectMasked500(await respond({ id: 1, ssn: value }, { crypto: STRICT }), ['ALICE-SSN']);
+      await expectMasked500(await respond([{ nested: { ssn: value } }], { crypto: STRICT }), ['ALICE-SSN']);
     }
   });
 
-  it('K-05: a ciphertext copied into another encrypted field is a masked 500', async () => {
-    const response = await respond({ ssn: stored('MALLORY-CARD', 'card'), card: stored('ALICE-SSN', 'ssn') });
-    await expectMasked500(response, ['ALICE-SSN', 'MALLORY-CARD']);
+  it('default mode: such a value is returned as the text it is — never a placeholder, never a plaintext', async () => {
+    for (const value of undecryptable()) {
+      const response = await respond({ id: 1, ssn: value });
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      expect(JSON.parse(text)).toStrictEqual({ id: 1, ssn: value });
+      expect(text).not.toContain('ALICE-SSN');
+      expect(text).not.toContain('DECRYPTION_FAILED');
+    }
   });
 
-  it('a truncated tag is a masked 500', async () => {
-    const parts = stored('ALICE-SSN').split(':');
-    const short = Buffer.from(parts[5], 'base64url').subarray(0, 12).toString('base64url');
-    await expectMasked500(await respond({ ssn: [...parts.slice(0, 5), short].join(':') }), ['ALICE-SSN']);
+  it('K-05: a ciphertext copied into another encrypted field is never decrypted', async () => {
+    const swapped = { ssn: stored('MALLORY-CARD', 'card'), card: stored('ALICE-SSN', 'ssn') };
+    await expectMasked500(await respond(swapped, { crypto: STRICT }), ['ALICE-SSN', 'MALLORY-CARD']);
+    const lenient = await respond(swapped);
+    expect(await lenient.json()).toStrictEqual(swapped);
+  });
+
+  it('F4: one poisoned row does not break a list response for everyone else; it is logged without the value', async () => {
+    const rows = [{ id: 1, ssn: stored('111') }, { id: 2, ssn: 'vs2:hello-POISON' }, { id: 3, ssn: stored('333') }, { id: 4, ssn: 'gcm:POISON' }];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const response = await vibeShield(async () => Response.json(rows), { crypto: CRYPTO })(get());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toStrictEqual([{ id: 1, ssn: '111' }, { id: 2, ssn: 'vs2:hello-POISON' }, { id: 3, ssn: '333' }, { id: 4, ssn: 'gcm:POISON' }]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('"ssn" (2)');
+    expect(String(warn.mock.calls[0][0])).not.toContain('POISON');
+    warn.mockRestore();
+    await expectMasked500(await respond(rows, { crypto: STRICT }), ['111', '333']);
   });
 
   it('an encryption failure on the request path is a masked 500 and the handler never receives plaintext', async () => {
@@ -251,20 +284,67 @@ describe('K-03 — failures are explicit', () => {
     expect(await strict.json()).toStrictEqual({ ssn: '1', card: null });
   });
 
-  it('legacy ciphertexts decrypt to the string they hold by default and are a masked 500 when disabled', async () => {
+  it('legacy ciphertexts are opt-in (F3/F4): off by default, decrypted to the string they hold when enabled', async () => {
     const legacy = vectors.legacy.valid.find((entry: any) => entry.value === '123');
     const crypto = { secretKey: vectors.secret, encryptFields: ['ssn'] };
-    const ok = await respond({ ssn: legacy.ciphertext }, { crypto });
-    expect(await ok.text()).toBe('{"ssn":"123"}');
-    await expectMasked500(await respond({ ssn: legacy.ciphertext }, { crypto: { ...crypto, allowLegacyCiphertext: false } }), []);
+    const enabled = await respond({ ssn: legacy.ciphertext }, { crypto: { ...crypto, allowLegacyCiphertext: true } });
+    expect(await enabled.text()).toBe('{"ssn":"123"}');
+    const byDefault = await respond({ ssn: legacy.ciphertext }, { crypto });
+    expect(await byDefault.json()).toStrictEqual({ ssn: legacy.ciphertext });
+    await expectMasked500(await respond({ ssn: legacy.ciphertext }, { crypto: { ...crypto, allowPlaintext: false } }), []);
   });
 
-  it('a value the client sends that is already a valid ciphertext for the field is not encrypted twice', async () => {
-    const value = encryptAES('123', SECRET, { context: 'ssn' });
+  it('F2: a stolen ciphertext submitted as the attacker\'s own field comes back as that ciphertext, never as the plaintext', async () => {
+    const victim = stored('VICTIM-SSN');
     const { wrapped, seen } = echo({ crypto: CRYPTO });
-    const response = await wrapped(post({ ssn: value }));
-    expect(seen[0].ssn).toBe(value);
-    expect(await response.text()).toBe('{"ssn":"123"}');
+    const response = await wrapped(post({ ssn: victim, card: victim }));
+    expect(seen[0].ssn).not.toBe(victim);
+    expect(seen[0].ssn.startsWith('vs2:s:')).toBe(true);
+    const text = await response.text();
+    expect(text).not.toContain('VICTIM-SSN');
+    expect(JSON.parse(text)).toStrictEqual({ ssn: victim, card: victim });
+  });
+
+  it('F3: form fields named like an encrypted field are encrypted too; other fields and files are not', async () => {
+    const victim = stored('VICTIM-SSN');
+    for (const kind of ['urlencoded', 'multipart']) {
+      let body: BodyInit;
+      if (kind === 'urlencoded') {
+        body = new URLSearchParams([['ssn', '123-45-6789'], ['ssn', victim], ['name', 'Ada'], ['card', 'vs2:hello']]);
+      } else {
+        const form = new FormData();
+        form.append('ssn', '123-45-6789');
+        form.append('ssn', victim);
+        form.append('name', 'Ada');
+        form.append('card', 'vs2:hello');
+        form.append('ssn', new File(['file bytes'], 'ssn.txt'));
+        body = form;
+      }
+      for (const sanitizeBody of [true, false]) {
+        const seen: [string, unknown][] = [];
+        const wrapped = vibeShield(
+          async (req: Request) => {
+            for (const [key, value] of (await req.formData()) as any) seen.push([key, typeof value === 'string' ? value : await value.text()]);
+            // Uygulama sakladığını JSON olarak geri verir.
+            const rows = seen.filter(([key, value]) => key === 'ssn' && String(value).startsWith('vs2:')).map(([, ssn]) => ({ ssn }));
+            return Response.json({ rows, card: seen.find(([key]) => key === 'card')![1] });
+          },
+          { crypto: CRYPTO, security: { sanitizeBody } }
+        );
+        const response = await wrapped(new Request('http://localhost/api', { method: 'POST', body }));
+        const strings = seen.filter(([key, value]) => key === 'ssn' && value !== 'file bytes');
+        expect(strings).toHaveLength(2);
+        for (const [, value] of strings) {
+          expect(String(value).startsWith('vs2:s:')).toBe(true);
+          expect(value).not.toBe(victim);
+        }
+        expect(seen.find(([key]) => key === 'name')![1]).toBe('Ada');
+        if (kind === 'multipart') expect(seen.some(([key, value]) => key === 'ssn' && value === 'file bytes')).toBe(true);
+        const text = await response.text();
+        expect(text).not.toContain('VICTIM-SSN');
+        expect(JSON.parse(text)).toStrictEqual({ rows: [{ ssn: '123-45-6789' }, { ssn: victim }], card: 'vs2:hello' });
+      }
+    }
   });
 
   it('a ciphertext look-alike sent by the client is stored as text and comes back unchanged', async () => {
@@ -345,14 +425,128 @@ describe('W-11 — response rewriting', () => {
   );
 
   it('a JSON-typed body that is not JSON holds nothing to decrypt and is passed on unchanged', async () => {
-    for (const body of ['', 'not json', '{"ssn":']) {
-      const original = new Response(body, { status: 200, headers: { 'content-type': 'application/json', 'x-a': '1' } });
-      const response = await vibeShield(async () => original, { crypto: CRYPTO })(get());
-      expect(response).toBe(original);
-      expect(await response.text()).toBe(body);
+    for (const body of ['', 'not json', '{"ssn":', '{"ssn":"vs2:', `{"ssn":"${encryptAES('1', SECRET, { context: 'ssn' })}",}`]) {
+      for (const crypto of [CRYPTO, STRICT]) {
+        const original = new Response(body, { status: 203, statusText: 'Custom', headers: { 'content-type': 'application/json', 'x-a': '1' } });
+        const response = await vibeShield(async () => original, { crypto })(get());
+        expect(await response.text()).toBe(body);
+        expect([response.status, response.statusText, response.headers.get('x-a')]).toEqual([203, 'Custom', '1']);
+      }
     }
     const empty = new Response(null, { status: 204, headers: { 'content-type': 'application/json' } });
     expect(await vibeShield(async () => empty, { crypto: CRYPTO })(get())).toBe(empty);
+    const invalidUtf8 = await vibeShield(async () => new Response(new Uint8Array([0x7b, 0xff, 0x7d]), { headers: { 'content-type': 'application/json' } }), { crypto: CRYPTO })(get());
+    expect([...new Uint8Array(await invalidUtf8.arrayBuffer())]).toEqual([0x7b, 0xff, 0x7d]);
+  });
+
+  it('F5: a response without an encrypted value keeps its exact bytes', async () => {
+    const body = '{ "constructor": 1, "prototype": [2], "__proto__": {"a": 1}, "big": 12345678901234567890, "huge": 1e999,\n "z": 1, "a": 2, "ssn": null, "card": "plain", "dup": 1, "dup": 2 }';
+    const headers = { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)), etag: '"v1"' };
+    const response = await vibeShield(async () => new Response(body, { headers }), { crypto: CRYPTO })(get());
+    expect(await response.text()).toBe(body);
+    expect(response.headers.get('content-length')).toBe(String(Buffer.byteLength(body)));
+    expect(response.headers.get('etag')).toBe('"v1"');
+  });
+
+  it('F5: when a value is decrypted, every other key, number and byte of the response is preserved', async () => {
+    const cipher = encryptAES('123-45-6789', SECRET, { context: 'ssn' });
+    const template = (ssn: string) =>
+      `{ "constructor": 1, "prototype": [2], "__proto__": {"a": 1}, "big": 12345678901234567890, "huge": 1e999,\n "z": 1, "ssn": ${ssn}, "a": 2.50, "dup": 1, "dup": 2, "ş": "🔐" }`;
+    const response = await vibeShield(async () => new Response(template(JSON.stringify(cipher)), { headers: { 'content-type': 'application/json', 'content-length': '5' } }), {
+      crypto: CRYPTO,
+    })(get());
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    expect(new TextDecoder().decode(bytes)).toBe(template('"123-45-6789"'));
+    expect(response.headers.get('content-length')).toBe(String(bytes.byteLength));
+  });
+
+  it('F9: a failure while processing the response is a masked 500, never a 400 that blames the client', async () => {
+    const cipher = encryptAES('1', SECRET, { context: 'ssn' });
+    for (const depth of [300, 5000]) {
+      const body = `${'['.repeat(depth)}{"ssn":"${cipher}"}${']'.repeat(depth)}`;
+      const response = await silently(() => vibeShield(async () => new Response(body, { headers: { 'content-type': 'application/json' } }), { crypto: CRYPTO })(get()));
+      expect(response.status).toBe(500);
+      expect((await response.json()).code).toBe('INTERNAL_SERVER_ERROR');
+    }
+  });
+
+  describe('F10 — maxResponseBytes', () => {
+    const cipher = encryptAES('123', SECRET, { context: 'ssn' });
+    const big = JSON.stringify({ ssn: cipher, pad: 'x'.repeat(5000) });
+    const jsonHeaders = { 'content-type': 'application/json' };
+
+    it('a response within the limit is decrypted; the default limit is 10 MiB', async () => {
+      const response = await vibeShield(async () => new Response(big, { headers: jsonHeaders }), { crypto: { ...CRYPTO, maxResponseBytes: big.length } })(get());
+      expect((await response.json()).ssn).toBe('123');
+      const large = JSON.stringify({ ssn: cipher, pad: 'x'.repeat(9 * 1024 * 1024) });
+      const byDefault = await vibeShield(async () => new Response(large, { headers: jsonHeaders }), { crypto: CRYPTO })(get());
+      expect((await byDefault.text()).startsWith('{"ssn":"123"')).toBe(true);
+    });
+
+    it('a declared length above the limit: passed through unread with a warning; strict mode answers 500', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const original = new Response(big, { headers: { ...jsonHeaders, 'content-length': String(big.length) } });
+      const response = await vibeShield(async () => original, { crypto: { ...CRYPTO, maxResponseBytes: 1000 } })(get());
+      expect(response).toBe(original);
+      expect(response.bodyUsed).toBe(false);
+      expect(await response.text()).toBe(big);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).not.toContain(cipher);
+      warn.mockRestore();
+      const strict = await silently(() =>
+        vibeShield(async () => new Response(big, { headers: { ...jsonHeaders, 'content-length': String(big.length) } }), { crypto: { ...STRICT, maxResponseBytes: 1000 } })(get())
+      );
+      expect(strict.status).toBe(500);
+      expect(await strict.text()).not.toContain('vs2:');
+    });
+
+    it('an undeclared body that grows past the limit is passed through byte-for-byte; strict mode answers 500', async () => {
+      const chunks = [big.slice(0, 700), big.slice(700, 1500), big.slice(1500)];
+      const streamed = () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+              controller.close();
+            },
+          }),
+          { status: 201, headers: { ...jsonHeaders, 'x-a': '1' } }
+        );
+      const response = await silently(() => vibeShield(async () => streamed(), { crypto: { ...CRYPTO, maxResponseBytes: 1000 } })(get()));
+      expect([response.status, response.headers.get('x-a')]).toEqual([201, '1']);
+      expect(await response.text()).toBe(big);
+      const strict = await silently(() => vibeShield(async () => streamed(), { crypto: { ...STRICT, maxResponseBytes: 1000 } })(get()));
+      expect(strict.status).toBe(500);
+    });
+
+    it('an endless JSON-typed stream is answered after at most the limit and is not pulled further than the client reads', async () => {
+      let produced = 0;
+      let cancelled = false;
+      const endless = new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              produced++;
+              controller.enqueue(new Uint8Array(1024).fill(0x20));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          },
+          { highWaterMark: 0 }
+        ),
+        { headers: jsonHeaders }
+      );
+      const response = await silently(() => vibeShield(async () => endless, { crypto: { ...CRYPTO, maxResponseBytes: 16 * 1024 } })(get()));
+      expect(response.status).toBe(200);
+      expect(produced).toBeLessThanOrEqual(20);
+      const reader = response.body!.getReader();
+      let received = 0;
+      while (received < 64 * 1024) received += (await reader.read()).value!.byteLength;
+      await reader.cancel();
+      expect(cancelled).toBe(true);
+      expect(produced).toBeLessThanOrEqual(80);
+    });
   });
 
   it('without encryptFields responses are not touched at all', async () => {
