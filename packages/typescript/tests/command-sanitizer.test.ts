@@ -15,6 +15,7 @@ import {
   type CommandPolicyMap
 } from '../src/core/exec/command-sanitizer.js';
 import { safeExec, safeExecWith, VibeShieldExecLimitError, VibeShieldExecStartError } from '../src/core/exec/safe-exec.js';
+import { packageBin } from '../scripts/package-bin.js';
 
 /** True once the process is gone (or only a zombie waiting for its new parent to reap it). */
 function isGone(pid: number): boolean {
@@ -521,7 +522,7 @@ describe('Command Injection Protection', () => {
 
       it.skipIf(process.platform === 'win32')('H1: 200 concurrent calls under a low descriptor limit never crash the process', async () => {
         const script = fileURLToPath(new URL('./fixtures/exec-fd-exhaustion.mts', import.meta.url));
-        const viteNode = fileURLToPath(new URL('../node_modules/vite-node/vite-node.mjs', import.meta.url));
+        const viteNode = packageBin('vite-node');
         const shell = `ulimit -n 80; exec "${process.execPath}" "${viteNode}" "${script}"`;
         const result = spawnSync('/bin/sh', ['-c', shell], { encoding: 'utf8', timeout: 60_000 });
         expect(result.status, result.stderr).toBe(0);
