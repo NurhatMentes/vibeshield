@@ -6,8 +6,12 @@ Every section checks the claim it prints and the script exits non-zero if one do
 Run with: python examples/prompt_shield_usage.py
 """
 import json
+import os
 import re
 import sys
+
+# Lets the example run from a checkout without installing the package.
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from vibeshield import (
     PromptShield,

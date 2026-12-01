@@ -129,6 +129,9 @@ class MiddlewareOptions:
     ):
         if logging is not None and not isinstance(logging, Mapping):
             raise TypeError('logging must be a dict such as {"audit": True, "performance_threshold_ms": 200}')
+        for key in logging or ():
+            if key not in ("audit", "performance_threshold_ms"):
+                raise TypeError(f"unknown logging option: {key}")
         if max_body_bytes is not None and (
             isinstance(max_body_bytes, bool) or not isinstance(max_body_bytes, int) or max_body_bytes <= 0
         ):

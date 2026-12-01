@@ -324,5 +324,4 @@ export interface VibeShieldOptions {
    */
   querySchema?: ValidationSchema;
   logging?: LoggingOptions;
-  budget?: BudgetOptions;
 }

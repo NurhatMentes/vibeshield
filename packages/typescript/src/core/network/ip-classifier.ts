@@ -1,5 +1,6 @@
 /**
- * IP address parsing and classification for the SSRF protector.
+ * IP address parsing and classification: the one place that decides "is this text an IP, and which range is it".
+ * Used by the SSRF protector, the CORS origin parser and the stack-trace sanitizer.
  *
  * Every range is listed here explicitly. Nothing is delegated to a runtime helper, so the verdict
  * for an address is the same in TypeScript and Python and does not change with the runtime version.
@@ -136,6 +137,24 @@ export function formatIpv4(value: number): string {
 }
 
 /**
+ * Parses a canonical dotted quad: four decimal octets, no leading zeros, no other spelling.
+ * CORS origins and the IPv6 tail use this strict form; `parseIpv4` is the WHATWG-style decoder for URLs.
+ */
+export function parseCanonicalIpv4(text: string): number[] | null {
+  if (typeof text !== 'string' || text.length < 7 || text.length > 15) return null;
+  const parts = text.split('.');
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!STRICT_DECIMAL_OCTET.test(part)) return null;
+    const value = Number(part);
+    if (value > 255) return null;
+    octets.push(value);
+  }
+  return octets;
+}
+
+/**
  * Parses an IPv6 address (no brackets, no zone id) into its eight 16-bit groups.
  * Accepts `::` compression and a dotted IPv4 tail; rejects everything else.
  */
@@ -152,11 +171,9 @@ export function parseIpv6(text: string): number[] | null {
     for (let i = 0; i < pieces.length; i++) {
       const piece = pieces[i];
       if (allowIpv4Tail && i === pieces.length - 1 && piece.includes('.')) {
-        const octets = piece.split('.');
-        if (octets.length !== 4 || !octets.every(octet => STRICT_DECIMAL_OCTET.test(octet))) return null;
-        const values = octets.map(Number);
-        if (values.some(octet => octet > 255)) return null;
-        groups.push(values[0] * 256 + values[1], values[2] * 256 + values[3]);
+        const octets = parseCanonicalIpv4(piece);
+        if (octets === null) return null;
+        groups.push(octets[0] * 256 + octets[1], octets[2] * 256 + octets[3]);
       } else {
         if (!HEX_GROUP.test(piece)) return null;
         groups.push(parseInt(piece, 16));

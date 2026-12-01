@@ -28,7 +28,6 @@ from .request_pipeline import (
     AuditLog,
     CacheCapture,
     MiddlewareOptions,
-    RequestRejected,
     body_strategy,
     cache_key_for,
     cached_response_for,
@@ -52,7 +51,6 @@ from .request_pipeline import (
     rejection_for,
     with_content_length,
 )
-from ..core.validation.request_validation import is_json_content_type
 from ..core.sanitization.sanitizer import sanitize
 
 __all__ = [

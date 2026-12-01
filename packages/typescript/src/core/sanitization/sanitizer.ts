@@ -358,8 +358,12 @@ export function sanitizeUrl(urlStr: string, options?: SecurityOptions): string {
       return BLOCKED_URL;
     }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return BLOCKED_URL;
-    // Şema, sunucu ve yol URL ayrıştırıcısının normalleştirdiği haliyle alınır.
-    const normalizedBase = url.href.slice(0, url.href.length - url.search.length - url.hash.length);
+    // Şema, sunucu ve yol URL ayrıştırıcısının normalleştirdiği haliyle alınır. Yolda `?` ve `#`
+    // bulunamaz (kodlanır), bu yüzden ilk `#` / `?` sorgu ve parçanın başlangıcıdır. (Önceki sürüm
+    // `search` / `hash` uzunluklarını çıkarıyordu: boş `#` ile `?x=1#` yolun sonunu yiyordu.)
+    const href = url.href;
+    const withoutHash = href.slice(0, href.indexOf('#') === -1 ? href.length : href.indexOf('#'));
+    const normalizedBase = withoutHash.slice(0, withoutHash.indexOf('?') === -1 ? withoutHash.length : withoutHash.indexOf('?'));
     return joinUrl(normalizedBase, sanitizeQueryString(query, options), sanitizeFragment(fragment, options));
   }
 
