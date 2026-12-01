@@ -36,6 +36,8 @@ dev = [
     "vibeshield-core[fastapi,flask]",
     "pytest>=7.0.0",
     "pytest-asyncio>=0.21.0",
+    "pytest-cov>=4.1",
+    "ruff>=0.5",
     "httpx>=0.24.0",
     "uvicorn>=0.20.0",
     "import-linter>=2.0",
@@ -74,3 +76,36 @@ type = "forbidden"
 source_modules = ["vibeshield.core"]
 forbidden_modules = ["fastapi", "starlette", "flask", "werkzeug"]
 allow_indirect_imports = true
+
+[tool.coverage.run]
+source = ["vibeshield"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+
+[tool.ruff]
+line-length = 140
+target-version = "py310"
+extend-exclude = [".import_linter_cache"]
+
+[tool.ruff.lint]
+# Errors and pyflakes only: the code base keeps its own style, the linter catches real defects (unused or
+# missing names, syntax problems). E731 is allowed because one-line lambdas are used on purpose.
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E731"]
+
+[tool.ruff.lint.per-file-ignores]
+# Fixtures are requested by argument name (the `make` fixture), which pyflakes reads as a redefinition.
+"tests/*" = ["F811", "F841"]
+# Still being changed on the fix-jwt-password branch: drop these entries after it is merged (unused imports).
+"src/vibeshield/core/auth/jwt_security.py" = ["F401"]
+"src/vibeshield/core/auth/password_protector.py" = ["F401"]
+"src/vibeshield/adapters/password_validator.py" = ["F401"]
+"tests/test_jwt_validator.py" = ["F401"]
+"tests/test_password_protector.py" = ["F401"]
+"examples/password_usage.py" = ["F401"]
+# Examples set up `sys.path` before importing the package.
+"examples/*" = ["E402"]
+"scripts/*" = ["E402"]
