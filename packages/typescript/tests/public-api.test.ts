@@ -6,6 +6,7 @@ const EXPECTED_EXPORTS = [
   'COMMON_PASSWORDS',
   'DEFAULT_COMMAND_POLICIES',
   'DEFAULT_SKIP_FIELDS',
+  'STATIC_DETECTOR_RULES',
   'PromptShield',
   'BudgetTracker',
   'VibeShieldAuthorizationError',

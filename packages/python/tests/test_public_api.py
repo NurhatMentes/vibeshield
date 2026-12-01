@@ -37,6 +37,7 @@ EXPECTED_PUBLIC_NAMES = [
     "detect_prompt_injection",
     "detect_prompt_leak",
     "detect_rce_patterns",
+    "STATIC_DETECTOR_RULES",
     "detect_unsafe_deserialization",
     "enforce_cors_policy",
     "enforce_jwt_security",

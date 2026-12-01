@@ -103,10 +103,11 @@ describe('VibeShield Authorization & Access Control Protector', () => {
       expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('critical');
-      expect(result.findings[0].pattern).toBe('Missing Auth in Admin Route');
+      expect(result.findings[0].rule).toBe('auth-admin-route');
+      expect(result.findings[0].pattern).toBe('Admin route without a visible authentication or role check');
     });
 
-    it('14. should not flag Express admin route if check is on previous line', () => {
+    it('14. should not flag Express admin route if the router has a guard before it', () => {
       const code = `
         router.use(requireAuth);
         router.get('/admin/settings', handler);
@@ -115,17 +116,18 @@ describe('VibeShield Authorization & Access Control Protector', () => {
       expect(result.safe).toBe(true);
     });
 
-    it('15. should flag decorator style admin route missing auth', () => {
+    it('15. should flag decorator style admin route missing auth (Python source)', () => {
       const code = `
         @app.route('/admin')
         def admin(): pass
       `;
-      const result = detectMissingAuthMiddleware(code);
+      const result = detectMissingAuthMiddleware(code, { language: 'python' });
       expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
+      expect(result.findings[0].rule).toBe('auth-admin-route');
     });
 
-    it('16. should flag sensitive user endpoint without ownership check as warning', () => {
+    it('16. should flag sensitive user endpoint without any check as warning', () => {
       const code = `
         app.get('/api/users/:userId', (req, res) => {});
       `;
@@ -133,7 +135,7 @@ describe('VibeShield Authorization & Access Control Protector', () => {
       expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('warning');
-      expect(result.findings[0].pattern).toBe('Missing Ownership Check');
+      expect(result.findings[0].rule).toBe('auth-object-route');
     });
 
     it('17. should not flag sensitive user endpoint if ownership check is present', () => {
@@ -144,7 +146,7 @@ describe('VibeShield Authorization & Access Control Protector', () => {
       expect(result.safe).toBe(true);
     });
 
-    it('18. should flag Next.js HTTP method exports without any auth reference in file as high', () => {
+    it('18. should flag Next.js HTTP method exports without a check as high', () => {
       const code = `
         export async function DELETE(req: Request) {
           return new Response("Deleted");
@@ -154,18 +156,22 @@ describe('VibeShield Authorization & Access Control Protector', () => {
       expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('high');
-      expect(result.findings[0].pattern).toBe('Next.js HTTP Handler Missing Auth');
+      expect(result.findings[0].rule).toBe('auth-state-changing-route');
     });
 
-    it('19. should not flag Next.js HTTP method exports if auth reference exists in file', () => {
-      const code = `
+    it('19. an auth import the handler never uses does not hide the finding; a used guard does', () => {
+      const unused = `
         import { requireAuth } from '../middleware/authorization';
         export async function DELETE(req: Request) {
           return new Response("Deleted");
         }
       `;
-      const result = detectMissingAuthMiddleware(code);
-      expect(result.safe).toBe(true);
+      expect(detectMissingAuthMiddleware(unused).findings.map((finding) => finding.rule)).toEqual(['auth-state-changing-route']);
+      const used = `
+        import { requireAuth } from '../middleware/authorization';
+        export const DELETE = requireAuth(async (req: Request) => new Response("Deleted"));
+      `;
+      expect(detectMissingAuthMiddleware(used).safe).toBe(true);
     });
 
     it('20. should sort findings by line number', () => {
@@ -178,6 +184,15 @@ describe('VibeShield Authorization & Access Control Protector', () => {
       expect(result.findings).toHaveLength(2);
       expect(result.findings[0].line).toBe(2);
       expect(result.findings[1].line).toBe(3);
+    });
+
+    it('20b. a guard word in a comment or a string is not a guard (AZ-11)', () => {
+      expect(detectMissingAuthMiddleware("// TODO: add requireAuth here\napp.delete('/admin/users/:id', remove);").safe).toBe(false);
+      expect(detectMissingAuthMiddleware("app.get('/admin', (req, res) => res.send('It Depends'));").safe).toBe(false);
+    });
+
+    it('20c. does not flag a public read route (AZ-11)', () => {
+      expect(detectMissingAuthMiddleware("app.get('/posts/:slug', showPublicPost);").safe).toBe(true);
     });
   });
 
