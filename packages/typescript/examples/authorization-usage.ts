@@ -63,30 +63,36 @@ console.log(`Non-Owner (User 99) accessing resource 100 owned by 42: ${validateR
 console.log(`Admin bypassing resource ownership: ${validateResourceOwnership(nonOwnerId, 100, ownerId, 'admin') ? '✅ Allowed (Bypassed)' : '❌ Denied'}`);
 console.log();
 
-console.log('--- 4. Code Scanning for Missing Auth Middleware ---');
+console.log('--- 4. Code Scanning for Missing Auth Middleware (heuristic) ---');
 const unsafeExpressCode = `
 const express = require('express');
 const router = express.Router();
 
-// Critical: Admin route missing auth checks
+// requireAuth is only mentioned in this comment
 router.get('/admin/dashboard', (req, res) => {
   res.send('Dashboard');
 });
 
-// Warning: User endpoint missing ownership checks
 router.get('/api/users/:id', (req, res) => {
   res.send('User info');
 });
+
+router.delete('/api/orders/:id', requireAuth, removeOrder);
+router.get('/posts/:slug', showPublicPost);
 `;
 
 const scanResult = detectMissingAuthMiddleware(unsafeExpressCode);
-console.log(`Scan Safe: ${scanResult.safe ? '✅ Yes' : '❌ No'}`);
-console.log(`Findings count: ${scanResult.findings.length}`);
+console.log(`Findings: ${scanResult.findings.length} (expected 2: the admin route on line 6 and the user route on line 10)`);
 scanResult.findings.forEach(f => {
-  console.log(`- [Line ${f.line}] [${f.severity.toUpperCase()}] ${f.pattern}`);
-  console.log(`  Code: "${f.originalCode}"`);
+  console.log(`- [Line ${f.line}] [${f.severity.toUpperCase()}] ${f.rule}: ${f.pattern}`);
+  console.log(`  Excerpt: ${f.excerpt}`);
   console.log(`  Suggestion: ${f.suggestion}`);
 });
+const reported = scanResult.findings.map(f => `${f.rule}@${f.line}`);
+if (JSON.stringify(reported) !== JSON.stringify(['auth-admin-route@6', 'auth-object-route@10'])) {
+  throw new Error(`unexpected scan result: ${JSON.stringify(reported)}`);
+}
+console.log('The scanner only sees guards written in the same file; treat its output as review hints.');
 console.log();
 
 console.log('--- 5. Middleware Simulation (Express) ---');

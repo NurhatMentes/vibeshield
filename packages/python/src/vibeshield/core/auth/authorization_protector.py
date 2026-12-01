@@ -126,61 +126,6 @@ def validate_resource_ownership(
         return False
     return str(user_id) == str(resource_owner_id)
 
-def detect_missing_auth_middleware(code: str) -> Dict[str, Any]:
-    findings = []
-    if not code:
-        return {"safe": True, "findings": findings}
 
-    lines = code.split("\n")
-
-    for i, line in enumerate(lines):
-        line_num = i + 1
-
-        # Rule 1: Admin route missing auth check
-        is_admin_route = bool(re.search(r"\.(get|post|put|delete|use|route)\s*\(\s*['\"]/admin", line, re.IGNORECASE)) or \
-                         bool(re.search(r"@app\.(route|get|post|put|delete)\s*\(\s*['\"]/admin", line, re.IGNORECASE))
-        if is_admin_route:
-            has_auth = bool(re.search(r"requireAuth|requireRole|require_auth|require_role|Depends", line, re.IGNORECASE)) or \
-                       (i > 0 and bool(re.search(r"requireAuth|requireRole|require_auth|require_role", lines[i - 1], re.IGNORECASE)))
-            if not has_auth:
-                findings.append({
-                    "line": line_num,
-                    "pattern": "Missing Auth in Admin Route",
-                    "severity": "critical",
-                    "suggestion": "Ensure an authorization middleware or role guard (e.g. require_role(['admin'])) is applied to admin endpoints.",
-                    "original_code": line.strip()
-                })
-
-        # Rule 2: User/IDOR sensitive endpoints missing ownership check
-        is_sensitive_user_route = bool(re.search(r"/api/users/(:\w+|<\w+>|\{\w+\})", line, re.IGNORECASE)) or \
-                                  bool(re.search(r"/posts/(:\w+|<\w+>|\{\w+\})", line, re.IGNORECASE))
-        if is_sensitive_user_route:
-            has_ownership = bool(re.search(r"requireOwnership|require_ownership", line, re.IGNORECASE)) or \
-                            (i > 0 and bool(re.search(r"requireOwnership|require_ownership", lines[i - 1], re.IGNORECASE)))
-            if not has_ownership:
-                findings.append({
-                    "line": line_num,
-                    "pattern": "Missing Ownership Check",
-                    "severity": "warning",
-                    "suggestion": "Ensure resource ownership validation (e.g. require_ownership) is applied to prevent IDOR vulnerabilities.",
-                    "original_code": line.strip()
-                })
-
-        # Rule 3: Flask/FastAPI route handler missing auth checks
-        is_route_handler = bool(re.search(r"@app\.(route|get|post|put|delete)", line, re.IGNORECASE))
-        if is_route_handler:
-            file_has_auth = bool(re.search(r"requireAuth|requireRole|requirePermission|requireOwnership|require_auth|require_role|require_permission|require_ownership|check_permission|validate_resource_ownership", code))
-            if not file_has_auth:
-                findings.append({
-                    "line": line_num,
-                    "pattern": "Route Handler Missing Auth",
-                    "severity": "high",
-                    "suggestion": "Route handlers should enforce authentication/authorization checks.",
-                    "original_code": line.strip()
-                })
-
-    findings.sort(key=lambda x: x["line"])
-    return {
-        "safe": len(findings) == 0,
-        "findings": findings
-    }
+# Statik tarayıcı core/scanners altında; eski içe aktarma yolu çalışmaya devam etsin diye buradan da dışa aktarılır.
+from ..scanners.missing_auth_detector import detect_missing_auth_middleware  # noqa: E402,F401
