@@ -13,7 +13,7 @@ import {
 } from '../src/core/ai/prompt-shield.js';
 import type { CanaryToken, PromptShieldOptions } from '../src/core/ai/prompt-shield.js';
 import { normalizePrompt } from '../src/core/ai/prompt-normalizer.js';
-import { PROMPT_DELIMITER_RULES, PROMPT_LEAK_INDICATORS, PROMPT_SHIELD_RULES, PROMPT_TYPO_WORDS } from '../src/core/ai/prompt-rules.js';
+import { PROMPT_DELIMITER_RULES, PROMPT_LEAK_INDICATORS, PROMPT_GLUED_TAIL_EXCLUDE, PROMPT_SHIELD_RULES, PROMPT_TYPO_KEEP, PROMPT_TYPO_WORDS } from '../src/core/ai/prompt-rules.js';
 import { PROMPT_UNICODE_TABLES } from '../src/core/ai/prompt-unicode-tables.js';
 
 const read = (name: string) => JSON.parse(readFileSync(new URL(`../../../test-vectors/${name}`, import.meta.url), 'utf8'));
@@ -34,6 +34,8 @@ describe('prompt shield: shared vectors (parity with the Python implementation)'
     expect(dump(PROMPT_LEAK_INDICATORS)).toEqual(ruleVectors.leakIndicators);
     expect(dump(PROMPT_DELIMITER_RULES)).toEqual(ruleVectors.delimiters);
     expect(PROMPT_TYPO_WORDS).toEqual(ruleVectors.typoWords);
+    expect([...PROMPT_TYPO_KEEP]).toEqual(ruleVectors.typoKeep);
+    expect([...PROMPT_GLUED_TAIL_EXCLUDE]).toEqual(ruleVectors.gluedTailExclude);
   });
 
   it('D5/D6: embeds exactly the pinned Unicode tables of test-vectors/prompt-shield-unicode.json', () => {
