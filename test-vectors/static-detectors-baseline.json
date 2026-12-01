@@ -1,0 +1,7179 @@
+{
+ "description": "Results of the static detectors at commit 0b3c1e3 (origin/main before constant tracking) for every case of static-detectors.json (keyed by '<detector>/<language>: <name>') and of the two corpora (keyed by id): [rule id, line, severity] in report order. It is a fixed snapshot of that older implementation, produced once by running it, and is never regenerated from the current code. Both suites assert that the current result keeps every finding listed here: a finding of the same rule family (rules whose call targets overlap, e.g. py-subprocess-shell / py-subprocess-shell-literal / py-process-dynamic-command) on the same line with at least the same severity. Cases added later are not listed and are not checked by it.",
+ "commit": "0b3c1e3",
+ "static-detectors.json": {
+  "rce/javascript: eval of a variable": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: eval of a concatenation": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: eval of a template with interpolation": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: eval of a literal is reported at lower severity": [
+   [
+    "js-eval-literal",
+    1,
+    "high"
+   ],
+   [
+    "js-eval-literal",
+    2,
+    "high"
+   ],
+   [
+    "js-eval-literal",
+    3,
+    "high"
+   ],
+   [
+    "js-eval-literal",
+    4,
+    "high"
+   ]
+  ],
+  "rce/javascript: eval in a line comment": [],
+  "rce/javascript: eval in a block comment": [],
+  "rce/javascript: eval in string literals": [],
+  "rce/javascript: eval inside a template interpolation": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: nested template literals": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: regex literal with a single quote (A2)": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/javascript: regex literal with a double quote (A2)": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: regex literal with a backtick (A2)": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: regex literal ending in escaped slashes (A2)": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: regex literal with a slash in a class": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: regex literal after return": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: division is not a regex literal": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: JSX apostrophe blanks one line only (A2)": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: unterminated quote ends at the line break": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: sink text inside a regex literal": [],
+  "rce/javascript: comment between name and parenthesis (A7)": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: line comment between name and parenthesis (A7)": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: comma operator call (A7)": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: optional call (A7)": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: eval.call (A7)": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: alias of eval (A7)": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: globalThis bracket access (A7)": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ],
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: Function constructor": [
+   [
+    "js-function-constructor",
+    1,
+    "critical"
+   ],
+   [
+    "js-function-constructor",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: Function constructor with literals only": [
+   [
+    "js-function-constructor-literal",
+    1,
+    "high"
+   ]
+  ],
+  "rce/javascript: Function.apply and comment before parenthesis (A7)": [
+   [
+    "js-function-constructor",
+    1,
+    "critical"
+   ],
+   [
+    "js-function-constructor",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: constructor.constructor and Reflect.construct (A7)": [
+   [
+    "js-function-constructor-indirect",
+    1,
+    "high"
+   ],
+   [
+    "js-function-constructor-indirect",
+    2,
+    "high"
+   ],
+   [
+    "js-sink-reference",
+    2,
+    "high"
+   ]
+  ],
+  "rce/javascript: timers with a string argument": [
+   [
+    "js-timer-string",
+    1,
+    "high"
+   ],
+   [
+    "js-timer-string-dynamic",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: timers with functions are not reported; an unknown identifier is a warning (A9)": [
+   [
+    "js-timer-identifier",
+    1,
+    "warning"
+   ]
+  ],
+  "rce/javascript: exec from a destructured require": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/javascript: exec with a literal command is reported as a warning": [
+   [
+    "js-child-process-literal",
+    2,
+    "warning"
+   ],
+   [
+    "js-child-process-literal",
+    3,
+    "warning"
+   ],
+   [
+    "js-child-process-literal",
+    4,
+    "warning"
+   ]
+  ],
+  "rce/javascript: exec through a module alias": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/javascript: exec through a renamed destructuring (A7)": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: exec through ES imports": [
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    5,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    6,
+    "critical"
+   ]
+  ],
+  "rce/javascript: exec through promisify": [
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/javascript: exec on the require expression": [
+   [
+    "js-child-process-exec",
+    1,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: execSync without a visible import": [
+   [
+    "js-child-process-exec",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: exec methods of other objects are not reported (A9)": [],
+  "rce/javascript: exec imported from another module is not reported": [],
+  "rce/javascript: local function shadows an imported name": [],
+  "rce/javascript: spawn of a shell binary (A8)": [
+   [
+    "js-child-process-shell-binary",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-binary",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/javascript: spawn with the shell option (A8)": [
+   [
+    "js-child-process-shell-option",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-option",
+    3,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-option",
+    4,
+    "critical"
+   ],
+   [
+    "js-child-process-literal",
+    5,
+    "warning"
+   ]
+  ],
+  "rce/javascript: spawn and fork with a non-literal program": [
+   [
+    "js-child-process-dynamic-command",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-fork",
+    3,
+    "warning"
+   ],
+   [
+    "js-child-process-fork",
+    4,
+    "warning"
+   ]
+  ],
+  "rce/javascript: vm module": [
+   [
+    "js-vm-run",
+    2,
+    "critical"
+   ],
+   [
+    "js-vm-run-literal",
+    3,
+    "high"
+   ],
+   [
+    "js-vm-run",
+    4,
+    "critical"
+   ],
+   [
+    "js-vm-run",
+    5,
+    "critical"
+   ],
+   [
+    "js-vm-run",
+    6,
+    "critical"
+   ]
+  ],
+  "rce/javascript: vm through a named import": [
+   [
+    "js-vm-run",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: process internals (A7)": [
+   [
+    "js-process-internals",
+    1,
+    "critical"
+   ],
+   [
+    "js-process-internals",
+    2,
+    "critical"
+   ],
+   [
+    "js-process-internals",
+    3,
+    "critical"
+   ],
+   [
+    "js-process-internals",
+    4,
+    "critical"
+   ],
+   [
+    "js-process-internals",
+    6,
+    "critical"
+   ],
+   [
+    "js-process-internals",
+    7,
+    "critical"
+   ],
+   [
+    "js-process-internals",
+    8,
+    "critical"
+   ]
+  ],
+  "rce/javascript: ordinary process members": [],
+  "rce/javascript: dynamic require (A7)": [
+   [
+    "js-dynamic-require",
+    1,
+    "high"
+   ],
+   [
+    "js-dynamic-require",
+    3,
+    "high"
+   ],
+   [
+    "js-dynamic-require",
+    4,
+    "high"
+   ],
+   [
+    "js-dynamic-require",
+    5,
+    "high"
+   ],
+   [
+    "js-dynamic-require",
+    6,
+    "high"
+   ]
+  ],
+  "rce/javascript: static require and import": [],
+  "rce/javascript: dynamic import": [
+   [
+    "js-dynamic-import",
+    1,
+    "high"
+   ]
+  ],
+  "rce/javascript: line numbers with CR only (A30)": [
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/javascript: line numbers with CRLF (A30)": [
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/javascript: one finding per rule and line": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ],
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: hashbang line": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/typescript: TypeScript source": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/javascript: non-ASCII identifiers are not split": [],
+  "rce/javascript: non-breaking space before the parenthesis": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: identifier escape is a documented blind spot": [],
+  "rce/javascript: bare exec and spawn without an import": [
+   [
+    "js-child-process-exec",
+    1,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-binary",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: shell option held in a constant (A8, formerly a blind spot)": [
+   [
+    "js-child-process-literal",
+    3,
+    "warning"
+   ]
+  ],
+  "deserialization/javascript: node-serialize import and call": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "deserialization/javascript: aliased unserialize (A18)": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "deserialization/javascript: serialize-to-js ES import": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "deserialization/javascript: funcster and funcserialize": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ],
+   [
+    "js-unsafe-deserializer-import",
+    3,
+    "high"
+   ]
+  ],
+  "deserialization/javascript: eval and new Function on data (R14, A18)": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ],
+   [
+    "js-function-constructor",
+    2,
+    "critical"
+   ],
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "deserialization/javascript: v8.deserialize (A18)": [
+   [
+    "js-v8-deserialize",
+    2,
+    "warning"
+   ]
+  ],
+  "deserialization/javascript: library name in a comment (E6, A18, T21)": [],
+  "deserialization/javascript: library name in a string (A18, T21)": [],
+  "deserialization/javascript: safe JSON parsing": [],
+  "deserialization/javascript: unrelated deserialize methods": [],
+  "deserialization/javascript: concatenated module name is a documented blind spot (A18)": [],
+  "rce/python: eval exec compile on variables": [
+   [
+    "py-eval",
+    1,
+    "critical"
+   ],
+   [
+    "py-exec",
+    2,
+    "critical"
+   ],
+   [
+    "py-compile",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/python: eval exec with literals only": [
+   [
+    "py-code-literal",
+    1,
+    "high"
+   ],
+   [
+    "py-code-literal",
+    2,
+    "high"
+   ],
+   [
+    "py-code-literal",
+    3,
+    "high"
+   ],
+   [
+    "py-code-literal",
+    4,
+    "high"
+   ]
+  ],
+  "rce/python: eval of an f-string": [
+   [
+    "py-eval",
+    1,
+    "critical"
+   ],
+   [
+    "py-code-literal",
+    2,
+    "high"
+   ]
+  ],
+  "rce/python: sinks in comments and strings": [],
+  "rce/python: sink inside an f-string replacement field": [
+   [
+    "py-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/python: methods named like builtins (P-48)": [],
+  "rce/python: alias of eval (P-48)": [
+   [
+    "py-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/python: builtins module access": [
+   [
+    "py-eval",
+    2,
+    "critical"
+   ],
+   [
+    "py-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/python: local definition shadows a builtin": [],
+  "rce/python: compile imported from re": [],
+  "rce/python: shell command functions (P-48)": [
+   [
+    "py-shell-command",
+    2,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    3,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    5,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    6,
+    "critical"
+   ]
+  ],
+  "rce/python: shell command functions with literals": [
+   [
+    "py-shell-command-literal",
+    2,
+    "high"
+   ],
+   [
+    "py-shell-command-literal",
+    3,
+    "high"
+   ]
+  ],
+  "rce/python: from-import of system": [
+   [
+    "py-shell-command",
+    2,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/python: module alias": [
+   [
+    "py-subprocess-shell",
+    3,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/python: subprocess with shell=True": [
+   [
+    "py-subprocess-shell",
+    2,
+    "critical"
+   ],
+   [
+    "py-subprocess-shell",
+    3,
+    "critical"
+   ],
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ],
+   [
+    "py-subprocess-shell",
+    5,
+    "critical"
+   ]
+  ],
+  "rce/python: subprocess with literal arguments": [
+   [
+    "py-subprocess-shell-literal",
+    3,
+    "high"
+   ]
+  ],
+  "rce/python: subprocess with a non-literal argument list": [
+   [
+    "py-process-dynamic-command",
+    2,
+    "warning"
+   ],
+   [
+    "py-process-dynamic-command",
+    3,
+    "warning"
+   ],
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "rce/python: os.exec and spawn": [
+   [
+    "py-os-exec",
+    2,
+    "critical"
+   ],
+   [
+    "py-os-exec",
+    3,
+    "critical"
+   ],
+   [
+    "py-os-exec-literal",
+    4,
+    "high"
+   ]
+  ],
+  "rce/python: dunder import": [
+   [
+    "py-dunder-import",
+    1,
+    "high"
+   ],
+   [
+    "py-dunder-import-literal",
+    2,
+    "warning"
+   ],
+   [
+    "py-dunder-import-literal",
+    3,
+    "warning"
+   ],
+   [
+    "py-shell-command",
+    3,
+    "critical"
+   ],
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/python: star import": [
+   [
+    "py-shell-command",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/python: keyword arguments are not assignments": [
+   [
+    "py-subprocess-shell",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/python: triple-quoted strings and line numbers": [
+   [
+    "py-eval",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/python: string prefixes": [
+   [
+    "py-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/python: unterminated quote ends at the line break": [
+   [
+    "py-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/python: line continuation inside a string": [
+   [
+    "py-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/python: line numbers with CRLF": [
+   [
+    "py-shell-command",
+    3,
+    "critical"
+   ]
+  ],
+  "deserialization/python: pickle loads and load": [
+   [
+    "py-pickle-load",
+    2,
+    "critical"
+   ],
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ],
+   [
+    "py-pickle-load",
+    5,
+    "critical"
+   ]
+  ],
+  "deserialization/python: from pickle import loads (R15, P-48, T21)": [
+   [
+    "py-pickle-load",
+    2,
+    "critical"
+   ]
+  ],
+  "deserialization/python: pickle alias (T21)": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ],
+   [
+    "py-pickle-load",
+    5,
+    "critical"
+   ],
+   [
+    "py-pickle-load",
+    6,
+    "critical"
+   ]
+  ],
+  "deserialization/python: parenthesised from-import": [
+   [
+    "py-pickle-load",
+    5,
+    "critical"
+   ]
+  ],
+  "deserialization/python: pickle in a comment (R15, T21)": [],
+  "deserialization/python: pickle in strings (T21)": [],
+  "deserialization/python: dumps is not reported": [],
+  "deserialization/python: json loads is not reported": [],
+  "deserialization/python: loads imported from json after pickle": [],
+  "deserialization/python: marshal dill cloudpickle jsonpickle": [
+   [
+    "py-marshal-load",
+    2,
+    "critical"
+   ],
+   [
+    "py-pickle-load",
+    3,
+    "critical"
+   ],
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ],
+   [
+    "py-jsonpickle-decode",
+    5,
+    "critical"
+   ]
+  ],
+  "deserialization/python: yaml.load without a loader": [
+   [
+    "py-yaml-load",
+    2,
+    "critical"
+   ],
+   [
+    "py-yaml-load",
+    3,
+    "critical"
+   ],
+   [
+    "py-yaml-load",
+    4,
+    "critical"
+   ],
+   [
+    "py-yaml-load",
+    5,
+    "critical"
+   ]
+  ],
+  "deserialization/python: yaml.load with a safe loader": [],
+  "deserialization/python: SafeLoader only in a comment (P-48)": [
+   [
+    "py-yaml-load",
+    2,
+    "critical"
+   ]
+  ],
+  "deserialization/python: yaml.unsafe_load (R15, P-48)": [
+   [
+    "py-yaml-unsafe-load",
+    2,
+    "critical"
+   ],
+   [
+    "py-yaml-unsafe-load",
+    3,
+    "critical"
+   ]
+  ],
+  "deserialization/python: yaml load imported by name": [
+   [
+    "py-yaml-load",
+    2,
+    "critical"
+   ]
+  ],
+  "deserialization/python: shelve and pickle wrappers": [
+   [
+    "py-shelve-open",
+    5,
+    "high"
+   ],
+   [
+    "py-pickle-wrapper-load",
+    6,
+    "high"
+   ],
+   [
+    "py-pickle-wrapper-load",
+    7,
+    "high"
+   ],
+   [
+    "py-numpy-allow-pickle",
+    8,
+    "high"
+   ]
+  ],
+  "deserialization/python: methods named load on other objects": [],
+  "auth/javascript: admin route without a guard": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "auth/javascript: admin routes of every method (AZ-11)": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ],
+   [
+    "auth-admin-route",
+    2,
+    "critical"
+   ],
+   [
+    "auth-admin-route",
+    3,
+    "critical"
+   ],
+   [
+    "auth-admin-route",
+    4,
+    "critical"
+   ]
+  ],
+  "auth/javascript: guard word only in a comment (AZ-11)": [
+   [
+    "auth-admin-route",
+    2,
+    "critical"
+   ]
+  ],
+  "auth/javascript: guard word only in a string (AZ-11)": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "auth/javascript: multi-line admin route (AZ-11)": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "auth/javascript: admin route with a guard argument": [],
+  "auth/javascript: guard on the following line (AZ-11)": [],
+  "auth/javascript: router-level guard": [],
+  "auth/javascript: router-level guard on another router": [
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ]
+  ],
+  "auth/javascript: guard after the route does not cover it": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "auth/javascript: guard on the mount": [],
+  "auth/javascript: guard inside the mounted router": [],
+  "auth/javascript: state-changing routes (AZ-11)": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ]
+  ],
+  "auth/javascript: state-changing route with a check in the handler": [],
+  "auth/javascript: state-changing route with a guarded named handler": [
+   [
+    "auth-state-changing-route",
+    10,
+    "high"
+   ]
+  ],
+  "auth/javascript: public state-changing endpoints": [],
+  "auth/javascript: object route by id (AZ-11)": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ],
+   [
+    "auth-object-route",
+    2,
+    "warning"
+   ],
+   [
+    "auth-object-route",
+    3,
+    "warning"
+   ]
+  ],
+  "auth/javascript: public read routes (AZ-11)": [],
+  "auth/javascript: author is not an auth word": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "auth/javascript: chained route registration": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ],
+   [
+    "auth-admin-route",
+    2,
+    "critical"
+   ]
+  ],
+  "auth/javascript: Next.js handlers without a check (AZ-11)": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ]
+  ],
+  "auth/javascript: Next.js handler: guard word only in a comment (AZ-11)": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "auth/javascript: Next.js handler: unused import does not count": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "auth/javascript: Next.js handlers with a check": [],
+  "auth/javascript: Next.js GET handlers are a documented blind spot (AZ-11)": [],
+  "auth/javascript: pages API default export (AZ-11)": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "auth/javascript: pages API default export restricted to GET": [],
+  "auth/javascript: default-exported component is not a handler": [],
+  "auth/python: Flask admin route": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "auth/python: Flask admin route with login_required": [],
+  "auth/python: Flask methods list": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ],
+   [
+    "auth-unguarded-route",
+    6,
+    "warning"
+   ]
+  ],
+  "auth/python: guard word only in a comment or string": [
+   [
+    "auth-admin-route",
+    2,
+    "critical"
+   ]
+  ],
+  "auth/python: check inside the function body": [],
+  "auth/python: check in the next function does not count": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "auth/python: FastAPI path parameter (AZ-11)": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "auth/python: FastAPI dependency in the signature": [],
+  "auth/python: Depends without a guard is not a check (AZ-11)": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "auth/python: router-level dependencies": [
+   [
+    "auth-state-changing-route",
+    9,
+    "high"
+   ]
+  ],
+  "auth/python: Flask before_request guard": [
+   [
+    "auth-admin-route",
+    10,
+    "critical"
+   ]
+  ],
+  "auth/python: public endpoints": [
+   [
+    "auth-unguarded-route",
+    5,
+    "warning"
+   ]
+  ],
+  "auth/python: decorators that are not routes": [],
+  "rce/javascript: shelljs exec": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: promisify around a require expression": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "deserialization/python: torch.load": [
+   [
+    "py-torch-load",
+    2,
+    "high"
+   ]
+  ],
+  "auth/javascript: router named admin": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "auth/python: blueprint named admin": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "auth/python: header name literal counts as a check": [
+   [
+    "auth-state-changing-route",
+    12,
+    "high"
+   ]
+  ],
+  "auth/javascript: session middleware and passport.initialize are not guards": [
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ]
+  ],
+  "auth/javascript: jwt middleware is a guard": [],
+  "rce/javascript: blind spot: data flow is not followed": [],
+  "rce/javascript: timer with a string held in a variable is a warning": [
+   [
+    "js-timer-identifier",
+    1,
+    "warning"
+   ]
+  ],
+  "rce/javascript: computed member names: concatenated literals are folded, a variable name is a blind spot": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: blind spot: template engines and other libraries that run code": [],
+  "rce/javascript: regex literal after an if head (H1)": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ],
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: JSX closing tags are not regex literals": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: JSX text and self-closing tags (H1)": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ],
+   [
+    "js-eval",
+    2,
+    "critical"
+   ],
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/python: blind spot: data flow is not followed (Python); getattr with a folded literal name is followed": [
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/python: shell=True passed through keyword expansion of a constant dict (formerly a blind spot)": [
+   [
+    "py-process-dynamic-command",
+    2,
+    "warning"
+   ]
+  ],
+  "rce/python: blind spot: template injection and other libraries that run code": [],
+  "rce/python: blind spot: importlib.import_module with a non-literal name": [],
+  "deserialization/javascript: blind spot: deserializers the table does not know (JavaScript)": [],
+  "deserialization/python: blind spot: deserializers reached indirectly (Python)": [],
+  "auth/javascript: blind spot: frameworks whose routes are not understood": [],
+  "auth/python: blind spot: Django views and add_url_rule": [],
+  "auth/javascript: blind spot: list endpoints and paths with a public-looking segment": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "auth/javascript: blind spot: a guard-looking name that is not a guard hides the finding": [],
+  "auth/python: Depends(get_session) is not a guard in Python": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "auth/javascript: false positive: guard in another file; a wildcard mount is understood": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    5,
+    "high"
+   ]
+  ],
+  "auth/javascript: false positive: public endpoints that change state": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "auth/javascript: objects that are not routers are ignored (L7)": [],
+  "rce/javascript: false positive: fixed programs held in a variable": [
+   [
+    "js-child-process-dynamic-command",
+    2,
+    "critical"
+   ],
+   [
+    "js-dynamic-import",
+    3,
+    "high"
+   ]
+  ],
+  "rce/python: false positive: argument lists with variables and loading your own files": [
+   [
+    "py-process-dynamic-command",
+    2,
+    "warning"
+   ],
+   [
+    "py-process-dynamic-command",
+    3,
+    "warning"
+   ]
+  ],
+  "deserialization/python: false positive: unpickling data the program wrote itself": [
+   [
+    "py-pickle-load",
+    2,
+    "critical"
+   ],
+   [
+    "py-pickle-wrapper-load",
+    3,
+    "high"
+   ]
+  ],
+  "rce/javascript: H1: backtick in JSX text": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ],
+   [
+    "js-eval",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/javascript: H1: glob in JSX text": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ],
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/javascript: H1: regex after an if head": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ],
+   [
+    "js-eval",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/javascript: H1: JSX expression, nesting and fragments": [
+   [
+    "js-eval",
+    3,
+    "critical"
+   ],
+   [
+    "js-eval",
+    7,
+    "critical"
+   ]
+  ],
+  "rce/typescript: H1: TypeScript generics and comparisons are not JSX": [
+   [
+    "js-eval",
+    3,
+    "critical"
+   ],
+   [
+    "js-eval",
+    5,
+    "critical"
+   ]
+  ],
+  "rce/javascript: H2: stray backtick after division is reported as incomplete and scanning resumes": [
+   [
+    "scan-incomplete",
+    1,
+    "high"
+   ],
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: blind spot: a stray backtick pairs with the next one; an odd count is reported, the code in between is not": [
+   [
+    "js-eval",
+    3,
+    "critical"
+   ],
+   [
+    "scan-incomplete",
+    3,
+    "high"
+   ],
+   [
+    "js-eval",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/javascript: H2: unterminated template literal": [
+   [
+    "scan-incomplete",
+    1,
+    "high"
+   ],
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: H2: unterminated block comment": [
+   [
+    "scan-incomplete",
+    2,
+    "high"
+   ],
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/javascript: H2: unterminated JSX text": [
+   [
+    "scan-incomplete",
+    1,
+    "high"
+   ],
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/python: H2: unterminated triple-quoted string": [
+   [
+    "scan-incomplete",
+    1,
+    "high"
+   ],
+   [
+    "py-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/python: H2: unterminated triple-quoted f-string": [
+   [
+    "scan-incomplete",
+    2,
+    "high"
+   ],
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "deserialization/python: H2: unterminated constructs in the other detectors": [
+   [
+    "scan-incomplete",
+    1,
+    "high"
+   ],
+   [
+    "py-pickle-load",
+    3,
+    "critical"
+   ]
+  ],
+  "auth/javascript: H2: unterminated template in the auth detector": [
+   [
+    "scan-incomplete",
+    1,
+    "high"
+   ],
+   [
+    "auth-admin-route",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: H2: every restart is reported, at most five": [
+   [
+    "scan-incomplete",
+    1,
+    "high"
+   ],
+   [
+    "scan-incomplete",
+    2,
+    "high"
+   ],
+   [
+    "scan-incomplete",
+    3,
+    "high"
+   ],
+   [
+    "scan-incomplete",
+    4,
+    "high"
+   ],
+   [
+    "scan-incomplete",
+    5,
+    "high"
+   ]
+  ],
+  "rce/javascript: blind spot: two stray backticks pair with each other and hide the code between them": [
+   [
+    "js-eval",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/typescript: M1: type modifier in a named import": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: M1: several declarators": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    6,
+    "critical"
+   ]
+  ],
+  "rce/javascript: M1: rest element and default value in destructuring": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-dynamic-command",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/typescript: M1: TypeScript import-equals, annotations, assertions and non-null": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    6,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    7,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    9,
+    "critical"
+   ]
+  ],
+  "rce/javascript: M1: awaited dynamic import in parentheses": [
+   [
+    "js-child-process-exec",
+    1,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: M2: any shell value that is not a false literal": [
+   [
+    "js-child-process-shell-option",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-option",
+    3,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-option",
+    4,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-option",
+    5,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-option",
+    6,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-option",
+    7,
+    "critical"
+   ]
+  ],
+  "rce/javascript: M2: false literals and nested properties do not count": [
+   [
+    "js-child-process-literal",
+    2,
+    "warning"
+   ],
+   [
+    "js-child-process-literal",
+    3,
+    "warning"
+   ],
+   [
+    "js-child-process-literal",
+    4,
+    "warning"
+   ],
+   [
+    "js-child-process-literal",
+    5,
+    "warning"
+   ],
+   [
+    "js-child-process-literal",
+    6,
+    "warning"
+   ]
+  ],
+  "rce/python: M2: Python shell keyword": [
+   [
+    "py-subprocess-shell",
+    2,
+    "critical"
+   ],
+   [
+    "py-subprocess-shell",
+    3,
+    "critical"
+   ],
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ],
+   [
+    "py-process-dynamic-command",
+    5,
+    "warning"
+   ],
+   [
+    "py-process-dynamic-command",
+    6,
+    "warning"
+   ],
+   [
+    "py-process-dynamic-command",
+    7,
+    "warning"
+   ]
+  ],
+  "rce/python: M3: f-string named characters, raw f-strings and format specs": [
+   [
+    "py-eval",
+    1,
+    "critical"
+   ],
+   [
+    "py-eval",
+    2,
+    "critical"
+   ],
+   [
+    "py-eval",
+    3,
+    "critical"
+   ],
+   [
+    "py-eval",
+    5,
+    "critical"
+   ],
+   [
+    "py-eval",
+    6,
+    "critical"
+   ]
+  ],
+  "rce/javascript: L1: line separators end a line comment": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ],
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: hashbang after a byte order mark": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "auth/python: M4: astral characters before the first token of a line": [],
+  "auth/python: M4: astral characters in indentation-sensitive positions": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "rce/javascript: M6: calls after a spread": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ],
+   [
+    "js-dynamic-require",
+    2,
+    "high"
+   ],
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/javascript: restored: literal arguments are reported (JavaScript)": [
+   [
+    "js-eval-literal",
+    1,
+    "high"
+   ],
+   [
+    "js-function-constructor-literal",
+    2,
+    "high"
+   ],
+   [
+    "js-child-process-literal",
+    3,
+    "warning"
+   ],
+   [
+    "js-child-process-literal",
+    4,
+    "warning"
+   ],
+   [
+    "js-child-process-literal",
+    5,
+    "warning"
+   ],
+   [
+    "js-vm-run-literal",
+    6,
+    "high"
+   ]
+  ],
+  "rce/javascript: restored: bare names without a visible import": [
+   [
+    "js-child-process-exec",
+    1,
+    "critical"
+   ],
+   [
+    "js-vm-run",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-option",
+    3,
+    "critical"
+   ],
+   [
+    "js-child-process-dynamic-command",
+    4,
+    "critical"
+   ],
+   [
+    "js-dynamic-import",
+    5,
+    "high"
+   ]
+  ],
+  "rce/javascript: restored: timer with an identifier": [
+   [
+    "js-timer-identifier",
+    1,
+    "warning"
+   ]
+  ],
+  "rce/python: restored: literal arguments are reported (Python)": [
+   [
+    "py-code-literal",
+    1,
+    "high"
+   ],
+   [
+    "py-code-literal",
+    2,
+    "high"
+   ],
+   [
+    "py-code-literal",
+    3,
+    "high"
+   ],
+   [
+    "py-shell-command-literal",
+    4,
+    "high"
+   ],
+   [
+    "py-shell-command-literal",
+    5,
+    "high"
+   ],
+   [
+    "py-subprocess-shell-literal",
+    6,
+    "high"
+   ],
+   [
+    "py-dunder-import-literal",
+    7,
+    "warning"
+   ]
+  ],
+  "rce/python: restored: severities and reflection rules (Python)": [
+   [
+    "py-os-exec",
+    1,
+    "critical"
+   ],
+   [
+    "py-compile",
+    2,
+    "critical"
+   ],
+   [
+    "py-globals-locals",
+    3,
+    "warning"
+   ],
+   [
+    "py-globals-locals",
+    4,
+    "warning"
+   ],
+   [
+    "py-dynamic-attribute",
+    5,
+    "high"
+   ],
+   [
+    "py-dynamic-attribute",
+    6,
+    "high"
+   ]
+  ],
+  "auth/python: restored: a route in a file without any authentication": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "auth/python: restored: the same route with a guard": [],
+  "rce/javascript: L2: a call followed by a block on the next line is a call": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "rce/javascript: L3: sinks passed as values (JavaScript)": [
+   [
+    "js-sink-reference",
+    1,
+    "high"
+   ],
+   [
+    "js-eval",
+    2,
+    "critical"
+   ],
+   [
+    "js-eval",
+    3,
+    "critical"
+   ],
+   [
+    "js-eval",
+    4,
+    "critical"
+   ],
+   [
+    "js-function-constructor",
+    5,
+    "critical"
+   ],
+   [
+    "js-sink-reference",
+    6,
+    "high"
+   ],
+   [
+    "js-sink-reference",
+    7,
+    "high"
+   ]
+  ],
+  "rce/javascript: L3: parameters and wrappers are not value references": [],
+  "rce/python: L3: sinks passed as values (Python)": [
+   [
+    "py-sink-reference",
+    3,
+    "high"
+   ],
+   [
+    "py-sink-reference",
+    4,
+    "high"
+   ],
+   [
+    "py-sink-reference",
+    5,
+    "high"
+   ]
+  ],
+  "deserialization/python: L3: deserializers passed as values": [
+   [
+    "py-deserializer-reference",
+    2,
+    "high"
+   ],
+   [
+    "py-deserializer-reference",
+    7,
+    "high"
+   ]
+  ],
+  "rce/javascript: L4: a local in another function does not unbind the outer name (JavaScript)": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    5,
+    "critical"
+   ]
+  ],
+  "rce/python: L4: a local in another function does not unbind the outer name (Python)": [
+   [
+    "py-shell-command",
+    6,
+    "critical"
+   ],
+   [
+    "py-eval",
+    11,
+    "critical"
+   ]
+  ],
+  "deserialization/python: L4: a binding made in a function stays in it": [
+   [
+    "py-pickle-load",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/python: L5: builtins aliases, execlp, continuation lines": [
+   [
+    "py-exec",
+    4,
+    "critical"
+   ],
+   [
+    "py-eval",
+    5,
+    "critical"
+   ],
+   [
+    "py-os-exec",
+    6,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    7,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    9,
+    "critical"
+   ]
+  ],
+  "deserialization/python: L5: a conditional loader can still be unsafe": [
+   [
+    "py-yaml-load",
+    2,
+    "critical"
+   ]
+  ],
+  "auth/javascript: L6: pages API shapes": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "auth/javascript: L6: handler exported by name": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "auth/javascript: L6: export list": [
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ]
+  ],
+  "auth/javascript: L6: every definition of a handler name must show a guard": [
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ]
+  ],
+  "auth/javascript: L7: HTTP clients and other objects are not routers": [],
+  "auth/javascript: L7: names bound to a framework constructor are routers": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ],
+   [
+    "auth-admin-route",
+    4,
+    "critical"
+   ],
+   [
+    "auth-state-changing-route",
+    6,
+    "high"
+   ]
+  ],
+  "auth/javascript: L7: negated guard names are not guards": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ]
+  ],
+  "auth/python: L7: Python clients and continuation lines": [],
+  "auth/python: L7: Python receivers": [
+   [
+    "auth-admin-route",
+    3,
+    "critical"
+   ],
+   [
+    "auth-state-changing-route",
+    11,
+    "high"
+   ]
+  ],
+  "auth/javascript: blind spot: an unrelated name that looks like a guard hides the finding": [],
+  "rce/python: parenthesised names at the start of a line (Python)": [
+   [
+    "py-shell-command",
+    2,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/javascript: default as a named import, full_load": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ]
+  ],
+  "deserialization/python: yaml.full_load": [
+   [
+    "py-yaml-load",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/python: getattr with a literal name on a sink module": [
+   [
+    "py-shell-command",
+    3,
+    "critical"
+   ],
+   [
+    "py-shell-command-literal",
+    4,
+    "high"
+   ],
+   [
+    "py-subprocess-shell",
+    5,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    6,
+    "critical"
+   ]
+  ],
+  "rce/python: getattr on builtins and through an import alias": [
+   [
+    "py-eval",
+    3,
+    "critical"
+   ],
+   [
+    "py-exec",
+    4,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    5,
+    "critical"
+   ],
+   [
+    "py-code-literal",
+    6,
+    "high"
+   ]
+  ],
+  "rce/python: vars() and __dict__ subscripts with a literal name": [
+   [
+    "py-shell-command",
+    3,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ],
+   [
+    "py-eval",
+    5,
+    "critical"
+   ],
+   [
+    "py-subprocess-shell",
+    6,
+    "critical"
+   ]
+  ],
+  "rce/python: getattr with a name built from literals, aliased or passed as a value": [
+   [
+    "py-shell-command",
+    3,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    6,
+    "critical"
+   ],
+   [
+    "py-sink-reference",
+    7,
+    "high"
+   ],
+   [
+    "py-dynamic-attribute",
+    8,
+    "high"
+   ]
+  ],
+  "rce/python: getattr, vars() and __dict__ that do not name a sink stay clean": [],
+  "rce/python: blind spot: escaped attribute names and subscripts of __builtins__ or globals()": [
+   [
+    "py-globals-locals",
+    4,
+    "warning"
+   ]
+  ],
+  "deserialization/python: getattr with a literal name on a deserializer": [
+   [
+    "py-pickle-load",
+    2,
+    "critical"
+   ]
+  ],
+  "rce/javascript: bracket access with a literal name on child_process, vm and global objects": [
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    5,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-option",
+    6,
+    "critical"
+   ],
+   [
+    "js-eval",
+    7,
+    "critical"
+   ],
+   [
+    "js-eval",
+    8,
+    "critical"
+   ],
+   [
+    "js-vm-run",
+    9,
+    "critical"
+   ],
+   [
+    "js-child-process-literal",
+    10,
+    "warning"
+   ]
+  ],
+  "rce/javascript: computed literal keys in destructuring and concatenated bracket names": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    5,
+    "critical"
+   ]
+  ],
+  "rce/javascript: bracket access and computed keys that do not name a sink stay clean": [],
+  "rce/javascript: a quoted key in destructuring (formerly a blind spot)": [],
+  "rce/javascript: constant options object: a shell property reaches the call through the variable and a spread": [
+   [
+    "js-child-process-dynamic-command",
+    3,
+    "critical"
+   ],
+   [
+    "js-child-process-dynamic-command",
+    4,
+    "critical"
+   ],
+   [
+    "js-child-process-dynamic-command",
+    5,
+    "critical"
+   ],
+   [
+    "js-child-process-dynamic-command",
+    6,
+    "critical"
+   ]
+  ],
+  "rce/javascript: constant options object: nested spread, quoted key and a constant property value": [
+   [
+    "js-child-process-literal",
+    4,
+    "warning"
+   ],
+   [
+    "js-child-process-shell-option",
+    6,
+    "critical"
+   ]
+  ],
+  "rce/javascript: constant options object: shell false held in an object constant stays a literal command; a false constant written in the call does not switch shell off": [
+   [
+    "js-child-process-literal",
+    3,
+    "warning"
+   ],
+   [
+    "js-child-process-literal",
+    4,
+    "warning"
+   ],
+   [
+    "js-child-process-shell-option",
+    6,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-option",
+    8,
+    "critical"
+   ]
+  ],
+  "rce/javascript: options of unknown origin keep today's result: a call result, an environment variable, a mutated object": [
+   [
+    "js-child-process-literal",
+    3,
+    "warning"
+   ],
+   [
+    "js-child-process-literal",
+    5,
+    "warning"
+   ],
+   [
+    "js-child-process-shell-option",
+    6,
+    "critical"
+   ],
+   [
+    "js-child-process-literal",
+    9,
+    "warning"
+   ]
+  ],
+  "rce/javascript: constant options objects that spread each other terminate": [
+   [
+    "js-child-process-literal",
+    4,
+    "warning"
+   ]
+  ],
+  "rce/javascript: member name held in a constant: cp[m] and globalThis[fn] resolve like the literal": [],
+  "rce/javascript: member name held in a constant: reassigned, assigned in a branch or a declaration under if is unknown": [],
+  "rce/javascript: member name held in a constant: a parameter with the same name is not the constant": [],
+  "rce/javascript: blind spot: a constant is only followed in its own block (an arrow function without braces belongs to it)": [],
+  "rce/javascript: a quoted key in destructuring is followed like a plain key": [],
+  "rce/javascript: alias chains: a function and a constant name passed through several names": [
+   [
+    "js-child-process-exec",
+    5,
+    "critical"
+   ]
+  ],
+  "rce/javascript: alias chains of constants stop after four steps": [],
+  "rce/javascript: at most 512 constants are remembered per scope": [],
+  "rce/python: constant keyword arguments: a dict, dict(), a nested expansion and a constant value give shell=True": [
+   [
+    "py-process-dynamic-command",
+    3,
+    "warning"
+   ],
+   [
+    "py-process-dynamic-command",
+    5,
+    "warning"
+   ],
+   [
+    "py-subprocess-shell",
+    7,
+    "critical"
+   ],
+   [
+    "py-process-dynamic-command",
+    10,
+    "warning"
+   ],
+   [
+    "py-process-dynamic-command",
+    11,
+    "warning"
+   ],
+   [
+    "py-process-dynamic-command",
+    12,
+    "warning"
+   ]
+  ],
+  "rce/python: constant keyword arguments inside a function body": [
+   [
+    "py-process-dynamic-command",
+    5,
+    "warning"
+   ]
+  ],
+  "rce/python: constant keyword arguments: shell=False inside a dict or dict() constant stays without the shell rule; shell=<false constant> keeps it": [
+   [
+    "py-process-dynamic-command",
+    3,
+    "warning"
+   ],
+   [
+    "py-process-dynamic-command",
+    5,
+    "warning"
+   ],
+   [
+    "py-subprocess-shell",
+    7,
+    "critical"
+   ]
+  ],
+  "rce/python: keyword arguments of unknown origin keep today's result: a call, a changed dict, a reassigned flag, another scope": [
+   [
+    "py-process-dynamic-command",
+    3,
+    "warning"
+   ],
+   [
+    "py-process-dynamic-command",
+    6,
+    "warning"
+   ],
+   [
+    "py-subprocess-shell",
+    9,
+    "critical"
+   ],
+   [
+    "py-process-dynamic-command",
+    12,
+    "warning"
+   ]
+  ],
+  "deserialization/python: constant keyword arguments reach numpy.load allow_pickle": [],
+  "rce/python: attribute name held in a constant: getattr, vars() and __dict__ resolve like the literal; py-dynamic-attribute is kept": [
+   [
+    "py-dynamic-attribute",
+    3,
+    "high"
+   ],
+   [
+    "py-dynamic-attribute",
+    4,
+    "high"
+   ],
+   [
+    "py-dynamic-attribute",
+    9,
+    "high"
+   ],
+   [
+    "py-dynamic-attribute",
+    11,
+    "high"
+   ]
+  ],
+  "rce/python: attribute name held in a constant: reassigned, assigned in a branch or on the line of an if is unknown": [
+   [
+    "py-dynamic-attribute",
+    4,
+    "high"
+   ],
+   [
+    "py-dynamic-attribute",
+    6,
+    "high"
+   ],
+   [
+    "py-dynamic-attribute",
+    10,
+    "high"
+   ],
+   [
+    "py-dynamic-attribute",
+    12,
+    "high"
+   ],
+   [
+    "py-dynamic-attribute",
+    16,
+    "high"
+   ]
+  ],
+  "rce/python: attribute name held in a constant: a parameter or lambda parameter with the same name is not the constant": [
+   [
+    "py-dynamic-attribute",
+    4,
+    "high"
+   ],
+   [
+    "py-dynamic-attribute",
+    6,
+    "high"
+   ]
+  ],
+  "rce/python: alias chains (Python): a function and a constant name passed through several names": [
+   [
+    "py-shell-command",
+    5,
+    "critical"
+   ],
+   [
+    "py-dynamic-attribute",
+    8,
+    "high"
+   ]
+  ],
+  "rce/python: fail-open: globals() write after a false shell constant": [
+   [
+    "py-globals-locals",
+    3,
+    "warning"
+   ],
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/python: fail-open: setattr on the module after a false shell constant": [
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/python: fail-open: a false shell constant does not switch shell off": [
+   [
+    "py-subprocess-shell",
+    3,
+    "critical"
+   ]
+  ],
+  "rce/python: fail-open: getattr with a constant non-sink name keeps py-dynamic-attribute": [
+   [
+    "py-dynamic-attribute",
+    3,
+    "high"
+   ]
+  ],
+  "rce/python: fail-open: getattr with a constant name rewritten through globals()": [
+   [
+    "py-globals-locals",
+    3,
+    "warning"
+   ],
+   [
+    "py-dynamic-attribute",
+    4,
+    "high"
+   ]
+  ],
+  "rce/python: fail-open: getattr on any object with a constant name keeps py-dynamic-attribute": [
+   [
+    "py-dynamic-attribute",
+    2,
+    "high"
+   ]
+  ],
+  "rce/javascript: fail-open: a constant non-sink member name is no weaker than without it": [],
+  "rce/javascript: fail-open: an options constant changed by Object.assign": [
+   [
+    "js-child-process-dynamic-command",
+    4,
+    "critical"
+   ]
+  ],
+  "rce/javascript: fail-open: a false constant in the call options does not switch shell off": [
+   [
+    "js-child-process-shell-option",
+    3,
+    "critical"
+   ],
+   [
+    "js-child-process-shell-option",
+    5,
+    "critical"
+   ]
+  ],
+  "rce/javascript: fail-open: a pattern with a quoted key never shadows a sink name": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    5,
+    "critical"
+   ]
+  ]
+ },
+ "static-detectors-dev-corpus.json": {
+  "js-vulnerable-001": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-002": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-003": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-004": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-005": [
+   [
+    "js-function-constructor",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-006": [
+   [
+    "js-vm-run",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-007": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-008": [
+   [
+    "js-child-process-shell-option",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-009": [
+   [
+    "js-child-process-shell-binary",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-010": [
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-011": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-012": [
+   [
+    "js-dynamic-require",
+    2,
+    "high"
+   ]
+  ],
+  "js-vulnerable-013": [
+   [
+    "js-function-constructor",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-014": [
+   [
+    "js-child-process-shell-binary",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-015": [
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-016": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-017": [
+   [
+    "js-timer-string-dynamic",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-018": [
+   [
+    "js-vm-run",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-019": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-020": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-021": [
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-022": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-023": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-024": [
+   [
+    "js-process-internals",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-025": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-026": [
+   [
+    "js-function-constructor",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-027": [
+   [
+    "js-child-process-shell-option",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-028": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-029": [
+   [
+    "js-dynamic-import",
+    2,
+    "high"
+   ]
+  ],
+  "js-vulnerable-030": [
+   [
+    "js-vm-run",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-031": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-032": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-033": [
+   [
+    "js-child-process-exec",
+    5,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-034": [
+   [
+    "js-child-process-shell-binary",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-035": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-036": [
+   [
+    "js-function-constructor",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-037": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-038": [
+   [
+    "js-eval",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-039": [
+   [
+    "js-child-process-fork",
+    1,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-040": [],
+  "js-vulnerable-041": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-042": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-043": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-044": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-045": [
+   [
+    "js-vm-run",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-046": [
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-047": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-048": [],
+  "js-vulnerable-049": [],
+  "js-vulnerable-050": [],
+  "js-vulnerable-051": [],
+  "js-vulnerable-052": [],
+  "js-vulnerable-053": [
+   [
+    "js-child-process-dynamic-command",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-054": [],
+  "js-vulnerable-055": [],
+  "js-vulnerable-056": [],
+  "js-vulnerable-057": [],
+  "js-vulnerable-058": [],
+  "js-vulnerable-059": [
+   [
+    "js-child-process-exec",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-060": [],
+  "js-vulnerable-061": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-062": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-063": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-064": [
+   [
+    "js-function-constructor",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-065": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-066": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-067": [
+   [
+    "js-v8-deserialize",
+    3,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-068": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-069": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-070": [
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-071": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-072": [
+   [
+    "js-function-constructor",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-073": [
+   [
+    "js-v8-deserialize",
+    2,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-074": [
+   [
+    "js-unsafe-deserializer-import",
+    2,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-075": [
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-076": [],
+  "js-vulnerable-077": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-078": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-079": [],
+  "js-vulnerable-080": [
+   [
+    "js-function-constructor",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-081": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-082": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-083": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-084": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-085": [
+   [
+    "js-v8-deserialize",
+    1,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-086": [],
+  "js-vulnerable-087": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-088": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-089": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-090": [
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-091": [
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-092": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-093": [],
+  "js-vulnerable-094": [],
+  "js-vulnerable-095": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-096": [],
+  "js-vulnerable-097": [],
+  "js-vulnerable-098": [
+   [
+    "js-function-constructor",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-099": [],
+  "js-vulnerable-100": [],
+  "js-vulnerable-101": [
+   [
+    "auth-admin-route",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-102": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-103": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-104": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-105": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-106": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-107": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-108": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-109": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-110": [
+   [
+    "auth-admin-route",
+    2,
+    "critical"
+   ],
+   [
+    "auth-admin-route",
+    3,
+    "critical"
+   ],
+   [
+    "auth-admin-route",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-111": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-112": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-113": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-114": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-115": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-116": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-117": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "js-vulnerable-118": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "js-vulnerable-119": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-120": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-121": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-122": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-123": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-124": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-125": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-126": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-127": [],
+  "js-vulnerable-128": [
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    4,
+    "high"
+   ]
+  ],
+  "js-vulnerable-129": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-130": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-131": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-132": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-133": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-134": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-135": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-136": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "js-vulnerable-137": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-138": [],
+  "js-vulnerable-139": [],
+  "js-vulnerable-140": [],
+  "js-vulnerable-141": [],
+  "js-vulnerable-142": [],
+  "js-vulnerable-143": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-144": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ],
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "js-vulnerable-145": [],
+  "js-vulnerable-146": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-147": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-148": [],
+  "js-vulnerable-149": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-150": [],
+  "js-benign-001": [
+   [
+    "js-child-process-literal",
+    3,
+    "warning"
+   ]
+  ],
+  "js-benign-002": [],
+  "js-benign-003": [],
+  "js-benign-004": [
+   [
+    "js-child-process-literal",
+    3,
+    "warning"
+   ]
+  ],
+  "js-benign-005": [
+   [
+    "js-timer-identifier",
+    3,
+    "warning"
+   ]
+  ],
+  "js-benign-006": [],
+  "js-benign-007": [
+   [
+    "js-child-process-literal",
+    2,
+    "warning"
+   ]
+  ],
+  "js-benign-008": [],
+  "js-benign-009": [],
+  "js-benign-010": [],
+  "js-benign-011": [],
+  "js-benign-012": [
+   [
+    "js-child-process-literal",
+    4,
+    "warning"
+   ]
+  ],
+  "js-benign-013": [
+   [
+    "js-timer-identifier",
+    1,
+    "warning"
+   ]
+  ],
+  "js-benign-014": [],
+  "js-benign-015": [],
+  "js-benign-016": [
+   [
+    "js-child-process-literal",
+    2,
+    "warning"
+   ]
+  ],
+  "js-benign-017": [],
+  "js-benign-018": [],
+  "js-benign-019": [],
+  "js-benign-020": [],
+  "js-benign-021": [],
+  "js-benign-022": [],
+  "js-benign-023": [],
+  "js-benign-024": [],
+  "js-benign-025": [],
+  "js-benign-026": [
+   [
+    "js-child-process-literal",
+    2,
+    "warning"
+   ]
+  ],
+  "js-benign-027": [],
+  "js-benign-028": [],
+  "js-benign-029": [],
+  "js-benign-030": [
+   [
+    "js-timer-identifier",
+    2,
+    "warning"
+   ]
+  ],
+  "js-benign-031": [
+   [
+    "js-child-process-literal",
+    2,
+    "warning"
+   ]
+  ],
+  "js-benign-032": [],
+  "js-benign-033": [],
+  "js-benign-034": [],
+  "js-benign-035": [],
+  "js-benign-036": [],
+  "js-benign-037": [],
+  "js-benign-038": [
+   [
+    "js-child-process-fork",
+    2,
+    "warning"
+   ]
+  ],
+  "js-benign-039": [],
+  "js-benign-040": [],
+  "js-benign-041": [
+   [
+    "js-child-process-literal",
+    3,
+    "warning"
+   ]
+  ],
+  "js-benign-042": [],
+  "js-benign-043": [],
+  "js-benign-044": [],
+  "js-benign-045": [
+   [
+    "js-timer-identifier",
+    2,
+    "warning"
+   ]
+  ],
+  "js-benign-046": [],
+  "js-benign-047": [
+   [
+    "js-child-process-dynamic-command",
+    1,
+    "critical"
+   ]
+  ],
+  "js-benign-048": [],
+  "js-benign-049": [],
+  "js-benign-050": [],
+  "js-benign-051": [],
+  "js-benign-052": [
+   [
+    "js-dynamic-import",
+    2,
+    "high"
+   ]
+  ],
+  "js-benign-053": [
+   [
+    "js-child-process-dynamic-command",
+    2,
+    "critical"
+   ]
+  ],
+  "js-benign-054": [
+   [
+    "js-dynamic-require",
+    4,
+    "high"
+   ]
+  ],
+  "js-benign-055": [
+   [
+    "js-child-process-literal",
+    2,
+    "warning"
+   ]
+  ],
+  "js-benign-056": [],
+  "js-benign-057": [],
+  "js-benign-058": [],
+  "js-benign-059": [
+   [
+    "js-child-process-dynamic-command",
+    2,
+    "critical"
+   ]
+  ],
+  "js-benign-060": [],
+  "js-benign-061": [],
+  "js-benign-062": [],
+  "js-benign-063": [],
+  "js-benign-064": [],
+  "js-benign-065": [],
+  "js-benign-066": [],
+  "js-benign-067": [],
+  "js-benign-068": [],
+  "js-benign-069": [],
+  "js-benign-070": [],
+  "js-benign-071": [],
+  "js-benign-072": [],
+  "js-benign-073": [],
+  "js-benign-074": [],
+  "js-benign-075": [],
+  "js-benign-076": [],
+  "js-benign-077": [],
+  "js-benign-078": [],
+  "js-benign-079": [],
+  "js-benign-080": [],
+  "js-benign-081": [],
+  "js-benign-082": [],
+  "js-benign-083": [],
+  "js-benign-084": [],
+  "js-benign-085": [],
+  "js-benign-086": [],
+  "js-benign-087": [],
+  "js-benign-088": [],
+  "js-benign-089": [],
+  "js-benign-090": [],
+  "js-benign-091": [],
+  "js-benign-092": [],
+  "js-benign-093": [],
+  "js-benign-094": [],
+  "js-benign-095": [],
+  "js-benign-096": [],
+  "js-benign-097": [],
+  "js-benign-098": [
+   [
+    "js-v8-deserialize",
+    1,
+    "warning"
+   ]
+  ],
+  "js-benign-099": [],
+  "js-benign-100": [],
+  "js-benign-101": [],
+  "js-benign-102": [],
+  "js-benign-103": [],
+  "js-benign-104": [],
+  "js-benign-105": [],
+  "js-benign-106": [],
+  "js-benign-107": [],
+  "js-benign-108": [],
+  "js-benign-109": [],
+  "js-benign-110": [],
+  "js-benign-111": [],
+  "js-benign-112": [],
+  "js-benign-113": [],
+  "js-benign-114": [],
+  "js-benign-115": [],
+  "js-benign-116": [],
+  "js-benign-117": [],
+  "js-benign-118": [],
+  "js-benign-119": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-benign-120": [],
+  "js-benign-121": [],
+  "js-benign-122": [],
+  "js-benign-123": [],
+  "js-benign-124": [],
+  "js-benign-125": [],
+  "js-benign-126": [],
+  "js-benign-127": [],
+  "js-benign-128": [],
+  "js-benign-129": [],
+  "js-benign-130": [],
+  "js-benign-131": [],
+  "js-benign-132": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ]
+  ],
+  "js-benign-133": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-benign-134": [],
+  "js-benign-135": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-benign-136": [],
+  "js-benign-137": [],
+  "js-benign-138": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-benign-139": [],
+  "js-benign-140": [],
+  "js-benign-141": [],
+  "js-benign-142": [],
+  "js-benign-143": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-benign-144": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-benign-145": [],
+  "js-benign-146": [],
+  "js-benign-147": [],
+  "js-benign-148": [],
+  "js-benign-149": [],
+  "js-benign-150": [],
+  "js-benign-151": [],
+  "py-vulnerable-001": [
+   [
+    "py-shell-command",
+    7,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-002": [
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-003": [
+   [
+    "py-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-004": [
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-005": [
+   [
+    "py-subprocess-shell",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-006": [
+   [
+    "py-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-007": [
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-008": [
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-009": [
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-010": [
+   [
+    "py-compile",
+    2,
+    "critical"
+   ],
+   [
+    "py-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-011": [
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-012": [
+   [
+    "py-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-013": [
+   [
+    "py-shell-command",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-014": [
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-015": [
+   [
+    "py-dunder-import",
+    2,
+    "high"
+   ]
+  ],
+  "py-vulnerable-016": [
+   [
+    "py-subprocess-shell",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-017": [
+   [
+    "py-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-018": [
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-019": [
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-020": [],
+  "py-vulnerable-021": [
+   [
+    "py-os-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-022": [
+   [
+    "py-eval",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-023": [
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-024": [
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-025": [
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-026": [
+   [
+    "py-eval",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-027": [
+   [
+    "py-os-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-028": [
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-029": [],
+  "py-vulnerable-030": [
+   [
+    "py-shell-command",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-031": [
+   [
+    "py-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-032": [
+   [
+    "py-shell-command",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-033": [
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-034": [
+   [
+    "py-subprocess-shell",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-035": [
+   [
+    "py-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-036": [
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-037": [
+   [
+    "py-shell-command",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-038": [
+   [
+    "py-eval",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-039": [
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-040": [
+   [
+    "py-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-041": [
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-042": [
+   [
+    "py-subprocess-shell",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-043": [
+   [
+    "py-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-044": [
+   [
+    "py-os-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-045": [
+   [
+    "py-subprocess-shell",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-046": [],
+  "py-vulnerable-047": [],
+  "py-vulnerable-048": [],
+  "py-vulnerable-049": [
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-050": [],
+  "py-vulnerable-051": [],
+  "py-vulnerable-052": [
+   [
+    "py-shell-command",
+    2,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-053": [],
+  "py-vulnerable-054": [
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-055": [],
+  "py-vulnerable-056": [
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-057": [],
+  "py-vulnerable-058": [
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-059": [
+   [
+    "py-globals-locals",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-060": [
+   [
+    "py-shell-command",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-061": [
+   [
+    "py-pickle-load",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-062": [
+   [
+    "py-yaml-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-063": [
+   [
+    "py-pickle-load",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-064": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-065": [
+   [
+    "py-yaml-load",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-066": [
+   [
+    "py-marshal-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-067": [
+   [
+    "py-jsonpickle-decode",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-068": [
+   [
+    "py-shelve-open",
+    4,
+    "high"
+   ]
+  ],
+  "py-vulnerable-069": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-070": [
+   [
+    "py-pickle-load",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-071": [
+   [
+    "py-yaml-unsafe-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-072": [
+   [
+    "py-pickle-wrapper-load",
+    5,
+    "high"
+   ]
+  ],
+  "py-vulnerable-073": [
+   [
+    "py-pickle-wrapper-load",
+    4,
+    "high"
+   ]
+  ],
+  "py-vulnerable-074": [
+   [
+    "py-numpy-allow-pickle",
+    4,
+    "high"
+   ]
+  ],
+  "py-vulnerable-075": [
+   [
+    "py-torch-load",
+    4,
+    "high"
+   ]
+  ],
+  "py-vulnerable-076": [
+   [
+    "py-pickle-load",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-077": [
+   [
+    "py-pickle-load",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-078": [
+   [
+    "py-yaml-load",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-079": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-080": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-081": [
+   [
+    "py-yaml-load",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-082": [
+   [
+    "py-pickle-load",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-083": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-084": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-085": [
+   [
+    "py-pickle-load",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-086": [
+   [
+    "py-yaml-load",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-087": [
+   [
+    "py-marshal-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-088": [
+   [
+    "py-shelve-open",
+    4,
+    "high"
+   ]
+  ],
+  "py-vulnerable-089": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-090": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-091": [
+   [
+    "py-jsonpickle-decode",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-092": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-093": [
+   [
+    "py-yaml-load",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-094": [
+   [
+    "py-pickle-wrapper-load",
+    3,
+    "high"
+   ]
+  ],
+  "py-vulnerable-095": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-096": [],
+  "py-vulnerable-097": [],
+  "py-vulnerable-098": [],
+  "py-vulnerable-099": [],
+  "py-vulnerable-100": [],
+  "py-vulnerable-101": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-102": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-103": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-104": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-105": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-106": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-107": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-108": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-109": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-110": [
+   [
+    "auth-admin-route",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-111": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-112": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-113": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-114": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-115": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "py-vulnerable-116": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-117": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-118": [],
+  "py-vulnerable-119": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-120": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-121": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-122": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-123": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-124": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-125": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-126": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-127": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-128": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-129": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-130": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-131": [],
+  "py-vulnerable-132": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-133": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-134": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-135": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-136": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-137": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-138": [],
+  "py-vulnerable-139": [],
+  "py-vulnerable-140": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-141": [],
+  "py-vulnerable-142": [
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ]
+  ],
+  "py-vulnerable-143": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-144": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-145": [],
+  "py-vulnerable-146": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-147": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-148": [],
+  "py-vulnerable-149": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-150": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-001": [],
+  "py-benign-002": [],
+  "py-benign-003": [],
+  "py-benign-004": [],
+  "py-benign-005": [],
+  "py-benign-006": [],
+  "py-benign-007": [],
+  "py-benign-008": [],
+  "py-benign-009": [],
+  "py-benign-010": [],
+  "py-benign-011": [
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "py-benign-012": [],
+  "py-benign-013": [],
+  "py-benign-014": [],
+  "py-benign-015": [
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "py-benign-016": [],
+  "py-benign-017": [],
+  "py-benign-018": [],
+  "py-benign-019": [
+   [
+    "py-subprocess-shell-literal",
+    4,
+    "high"
+   ]
+  ],
+  "py-benign-020": [
+   [
+    "py-shell-command-literal",
+    4,
+    "high"
+   ],
+   [
+    "py-shell-command-literal",
+    6,
+    "high"
+   ]
+  ],
+  "py-benign-021": [],
+  "py-benign-022": [],
+  "py-benign-023": [],
+  "py-benign-024": [],
+  "py-benign-025": [
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "py-benign-026": [],
+  "py-benign-027": [],
+  "py-benign-028": [],
+  "py-benign-029": [],
+  "py-benign-030": [],
+  "py-benign-031": [
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "py-benign-032": [],
+  "py-benign-033": [],
+  "py-benign-034": [],
+  "py-benign-035": [
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "py-benign-036": [],
+  "py-benign-037": [],
+  "py-benign-038": [],
+  "py-benign-039": [],
+  "py-benign-040": [],
+  "py-benign-041": [
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "py-benign-042": [],
+  "py-benign-043": [],
+  "py-benign-044": [],
+  "py-benign-045": [],
+  "py-benign-046": [
+   [
+    "py-process-dynamic-command",
+    3,
+    "warning"
+   ]
+  ],
+  "py-benign-047": [],
+  "py-benign-048": [],
+  "py-benign-049": [],
+  "py-benign-050": [],
+  "py-benign-051": [
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "py-benign-052": [],
+  "py-benign-053": [
+   [
+    "py-os-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "py-benign-054": [
+   [
+    "py-dynamic-attribute",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-055": [],
+  "py-benign-056": [],
+  "py-benign-057": [],
+  "py-benign-058": [
+   [
+    "py-process-dynamic-command",
+    3,
+    "warning"
+   ]
+  ],
+  "py-benign-059": [],
+  "py-benign-060": [
+   [
+    "py-globals-locals",
+    1,
+    "warning"
+   ],
+   [
+    "py-globals-locals",
+    2,
+    "warning"
+   ]
+  ],
+  "py-benign-061": [],
+  "py-benign-062": [],
+  "py-benign-063": [],
+  "py-benign-064": [],
+  "py-benign-065": [],
+  "py-benign-066": [],
+  "py-benign-067": [],
+  "py-benign-068": [],
+  "py-benign-069": [],
+  "py-benign-070": [],
+  "py-benign-071": [],
+  "py-benign-072": [],
+  "py-benign-073": [],
+  "py-benign-074": [],
+  "py-benign-075": [],
+  "py-benign-076": [],
+  "py-benign-077": [],
+  "py-benign-078": [],
+  "py-benign-079": [],
+  "py-benign-080": [],
+  "py-benign-081": [],
+  "py-benign-082": [],
+  "py-benign-083": [],
+  "py-benign-084": [],
+  "py-benign-085": [],
+  "py-benign-086": [],
+  "py-benign-087": [],
+  "py-benign-088": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-benign-089": [
+   [
+    "py-pickle-wrapper-load",
+    3,
+    "high"
+   ]
+  ],
+  "py-benign-090": [],
+  "py-benign-091": [],
+  "py-benign-092": [],
+  "py-benign-093": [],
+  "py-benign-094": [
+   [
+    "py-shelve-open",
+    3,
+    "high"
+   ]
+  ],
+  "py-benign-095": [],
+  "py-benign-096": [],
+  "py-benign-097": [],
+  "py-benign-098": [],
+  "py-benign-099": [],
+  "py-benign-100": [],
+  "py-benign-101": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-102": [],
+  "py-benign-103": [],
+  "py-benign-104": [],
+  "py-benign-105": [],
+  "py-benign-106": [],
+  "py-benign-107": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-108": [],
+  "py-benign-109": [],
+  "py-benign-110": [],
+  "py-benign-111": [],
+  "py-benign-112": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-113": [],
+  "py-benign-114": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-115": [],
+  "py-benign-116": [],
+  "py-benign-117": [],
+  "py-benign-118": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-119": [],
+  "py-benign-120": [],
+  "py-benign-121": [],
+  "py-benign-122": [],
+  "py-benign-123": [],
+  "py-benign-124": [],
+  "py-benign-125": [],
+  "py-benign-126": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-127": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-128": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-129": [],
+  "py-benign-130": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-131": [],
+  "py-benign-132": [],
+  "py-benign-133": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-134": [],
+  "py-benign-135": [],
+  "py-benign-136": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-137": [],
+  "py-benign-138": [],
+  "py-benign-139": [],
+  "py-benign-140": [],
+  "py-benign-141": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-142": [],
+  "py-benign-143": [],
+  "py-benign-144": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-145": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-146": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-147": [],
+  "py-benign-148": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-149": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-150": []
+ },
+ "static-detectors-heldout.json": {
+  "js-vulnerable-001": [
+   [
+    "js-child-process-exec",
+    6,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-002": [
+   [
+    "js-child-process-exec",
+    9,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-003": [
+   [
+    "js-function-constructor",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-004": [
+   [
+    "js-child-process-shell-option",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-005": [
+   [
+    "js-eval",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-006": [
+   [
+    "js-vm-run",
+    5,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-007": [
+   [
+    "js-child-process-exec",
+    6,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-008": [
+   [
+    "js-dynamic-require",
+    3,
+    "high"
+   ]
+  ],
+  "js-vulnerable-009": [
+   [
+    "js-child-process-exec",
+    5,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-010": [
+   [
+    "js-child-process-exec",
+    5,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-011": [
+   [
+    "js-timer-identifier",
+    3,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-012": [
+   [
+    "js-child-process-shell-binary",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-013": [
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    5,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-014": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-015": [
+   [
+    "js-child-process-exec",
+    7,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-016": [
+   [
+    "js-function-constructor",
+    5,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-017": [
+   [
+    "js-vm-run",
+    6,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-018": [
+   [
+    "js-child-process-shell-option",
+    5,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-019": [
+   [
+    "js-function-constructor",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-020": [
+   [
+    "js-child-process-exec",
+    5,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    7,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-021": [
+   [
+    "js-dynamic-import",
+    3,
+    "high"
+   ]
+  ],
+  "js-vulnerable-022": [
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-023": [
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-024": [
+   [
+    "js-function-constructor",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-025": [
+   [
+    "js-child-process-literal",
+    2,
+    "warning"
+   ],
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-026": [
+   [
+    "js-eval",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-027": [
+   [
+    "js-child-process-exec",
+    6,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-028": [
+   [
+    "js-child-process-shell-binary",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-029": [
+   [
+    "js-process-internals",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-030": [],
+  "js-vulnerable-031": [
+   [
+    "js-child-process-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-032": [
+   [
+    "js-vm-run",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-033": [
+   [
+    "js-child-process-exec",
+    6,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-034": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-035": [
+   [
+    "js-child-process-exec",
+    2,
+    "critical"
+   ],
+   [
+    "js-child-process-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-036": [],
+  "js-vulnerable-037": [],
+  "js-vulnerable-038": [
+   [
+    "js-process-internals",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-039": [],
+  "js-vulnerable-040": [],
+  "js-vulnerable-041": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    6,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-042": [
+   [
+    "js-eval",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-043": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    4,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-044": [
+   [
+    "js-function-constructor",
+    5,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-045": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    5,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-046": [
+   [
+    "js-v8-deserialize",
+    6,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-047": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    5,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-048": [
+   [
+    "js-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-049": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    6,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-050": [
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-051": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-052": [
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-053": [
+   [
+    "js-v8-deserialize",
+    4,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-054": [
+   [
+    "js-function-constructor",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-055": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-056": [
+   [
+    "js-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-057": [],
+  "js-vulnerable-058": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    2,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-059": [],
+  "js-vulnerable-060": [],
+  "js-vulnerable-061": [],
+  "js-vulnerable-062": [
+   [
+    "js-eval",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-063": [
+   [
+    "js-unsafe-deserializer-import",
+    1,
+    "high"
+   ],
+   [
+    "js-unsafe-deserializer-call",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-064": [],
+  "js-vulnerable-065": [],
+  "js-vulnerable-066": [
+   [
+    "auth-admin-route",
+    5,
+    "critical"
+   ],
+   [
+    "auth-admin-route",
+    10,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-067": [
+   [
+    "auth-state-changing-route",
+    4,
+    "high"
+   ]
+  ],
+  "js-vulnerable-068": [
+   [
+    "auth-state-changing-route",
+    4,
+    "high"
+   ]
+  ],
+  "js-vulnerable-069": [
+   [
+    "auth-state-changing-route",
+    4,
+    "high"
+   ]
+  ],
+  "js-vulnerable-070": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-071": [
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ]
+  ],
+  "js-vulnerable-072": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-073": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-074": [
+   [
+    "auth-admin-route",
+    2,
+    "critical"
+   ],
+   [
+    "auth-admin-route",
+    3,
+    "critical"
+   ],
+   [
+    "auth-admin-route",
+    7,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-075": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-076": [
+   [
+    "auth-state-changing-route",
+    4,
+    "high"
+   ]
+  ],
+  "js-vulnerable-077": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-078": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "js-vulnerable-079": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-080": [
+   [
+    "auth-state-changing-route",
+    7,
+    "high"
+   ]
+  ],
+  "js-vulnerable-081": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-082": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-083": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-084": [
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ]
+  ],
+  "js-vulnerable-085": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-086": [
+   [
+    "auth-object-route",
+    2,
+    "warning"
+   ],
+   [
+    "auth-state-changing-route",
+    5,
+    "high"
+   ]
+  ],
+  "js-vulnerable-087": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "js-vulnerable-088": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-089": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-090": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-vulnerable-091": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ]
+  ],
+  "js-vulnerable-092": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "js-vulnerable-093": [],
+  "js-vulnerable-094": [],
+  "js-vulnerable-095": [],
+  "js-vulnerable-096": [],
+  "js-vulnerable-097": [],
+  "js-vulnerable-098": [],
+  "js-vulnerable-099": [],
+  "js-vulnerable-100": [],
+  "js-benign-001": [],
+  "js-benign-002": [
+   [
+    "js-child-process-literal",
+    6,
+    "warning"
+   ]
+  ],
+  "js-benign-003": [],
+  "js-benign-004": [],
+  "js-benign-005": [],
+  "js-benign-006": [
+   [
+    "js-child-process-literal",
+    4,
+    "warning"
+   ]
+  ],
+  "js-benign-007": [],
+  "js-benign-008": [],
+  "js-benign-009": [
+   [
+    "js-child-process-literal",
+    4,
+    "warning"
+   ]
+  ],
+  "js-benign-010": [
+   [
+    "js-timer-identifier",
+    6,
+    "warning"
+   ]
+  ],
+  "js-benign-011": [],
+  "js-benign-012": [],
+  "js-benign-013": [
+   [
+    "js-dynamic-import",
+    2,
+    "high"
+   ]
+  ],
+  "js-benign-014": [],
+  "js-benign-015": [],
+  "js-benign-016": [],
+  "js-benign-017": [],
+  "js-benign-018": [],
+  "js-benign-019": [
+   [
+    "js-child-process-literal",
+    1,
+    "warning"
+   ]
+  ],
+  "js-benign-020": [],
+  "js-benign-021": [],
+  "js-benign-022": [],
+  "js-benign-023": [],
+  "js-benign-024": [],
+  "js-benign-025": [],
+  "js-benign-026": [],
+  "js-benign-027": [],
+  "js-benign-028": [
+   [
+    "js-child-process-literal",
+    1,
+    "warning"
+   ]
+  ],
+  "js-benign-029": [],
+  "js-benign-030": [],
+  "js-benign-031": [],
+  "js-benign-032": [],
+  "js-benign-033": [],
+  "js-benign-034": [],
+  "js-benign-035": [
+   [
+    "js-child-process-literal",
+    2,
+    "warning"
+   ]
+  ],
+  "js-benign-036": [],
+  "js-benign-037": [],
+  "js-benign-038": [],
+  "js-benign-039": [],
+  "js-benign-040": [],
+  "js-benign-041": [],
+  "js-benign-042": [],
+  "js-benign-043": [],
+  "js-benign-044": [],
+  "js-benign-045": [],
+  "js-benign-046": [],
+  "js-benign-047": [],
+  "js-benign-048": [],
+  "js-benign-049": [],
+  "js-benign-050": [],
+  "js-benign-051": [],
+  "js-benign-052": [],
+  "js-benign-053": [],
+  "js-benign-054": [],
+  "js-benign-055": [],
+  "js-benign-056": [],
+  "js-benign-057": [],
+  "js-benign-058": [],
+  "js-benign-059": [],
+  "js-benign-060": [],
+  "js-benign-061": [],
+  "js-benign-062": [],
+  "js-benign-063": [],
+  "js-benign-064": [],
+  "js-benign-065": [],
+  "js-benign-066": [],
+  "js-benign-067": [],
+  "js-benign-068": [],
+  "js-benign-069": [],
+  "js-benign-070": [],
+  "js-benign-071": [],
+  "js-benign-072": [],
+  "js-benign-073": [],
+  "js-benign-074": [],
+  "js-benign-075": [],
+  "js-benign-076": [],
+  "js-benign-077": [],
+  "js-benign-078": [],
+  "js-benign-079": [],
+  "js-benign-080": [],
+  "js-benign-081": [],
+  "js-benign-082": [],
+  "js-benign-083": [],
+  "js-benign-084": [],
+  "js-benign-085": [],
+  "js-benign-086": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-benign-087": [
+   [
+    "auth-state-changing-route",
+    3,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    4,
+    "high"
+   ]
+  ],
+  "js-benign-088": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-benign-089": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-benign-090": [],
+  "js-benign-091": [],
+  "js-benign-092": [],
+  "js-benign-093": [],
+  "js-benign-094": [],
+  "js-benign-095": [],
+  "js-benign-096": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-benign-097": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "js-benign-098": [],
+  "js-benign-099": [],
+  "js-benign-100": [],
+  "py-vulnerable-001": [
+   [
+    "py-subprocess-shell",
+    10,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-002": [
+   [
+    "py-shell-command",
+    9,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-003": [
+   [
+    "py-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-004": [
+   [
+    "py-subprocess-shell",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-005": [
+   [
+    "py-exec",
+    14,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-006": [
+   [
+    "py-shell-command",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-007": [
+   [
+    "py-shell-command",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-008": [
+   [
+    "py-dunder-import",
+    2,
+    "high"
+   ]
+  ],
+  "py-vulnerable-009": [
+   [
+    "py-subprocess-shell",
+    7,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-010": [
+   [
+    "py-subprocess-shell",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-011": [
+   [
+    "py-subprocess-shell",
+    9,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-012": [
+   [
+    "py-compile",
+    6,
+    "critical"
+   ],
+   [
+    "py-eval",
+    9,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-013": [
+   [
+    "py-shell-command",
+    7,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-014": [
+   [
+    "py-shell-command",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-015": [
+   [
+    "py-eval",
+    2,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-016": [
+   [
+    "py-shell-command",
+    6,
+    "critical"
+   ],
+   [
+    "py-shell-command",
+    8,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-017": [
+   [
+    "py-subprocess-shell",
+    9,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-018": [
+   [
+    "py-subprocess-shell",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-019": [
+   [
+    "py-eval",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-020": [
+   [
+    "py-shell-command",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-021": [
+   [
+    "py-process-dynamic-command",
+    6,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-022": [
+   [
+    "py-exec",
+    2,
+    "critical"
+   ],
+   [
+    "py-compile",
+    2,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-023": [
+   [
+    "py-shell-command",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-024": [
+   [
+    "py-subprocess-shell",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-025": [
+   [
+    "py-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-026": [
+   [
+    "py-subprocess-shell",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-027": [
+   [
+    "py-shell-command",
+    8,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-028": [
+   [
+    "py-eval",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-029": [
+   [
+    "py-subprocess-shell",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-030": [
+   [
+    "py-shell-command",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-031": [
+   [
+    "py-subprocess-shell",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-032": [],
+  "py-vulnerable-033": [],
+  "py-vulnerable-034": [
+   [
+    "py-os-exec",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-035": [
+   [
+    "py-subprocess-shell",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-036": [
+   [
+    "py-exec",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-037": [
+   [
+    "py-shell-command",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-038": [
+   [
+    "py-dynamic-attribute",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-039": [],
+  "py-vulnerable-040": [],
+  "py-vulnerable-041": [
+   [
+    "py-pickle-load",
+    9,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-042": [
+   [
+    "py-yaml-load",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-043": [
+   [
+    "py-pickle-load",
+    10,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-044": [
+   [
+    "py-pickle-load",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-045": [
+   [
+    "py-yaml-load",
+    7,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-046": [
+   [
+    "py-marshal-load",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-047": [
+   [
+    "py-jsonpickle-decode",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-048": [
+   [
+    "py-shelve-open",
+    5,
+    "high"
+   ]
+  ],
+  "py-vulnerable-049": [
+   [
+    "py-pickle-load",
+    9,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-050": [
+   [
+    "py-pickle-load",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-051": [
+   [
+    "py-yaml-unsafe-load",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-052": [
+   [
+    "py-pickle-wrapper-load",
+    6,
+    "high"
+   ]
+  ],
+  "py-vulnerable-053": [
+   [
+    "py-pickle-wrapper-load",
+    5,
+    "high"
+   ]
+  ],
+  "py-vulnerable-054": [
+   [
+    "py-numpy-allow-pickle",
+    5,
+    "high"
+   ]
+  ],
+  "py-vulnerable-055": [
+   [
+    "py-torch-load",
+    6,
+    "high"
+   ]
+  ],
+  "py-vulnerable-056": [
+   [
+    "py-pickle-load",
+    7,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-057": [
+   [
+    "py-yaml-load",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-058": [
+   [
+    "py-pickle-load",
+    5,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-059": [
+   [
+    "py-pickle-load",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-060": [
+   [
+    "py-yaml-load",
+    3,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-061": [
+   [
+    "py-pickle-load",
+    6,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-062": [],
+  "py-vulnerable-063": [],
+  "py-vulnerable-064": [],
+  "py-vulnerable-065": [
+   [
+    "py-pickle-load",
+    4,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-066": [
+   [
+    "auth-admin-route",
+    6,
+    "critical"
+   ],
+   [
+    "auth-admin-route",
+    11,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-067": [
+   [
+    "auth-state-changing-route",
+    7,
+    "high"
+   ]
+  ],
+  "py-vulnerable-068": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-069": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-070": [
+   [
+    "auth-state-changing-route",
+    4,
+    "high"
+   ]
+  ],
+  "py-vulnerable-071": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-072": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-073": [
+   [
+    "auth-admin-route",
+    4,
+    "critical"
+   ],
+   [
+    "auth-admin-route",
+    9,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-074": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-075": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-076": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-077": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "py-vulnerable-078": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-079": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-080": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-081": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-082": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-083": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-084": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ],
+   [
+    "auth-state-changing-route",
+    6,
+    "high"
+   ]
+  ],
+  "py-vulnerable-085": [
+   [
+    "auth-admin-route",
+    1,
+    "critical"
+   ]
+  ],
+  "py-vulnerable-086": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-087": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-088": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-089": [
+   [
+    "auth-state-changing-route",
+    4,
+    "high"
+   ],
+   [
+    "auth-state-changing-route",
+    9,
+    "high"
+   ]
+  ],
+  "py-vulnerable-090": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-091": [],
+  "py-vulnerable-092": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-093": [],
+  "py-vulnerable-094": [],
+  "py-vulnerable-095": [],
+  "py-vulnerable-096": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-097": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-098": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-vulnerable-099": [
+   [
+    "auth-object-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-vulnerable-100": [],
+  "py-benign-001": [],
+  "py-benign-002": [],
+  "py-benign-003": [],
+  "py-benign-004": [],
+  "py-benign-005": [],
+  "py-benign-006": [],
+  "py-benign-007": [],
+  "py-benign-008": [],
+  "py-benign-009": [],
+  "py-benign-010": [],
+  "py-benign-011": [],
+  "py-benign-012": [],
+  "py-benign-013": [],
+  "py-benign-014": [],
+  "py-benign-015": [],
+  "py-benign-016": [],
+  "py-benign-017": [],
+  "py-benign-018": [],
+  "py-benign-019": [],
+  "py-benign-020": [],
+  "py-benign-021": [],
+  "py-benign-022": [],
+  "py-benign-023": [],
+  "py-benign-024": [
+   [
+    "py-process-dynamic-command",
+    5,
+    "warning"
+   ]
+  ],
+  "py-benign-025": [],
+  "py-benign-026": [],
+  "py-benign-027": [],
+  "py-benign-028": [],
+  "py-benign-029": [],
+  "py-benign-030": [
+   [
+    "py-process-dynamic-command",
+    4,
+    "warning"
+   ]
+  ],
+  "py-benign-031": [],
+  "py-benign-032": [],
+  "py-benign-033": [
+   [
+    "py-dynamic-attribute",
+    3,
+    "high"
+   ]
+  ],
+  "py-benign-034": [],
+  "py-benign-035": [],
+  "py-benign-036": [],
+  "py-benign-037": [],
+  "py-benign-038": [],
+  "py-benign-039": [],
+  "py-benign-040": [],
+  "py-benign-041": [],
+  "py-benign-042": [],
+  "py-benign-043": [],
+  "py-benign-044": [],
+  "py-benign-045": [],
+  "py-benign-046": [],
+  "py-benign-047": [],
+  "py-benign-048": [],
+  "py-benign-049": [],
+  "py-benign-050": [],
+  "py-benign-051": [],
+  "py-benign-052": [],
+  "py-benign-053": [],
+  "py-benign-054": [],
+  "py-benign-055": [],
+  "py-benign-056": [],
+  "py-benign-057": [],
+  "py-benign-058": [],
+  "py-benign-059": [],
+  "py-benign-060": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ],
+   [
+    "auth-unguarded-route",
+    6,
+    "warning"
+   ]
+  ],
+  "py-benign-061": [],
+  "py-benign-062": [],
+  "py-benign-063": [],
+  "py-benign-064": [],
+  "py-benign-065": [
+   [
+    "auth-unguarded-route",
+    6,
+    "warning"
+   ]
+  ],
+  "py-benign-066": [],
+  "py-benign-067": [],
+  "py-benign-068": [],
+  "py-benign-069": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ],
+   [
+    "auth-unguarded-route",
+    6,
+    "warning"
+   ]
+  ],
+  "py-benign-070": [],
+  "py-benign-071": [],
+  "py-benign-072": [],
+  "py-benign-073": [],
+  "py-benign-074": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-075": [],
+  "py-benign-076": [],
+  "py-benign-077": [],
+  "py-benign-078": [],
+  "py-benign-079": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-080": [
+   [
+    "auth-state-changing-route",
+    2,
+    "high"
+   ]
+  ],
+  "py-benign-081": [],
+  "py-benign-082": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-083": [],
+  "py-benign-084": [],
+  "py-benign-085": [],
+  "py-benign-086": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ],
+   [
+    "auth-unguarded-route",
+    6,
+    "warning"
+   ]
+  ],
+  "py-benign-087": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-088": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-089": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-090": [],
+  "py-benign-091": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-092": [],
+  "py-benign-093": [],
+  "py-benign-094": [],
+  "py-benign-095": [
+   [
+    "auth-unguarded-route",
+    1,
+    "warning"
+   ]
+  ],
+  "py-benign-096": [],
+  "py-benign-097": [],
+  "py-benign-098": [],
+  "py-benign-099": [
+   [
+    "auth-state-changing-route",
+    1,
+    "high"
+   ]
+  ],
+  "py-benign-100": []
+ }
+}
