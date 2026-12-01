@@ -391,11 +391,23 @@ def test_json_shaped_body_over_the_limit_gets_413_but_other_bodies_stream(make):
     assert harness.request("POST", content=b"  " + b"x" * 500, headers={"Content-Type": "text/plain"})[0] == 200
 
 
-def test_multipart_starting_with_a_brace_is_never_buffered(make):
-    harness = make(max_body_bytes=16)
+def test_multipart_starting_with_a_brace_is_treated_like_any_other_json_looking_body(make):
+    """
+    F1 (crypto review): a body labelled multipart that starts with `{` used to be forwarded unread, so a
+    JSON body with that label skipped sanitisation and field encryption. It is now peeked like every
+    other type: buffered (and therefore limited), sanitised when it is JSON, replayed untouched when not.
+    """
+    headers = {"Content-Type": "multipart/form-data; boundary=x"}
     body = b'{"$where": 1}' + b"x" * 100
-    status, data = harness.request("POST", content=body, headers={"Content-Type": "multipart/form-data; boundary=x"})
-    assert status == 200 and data["hex"] == body.hex()
+    assert make(max_body_bytes=16).request("POST", content=body, headers=headers)[0] == 413
+    status, data = make().request("POST", content=body, headers=headers)
+    assert status == 200 and data["hex"] == body.hex()  # JSON değil: aynen geçer
+    status, data = make().request("POST", content=b'{"$where": 1, "a": "<b>x</b>"}', headers=headers)
+    assert status == 200 and json.loads(data["body"]) == {"a": "x"}
+    # Gerçek multipart gövdesi (`--sınır`) sınırdan etkilenmez ve okunmaz.
+    real = b"--x\r\n\r\n" + b'{"$where": 1}' * 20 + b"\r\n--x--"
+    status, data = make(max_body_bytes=16).request("POST", content=real, headers=headers)
+    assert status == 200 and data["hex"] == real.hex()
 
 
 @pytest.mark.asyncio
@@ -821,7 +833,7 @@ def test_crypto_fields_drop_prototype_keys_and_bound_the_depth():
     data = {"name": "a", "__proto__": {"admin": True}, "nested": {"constructor": 1, "prototype": 2, "ssn": "1"}}
     result = process_crypto_fields(data, ["ssn"], True, SECRET)
     assert set(result) == {"name", "nested"}
-    assert set(result["nested"]) == {"ssn"} and result["nested"]["ssn"].startswith("gcm:")
+    assert set(result["nested"]) == {"ssn"} and result["nested"]["ssn"].startswith("vs2:")
 
     deep = "x"
     for _ in range(400):
@@ -842,7 +854,7 @@ def test_lone_surrogate_in_an_encrypted_field_is_a_400(make):
     assert harness.calls == 0
 
 
-@pytest.mark.parametrize("secret", ["", None, b"bytes-are-not-supported-by-hkdf-here", 12345, object()])
+@pytest.mark.parametrize("secret", ["", None, b"bytes-shorter-than-32-bytes", "a" * 31, 12345, object()])
 def test_crypto_fields_without_a_usable_secret_fail_at_construction(secret):
     for cls in (VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware):
         with pytest.raises(TypeError, match="crypto_secret"):

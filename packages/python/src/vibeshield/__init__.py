@@ -58,9 +58,23 @@ from .core.ai.prompt_shield import (
     detect_prompt_leak,
     detect_jailbreak,
     generate_canary_token,
+    append_canary,
     PromptShield,
 )
 from .adapters.prompt_shield_middleware import prompt_shield as prompt_shield_middleware
+from .core.crypto.crypto import (
+    VibeShieldCryptoError,
+    decrypt_aes,
+    encrypt_aes,
+    generate_hmac,
+    hash_password,
+    hash_password_async,
+    needs_rehash,
+    process_crypto_fields,
+    verify_hmac,
+    verify_password,
+    verify_password_async,
+)
 
 __all__ = [
     "VibeShieldASGIMiddleware",
@@ -133,6 +147,18 @@ __all__ = [
     "detect_prompt_leak",
     "detect_jailbreak",
     "generate_canary_token",
+    "append_canary",
     "PromptShield",
     "prompt_shield_middleware",
+    "VibeShieldCryptoError",
+    "encrypt_aes",
+    "decrypt_aes",
+    "generate_hmac",
+    "verify_hmac",
+    "hash_password",
+    "hash_password_async",
+    "verify_password",
+    "verify_password_async",
+    "needs_rehash",
+    "process_crypto_fields",
 ]

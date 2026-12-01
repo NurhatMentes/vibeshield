@@ -85,7 +85,7 @@ describe('F2 — field encryption never builds a prototype from input', () => {
           keys: Object.keys(data),
           nestedKeys: Object.keys(data.nested),
           plainPrototype: Object.getPrototypeOf(data) === Object.prototype,
-          encrypted: String(data.nested.ssn).startsWith('gcm:'),
+          encrypted: String(data.nested.ssn).startsWith('vs2:'),
         });
       },
       { crypto: { secretKey: SECRET, encryptFields: ['ssn'] }, security: { sanitizeBody: false } }
@@ -102,11 +102,15 @@ describe('F2 — field encryption never builds a prototype from input', () => {
 
   it('processCryptoFields skips prototype keys in both directions and bounds the depth', () => {
     const input = JSON.parse(body);
-    for (const encrypt of [true, false]) {
-      const out = processCryptoFields(input, ['ssn'], encrypt, SECRET);
-      expect(Object.keys(out)).toEqual(['name', 'nested']);
-      expect(out.admin).toBeUndefined();
-    }
+    const encrypted = processCryptoFields(input, ['ssn'], true, SECRET);
+    expect(Object.keys(encrypted)).toEqual(['name', 'nested']);
+    expect(encrypted.admin).toBeUndefined();
+    // Çözme (yanıt) kipinde hiçbir anahtar atılmaz; anahtarlar veri olarak korunur, prototip değişmez.
+    const decrypted = processCryptoFields(input, ['ssn'], false, SECRET);
+    expect(Object.keys(decrypted)).toEqual(['name', '__proto__', 'nested']);
+    expect(decrypted.admin).toBeUndefined();
+    expect(Object.getPrototypeOf(decrypted)).toBe(Object.prototype);
+    expect(({} as any).admin).toBeUndefined();
     let deep: any = 'x';
     for (let i = 0; i < 400; i++) deep = [deep];
     expect(() => processCryptoFields(deep, ['ssn'], true, SECRET)).toThrow(VibeShieldSanitizationError);
