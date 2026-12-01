@@ -13,7 +13,7 @@ from .core.network.fetch import vibe_fetch, VibeShieldFetchError
 from .core.ai.budget import BudgetTracker, create_budget_tracker, global_budget_tracker, VibeShieldBudgetError
 from .core.errors.stack_sanitizer import sanitize_traceback
 from .core.auth.jwt_validator import validate_jwt_secret
-from .core.auth.jwt_security import enforce_jwt_security
+from .core.auth.jwt_security import enforce_jwt_security, VibeShieldJwtSecurityError
 from .core.network.cors_validator import validate_cors_config
 from .core.network.cors_security import enforce_cors_policy, resolve_cors_headers, VibeShieldCorsError
 from .core.scanners.rce_detector import detect_rce_patterns
@@ -101,6 +101,7 @@ __all__ = [
     "sanitize_traceback",
     "validate_jwt_secret",
     "enforce_jwt_security",
+    "VibeShieldJwtSecurityError",
     "validate_cors_config",
     "enforce_cors_policy",
     "resolve_cors_headers",

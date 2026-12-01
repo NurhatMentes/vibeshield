@@ -278,13 +278,37 @@ Deliberate limits, chosen so that ordinary text stays readable:
 - The result is at most 16 384 characters (cut after redaction); input beyond 262 144 characters is not scanned.
 
 #### 🔐 JWT Security Validator
-Detects weak, hardcoded, or low-entropy JWT secrets with **Shannon entropy analysis**.
+Checks that an HMAC signing secret is long enough for HS256 and not guessable. Secrets produced by a CSPRNG pass
+in every usual encoding (`openssl rand -base64 48`, `openssl rand -hex 32`, base64url, base32, base58, UUIDs, raw
+bytes), also behind a prefix such as `sk_test_` or `jwt-secret-`. The rules are identical in both languages and
+pinned by `test-vectors/jwt-secret.json`.
 
-- ❌ Hardcoded: `"secret"`, `"password"`, `"changeme"`
-- ❌ Short secrets (< 10 chars)
-- ❌ Low entropy (Shannon < 3.5)
-- ❌ Repetitive patterns (`aaaaaa`, `123123`)
-- ❌ Sequential patterns (`abc`, `qwerty`, `123`)
+- ❌ Shorter than 32 bytes (256 bits), longer than 4096 characters, or not a string / byte array (`Buffer`, typed arrays, `DataView`, `ArrayBuffer`; `bytes`, `bytearray`, `memoryview`). A `KeyObject` is refused with a hint to validate the raw secret first
+- ❌ Published values: secrets printed in framework documentation and tutorials (stored as SHA-256 digests, matched case-insensitively), the JWT / SSH / PEM framing, published passphrases and sentences (`correct horse battery staple`, pangrams, quotations, sayings; matched without separators and in leetspeak), digits of π and e, and md5 / sha1 / sha256 / sha512 digests (hex or base64) of common passwords and of the empty string
+- ❌ Hand-written secrets: recognised words (defaults and placeholders such as `secret`, `changeme`, `your-256-bit-secret`; common passwords; everyday English and Turkish words; also in leetspeak) are set aside, and what remains must still be worth 128 bits on its own. `super-secret-jwt-key-change-me-in-production` fails, `sk_test_` + 48 random hex digits passes
+- ❌ Encoded guessable values: base64 or hex of a text that is itself rejected
+- ❌ Regular structure, in the text, in the text without separators and in the bytes a hex / base64 secret encodes: a repeated unit, keyboard walks (also columns and shifted keys), sequences and constant-step runs, interleaved patterns (`a1b2c3…`), doubled characters (`00112233…`). The run lengths that count scale with the alphabet in use, so long all-digit or all-hex random strings are fine
+- ❌ Too little variety (`length × log2(distinct characters)` below 90, or one character making up more than half)
+- ❌ Estimated strength below 128 bits (a warning below 256); `estimatedBits` / `estimated_bits` is `length × log2(character pool)`, an upper bound and not a measure of guessability
+
+```typescript
+import { enforceJwtSecurity, validateJwtSecret } from 'vibeshield-core';
+
+validateJwtSecret(process.env.JWT_SECRET); // { valid, errors, warnings, estimatedBits }
+enforceJwtSecurity(process.env.JWT_SECRET); // throws VibeShieldJwtSecurityError in production
+```
+
+```python
+from vibeshield import enforce_jwt_security, validate_jwt_secret
+
+validate_jwt_secret(os.environ.get("JWT_SECRET"))   # {"valid", "errors", "warnings", "estimated_bits"}
+enforce_jwt_security(os.environ.get("JWT_SECRET"))  # raises VibeShieldJwtSecurityError in production
+```
+
+- `enforceJwtSecurity` / `enforce_jwt_security` **throws in production** and returns `{ allowed: false }` (logging once) in development; override with `throwOnInsecure` / `throw_on_insecure`.
+- The process is non-production only when at least one of `VIBESHIELD_ENV`, `NODE_ENV`, `PYTHON_ENV`, `ENV` is `development`, `dev`, `test` or `local` (case-insensitive) **and** none of them has any other non-empty value. Unset, `staging`, `testing`, or a mix of `dev` and `production` all mean production.
+- The secret is never part of a message, log line or error.
+- **Limits.** This is a heuristic and cannot prove randomness. Of the weak secrets collected for the review in `test-vectors/weak-corpus.json`, the only one still accepted is a random-looking key behind a `django-insecure-` prefix. Still accepted in general: a long sentence or passphrase that is neither in the short list of published phrases nor made of words the embedded lists know (other quotations and lyrics, other languages, names, jargon), text encoded in a way other than hex / base64 (base32, URL-encoding), and a secret copied from a place this library has never seen. Generate secrets; do not invent them.
 
 #### 🌐 CORS Security Validator
 Three standalone functions (CORS is not an option of `vibeShield()` or the Python middlewares):
@@ -721,13 +745,52 @@ const canDelete = checkPermission('moderator', 'posts', 'delete', customMatrix);
 ```
 
 #### 🔒 Weak Password Policy Protector
-Enterprise password validation with **embedded blacklist** of top 200 common passwords.
+Password policy with an embedded list of widely used passwords and the words they are built from (English and
+Turkish: first names, provinces, football clubs, frequent words). The rules are identical in both languages and
+pinned by `test-vectors/password.json`.
 
-- 📊 Shannon entropy calculation
-- 📊 Strength scoring (0-100)
-- 🚫 **Context-aware:** Rejects passwords containing username, email, name, birthdate
-- 🚫 Blocks repetitive & sequential patterns
-- 🚫 Configurable complexity rules
+- 🚫 **Common passwords, however they are dressed up.** A password built on a listed word is rejected with any amount of digits and symbols around it, filler words (`ThePassword123!`, `Password4ever!!`) and a few extra letters (`Summer2025!!x`); also in leetspeak (`P@ssw0rd1234`), reversed (`Drowssap1234!`), spelled out (`P.a.s.s.w.o.r.d.1`), with accents, fullwidth letters or zero-width characters inside, and in Turkish spelling (`İSTANBUL1453!a`, `Beşiktaş1903!`). Four or more different words are a passphrase, not a common password — unless it is a published one: `correct horse battery staple`, pangrams, well-known quotations, song lines and sayings (English and Turkish) are rejected in any spelling, with or without separators
+- 🚫 **A word or a date with decoration.** Below 16 characters, a single word or name (or up to three joined by single separators) with only digits and symbols around it is rejected whether or not it is in the list (`Elizabeth123!`, `John.Smith1!`, `Cumhuriyet1923!`), and so is a date or a pair of years with little else (`01011990Aa!!`, `1990-01-01Aa!`)
+- 🚫 **Repetition, sequences and keyboard walks are errors:** one dominating character, a repeated unit (`Aa1Aa1Aa1Aa1`), a run of 6 or more, such patterns covering 60% of the password, keyboard walks along rows, columns and zig-zags on QWERTY and Turkish Q including shifted keys (`Zaq12wsxCde3`, `!@#$%^&*()Aa1`), and interleaved sequences (`A1s2d3f4g5h6!`). Padding with up to three characters at either end does not rescue such a password. Isolated short runs (`abc`, `aaa`) are warnings
+- 🚫 **Context-aware:** rejects passwords containing the username, the e-mail local part, name tokens or the birth year (tokens of 4 or more characters; accents and Turkish letters folded on both sides; also in leetspeak, reversed or without separators)
+- ✅ **Length beats composition:** from `passphraseMinLength` characters on (default 20) the character-group rule is waived, so `plum tangle vortex harbor` is accepted; all other rules still apply
+- 📊 Strength score (0-100) derived from the estimated bits (`length × log2(character pool)`): at most 35 for a rejected password, at least 40 ("medium") for an accepted one; warnings are reported separately. Shannon entropy is reported in bits per character
+- ⚙️ Options: `minLength` (8-128, default 12), `maxLength` (up to 1024, default 128), `requireComplexity` (3 of 4 character groups, default on), `passphraseMinLength` (default 20). Invalid options throw at setup
+- Length is counted in characters (code points); invisible characters (zero-width, combining marks) do not count. A non-string password is rejected, never thrown on. Characters are classified and folded with tables frozen in the repository, so both languages agree whatever Unicode version their runtime ships
+
+```typescript
+import { validatePassword, validatePasswordMiddleware } from 'vibeshield-core';
+
+validatePassword('Welcome2025!', { username: 'john_doe', email: 'john@example.com' }); // valid: false
+
+// Express (after express.json() / express.urlencoded()) or Next.js route handlers
+app.post('/register', validatePasswordMiddleware(), handler);
+export const POST = validatePasswordMiddleware({ field: 'newPassword', contextFields: ['username', 'email'] })(handler);
+```
+
+```python
+from vibeshield import validate_password, validate_password_policy
+
+@app.post("/register")                      # FastAPI (async or sync) and Flask
+@validate_password_policy(field="password", context_fields=("username", "email", "name"))
+async def register(request: Request): ...
+```
+
+The middleware / decorator:
+
+- reads JSON and URL-encoded **bodies** only. A password sent in the query string is not inspected (and should never be sent there);
+- parses form bodies with `&` as the only separator and answers `400` when a field is repeated;
+- answers `400` for a body that could be read in two ways: a form-typed body that starts with `{` or `[` (it would be validated as a form while a handler reads it as JSON), a JSON-typed body that is not a JSON object. A UTF-8 BOM is removed first;
+- compares the password only with the request's own fields named by `contextFields` / `context_fields`; a client-supplied `context` object is ignored, a context field that is an array, object or boolean is a `400`, and context values are cut to 256 characters;
+- answers `400` for a rejected password or a wrong type.
+
+**Limits.** Of the weak passwords of 12 or more characters collected for the review (`test-vectors/weak-corpus.json`),
+under 1% are still accepted; they are pinned in `test-vectors/password.json` (`weakCorpusAccepted`) and show the classes
+that remain: a phone number with decoration, a Turkish-F keyboard walk, a famous password cut short, a word broken up
+by digits (`July4th1776!`). Also still accepted: a quotation, lyric or saying that is not in the deliberately short list of published phrases, a word of 16 or more characters with decoration that no list knows,
+personal data the caller did not pass as context, and anything from a breach list that follows none of these patterns.
+About 0.05% of random 12-character passwords are rejected because they happen to look like a word with decoration;
+random passwords of 16 or more characters are not affected. Check passwords against a breached-password service as well.
 
 ---
 
