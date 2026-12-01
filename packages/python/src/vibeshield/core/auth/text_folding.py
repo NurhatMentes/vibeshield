@@ -109,6 +109,10 @@ def skeleton_of(code_points: Sequence[int]) -> List[str]:
             continue
         if _in_ranges(_STRIP, cp):
             continue
+        if 0xD800 <= cp <= 0xDFFF:
+            # Eşleşmemiş vekil: JS alt dizgi araması kod birimiyle, Python kod noktasıyla çalışır; ikisi de U+FFFD görür.
+            out.append("\ufffd")
+            continue
         digit = decimal_digit_value(cp)
         if digit >= 0:
             out.append(chr(0x30 + digit))

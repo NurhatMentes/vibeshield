@@ -233,13 +233,13 @@ def cover_with_words(
     chars: Sequence[str],
     plain: WordLookup,
     leet: Optional[WordLookup] = None,
-    leet_allowed: Optional[Callable[[str], bool]] = None,
+    allowed: Optional[Callable[[int, int, str, bool], bool]] = None,
 ) -> WordCover:
     """
     Chooses non-overlapping words that cover as many characters as possible; among equal
     covers the one with more letters wins (``sysadmin`` + ``1234`` rather than ``sys`` + ``admin123``).
-    ``plain`` words are matched as written, ``leet`` words also in leetspeak (``leet_allowed`` is an
-    extra condition on the original spelling of such a match). Linear in the input for fixed word lists.
+    ``plain`` words are matched as written, ``leet`` words also in leetspeak. ``allowed`` is an extra
+    condition on a match: its position, its original spelling and whether leetspeak was undone. Linear in the input for fixed word lists.
     """
     n = len(chars)
     original = "".join(chars)
@@ -268,11 +268,12 @@ def cover_with_words(
             piece = original[i:end]
             word: Optional[str] = None
             if plain_possible and piece in plain.words:
-                word = piece
+                if allowed is None or allowed(i, end, piece, False):
+                    word = piece
             elif leet:
                 for variant in leet_variants:
                     folded = variant[i:end]
-                    if folded != piece and folded in leet.words and (leet_allowed is None or leet_allowed(piece)):
+                    if folded != piece and folded in leet.words and (allowed is None or allowed(i, end, piece, True)):
                         word = folded
                         break
             if word is not None:

@@ -14,6 +14,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { isProductionEnvironment } from '../src/core/errors/environment.js';
 import { DEFAULT_SECRET_WORDS, FILLER_WORDS, validateJwtSecret } from '../src/core/auth/jwt-validator.js';
 import { DICTIONARY_WORDS } from '../src/core/auth/word-dictionary.js';
+import { KNOWN_SECRET_DIGESTS, MATH_CONSTANT_DIGITS } from '../src/core/auth/known-secret-digests.js';
+import * as unicodeTables from '../src/core/auth/unicode-tables.js';
 import {
   COMMON_PASSWORDS,
   generatePasswordPolicyReport,
@@ -382,6 +384,7 @@ const PASSWORD_CASES: PasswordCase[] = [
   { name: 'fields are reported in sorted order', password: 'zeta-Kq7!vTx2-alfa', context: { zeta: 'zeta', '10': 'alfa', alfa: 'alfa' }, accept: false },
   { name: 'very long context value is cut to 256 characters', password: 'Kq7!vTx2-zanzibar', context: { username: `${'q'.repeat(300)} zanzibar` }, accept: true },
   { name: 'only 16 tokens of a context value are compared', password: 'Kq7!vTx2-zanzibar', context: { name: `${'ab cd '.repeat(9)}zanzibar` }, accept: true },
+  { name: 'an unpaired surrogate never matches half of a character', password: 'Kq7!vTx2-\ud83d\ude00\ude00zqw', context: { username: '\ude00\ude00zqw' }, accept: true },
   { name: 'integral float context value', password: 'Zk-90417-xyzK!w', context: { username: 90417 }, accept: false },
 
   // H3: padding or decorating a common word never rescues it.
@@ -509,6 +512,14 @@ const jwtOutput = {
     defaultSecretWordsSha256: sha256OfWords(DEFAULT_SECRET_WORDS),
     fillerWordsSha256: sha256OfWords(FILLER_WORDS),
     dictionaryWordsSha256: sha256OfWords(DICTIONARY_WORDS),
+    knownSecretDigestsSha256: sha256OfWords(KNOWN_SECRET_DIGESTS),
+    mathConstantDigitsSha256: sha256OfWords(MATH_CONSTANT_DIGITS),
+    // Frozen Unicode tables, as one hash per table over its whitespace-separated tokens.
+    unicodeTablesSha256: Object.fromEntries(
+      Object.entries(unicodeTables)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([name, table]) => [name, sha256OfWords((table as string).split(/\s+/).filter(Boolean))]),
+    ),
   },
   weakCorpusAccepted: weakCorpus.jwtSecrets.filter((secret) => validateJwtSecret(secret).valid),
   environment: ENVIRONMENT_CASES.map((env) => ({ env, production: isProductionEnvironment(env) })),

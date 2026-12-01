@@ -13,6 +13,8 @@ import {
   VibeShieldJwtSecurityError,
 } from '../src/core/auth/jwt-security.js';
 import { DICTIONARY_WORDS } from '../src/core/auth/word-dictionary.js';
+import { KNOWN_SECRET_DIGESTS, MATH_CONSTANT_DIGITS } from '../src/core/auth/known-secret-digests.js';
+import * as unicodeTables from '../src/core/auth/unicode-tables.js';
 import { ENVIRONMENT_VARIABLES, isProductionEnvironment } from '../src/core/errors/environment.js';
 
 const VECTORS = JSON.parse(readFileSync(new URL('../../../test-vectors/jwt-secret.json', import.meta.url), 'utf8'));
@@ -73,6 +75,15 @@ describe('JWT Secret Validator', () => {
       expect(sha256OfWords(DEFAULT_SECRET_WORDS)).toBe(VECTORS.wordLists.defaultSecretWordsSha256);
       expect(sha256OfWords(FILLER_WORDS)).toBe(VECTORS.wordLists.fillerWordsSha256);
       expect(sha256OfWords(DICTIONARY_WORDS)).toBe(VECTORS.wordLists.dictionaryWordsSha256);
+      expect(sha256OfWords(KNOWN_SECRET_DIGESTS)).toBe(VECTORS.wordLists.knownSecretDigestsSha256);
+      expect(sha256OfWords(MATH_CONSTANT_DIGITS)).toBe(VECTORS.wordLists.mathConstantDigitsSha256);
+    });
+
+    it('the frozen Unicode tables match the pinned hashes (identical in both languages)', () => {
+      const actual = Object.fromEntries(
+        Object.entries(unicodeTables).map(([name, table]) => [name, sha256OfWords((table as string).split(/\s+/).filter(Boolean))]),
+      );
+      expect(actual).toEqual(VECTORS.wordLists.unicodeTablesSha256);
     });
   });
 
@@ -489,14 +500,14 @@ describe('JWT Security Guard', () => {
     it('should block insecure secrets and return allowed=false', () => {
       const result = enforceJwtSecurity('secret');
       expect(result.allowed).toBe(false);
-      expect(result.trackingId).toMatch(/^VS-JWT-[A-Z0-9]{4}$/);
+      expect(result.trackingId).toMatch(/^VS-JWT-[A-Z2-7]{8}$/);
       expect(result.validation.valid).toBe(false);
     });
 
     it('should allow strong secrets and return allowed=true', () => {
       const result = enforceJwtSecurity(STRONG_SECRET);
       expect(result.allowed).toBe(true);
-      expect(result.trackingId).toMatch(/^VS-JWT-[A-Z0-9]{4}$/);
+      expect(result.trackingId).toMatch(/^VS-JWT-[A-Z2-7]{8}$/);
       expect(errorSpy).not.toHaveBeenCalled();
       expect(warnSpy).not.toHaveBeenCalled();
     });
@@ -539,7 +550,7 @@ describe('JWT Security Guard', () => {
         expect(thrown).toBeInstanceOf(VibeShieldJwtSecurityError);
         const error = thrown as VibeShieldJwtSecurityError;
         expect(error.name).toBe('VibeShieldJwtSecurityError');
-        expect(error.trackingId).toMatch(/^VS-JWT-[A-Z0-9]{4}$/);
+        expect(error.trackingId).toMatch(/^VS-JWT-[A-Z2-7]{8}$/);
         expect(error.errors.length).toBeGreaterThan(0);
         expect(error.message).toContain(error.trackingId);
       },
@@ -572,7 +583,7 @@ describe('JWT Security Guard', () => {
       setEnvironment('production');
       for (let i = 0; i < 2; i++) expect(() => enforceJwtSecurity('secret')).toThrow();
       expect(errorSpy).toHaveBeenCalledTimes(2);
-      expect(String(errorSpy.mock.calls[0][0])).toMatch(/^\[VibeShield\] \[VS-JWT-[A-Z0-9]{4}\] JWT security check FAILED/);
+      expect(String(errorSpy.mock.calls[0][0])).toMatch(/^\[VibeShield\] \[VS-JWT-[A-Z2-7]{8}\] JWT security check FAILED/);
     });
   });
 

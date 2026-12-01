@@ -56,6 +56,9 @@ _MIN_LEET_WORD_LENGTH = 5
 _MIN_STRUCTURE_LENGTH = 8
 _MIN_DECODED_TEXT_LENGTH = 6
 _MIN_WALK_SHARE_LENGTH = 16
+_MIN_ADJACENT_SHARE_LENGTH = 24
+_FREE_CASE_WORD_LENGTH = 8
+_MIN_WORDS_FOR_SHORT_TOKENS = 2
 _MIN_CONSTANT_DIGITS = 16
 _MAX_UUID_CANDIDATES = 8
 _UUID_LENGTH = 36
@@ -152,6 +155,24 @@ def _is_ascii_alphanumeric(cp: int) -> bool:
     return 0x30 <= cp <= 0x39 or 0x61 <= cp <= 0x7A or 0x41 <= cp <= 0x5A
 
 
+def _has_simple_case(code_points: Sequence[int], start: int, end: int) -> bool:
+    """all lower, ALL UPPER or Capitalised: how a person writes a word; random text rarely does."""
+    upper = 0
+    lower = 0
+    first_letter_upper = False
+    for i in range(start, end):
+        is_upper = _is_ascii_upper(code_points[i])
+        if not is_upper and not _is_ascii_lower(code_points[i]):
+            continue
+        if upper + lower == 0:
+            first_letter_upper = is_upper
+        if is_upper:
+            upper += 1
+        else:
+            lower += 1
+    return upper == 0 or lower == 0 or (upper == 1 and first_letter_upper)
+
+
 def _find_word_weakness(code_points: Sequence[int]) -> Tuple[bool, bool]:
     """
     Returns (guessable, uses_default_word): a word was recognised and what is left is worth less
@@ -159,11 +180,22 @@ def _find_word_weakness(code_points: Sequence[int]) -> Tuple[bool, bool]:
     """
     chars = skeleton_of(code_points)
     n = len(chars)
-    covered, words = cover_with_words(chars, _PLAIN_LOOKUP, _LEET_LOOKUP, _has_non_hex_letter)
+    # Katlama uzunluğu değiştirmediyse (olağan durum) özgün yazım konum konum bilinir.
+    same_length = n == len(code_points)
+
+    def allowed(start: int, end: int, original: str, leet: bool) -> bool:
+        return (not leet or _has_non_hex_letter(original)) and (
+            end - start >= _FREE_CASE_WORD_LENGTH or not same_length or _has_simple_case(code_points, start, end)
+        )
+
+    covered, words = cover_with_words(chars, _PLAIN_LOOKUP, _LEET_LOOKUP, allowed)
+    if not words:
+        return False, False
 
     # Kısa kelimeler ("to", "be", "the") yalnızca ayırıcılarla çevrili tam bir parça olduklarında sayılır.
     # Büyük harfle başlayan parçalar ("IsAGoodBoy") da ayrı parça sayılır; bunun için özgün yazım gerekir.
-    same_length = n == len(code_points)
+    # Rastgele metinde de kısa parçalar çıkar; bu yüzden yalnızca en az iki kelime tanındıysa bakılır.
+    short_tokens = len(words) >= _MIN_WORDS_FOR_SHORT_TOKENS
 
     def starts_camel_word(i: int) -> bool:
         return (
@@ -177,14 +209,16 @@ def _find_word_weakness(code_points: Sequence[int]) -> Tuple[bool, bool]:
     for i in range(n + 1):
         alphanumeric = i < n and is_skeleton_alphanumeric(chars[i])
         if token_start >= 0 and (not alphanumeric or starts_camel_word(i)):
-            if i - token_start < _MIN_PLAIN_WORD_LENGTH and "".join(chars[token_start:i]) in _TOKEN_WORDS:
+            if short_tokens and i - token_start < _MIN_PLAIN_WORD_LENGTH and "".join(chars[token_start:i]) in _TOKEN_WORDS:
                 for j in range(token_start, i):
                     covered[j] = True
             token_start = -1
         if alphanumeric and token_start < 0:
             token_start = i
-    if not words:
-        return False, False
+
+    # Kalan kısım özgün yazımıyla ölçülür (büyük/küçük harf ayrımı korunur).
+    def symbol_at(index: int) -> int:
+        return code_points[index] if same_length else ord(chars[index])
 
     # Tanınan bir kelimeye (veya metnin ucuna) değen ayırıcılar da tanınmış sayılır.
     residue: List[int] = []
@@ -192,7 +226,7 @@ def _find_word_weakness(code_points: Sequence[int]) -> Tuple[bool, bool]:
     while i < n:
         if is_skeleton_alphanumeric(chars[i]):
             if not covered[i]:
-                residue.append(ord(chars[i]))
+                residue.append(symbol_at(i))
             i += 1
             continue
         end = i
@@ -200,7 +234,7 @@ def _find_word_weakness(code_points: Sequence[int]) -> Tuple[bool, bool]:
             end += 1
         touches_word = i == 0 or end == n or covered[i - 1] or covered[end]
         if not touches_word:
-            residue.extend(ord(ch) for ch in chars[i:end])
+            residue.extend(symbol_at(j) for j in range(i, end))
         i = end
     return (
         estimate_strength_bits(residue) < _MIN_ERROR_FREE_BITS,
@@ -246,9 +280,11 @@ def _analyse_structure(view: Sequence[int], is_text: bool) -> Tuple[bool, bool]:
     patterned = longest >= long_run or covered_count * 2 >= n
     if not patterned and is_text:
         adjacent, longest_walk, same_row = keyboard_walk_statistics(view)
-        # Uzun bir tuş yürüyüşü, geçişlerin yarısının komşu tuşlara gitmesi ya da tek bir harf sırasına sıkışma (klavye ezmesi).
-        patterned = longest_walk >= (16 if distinct <= 10 else 12) or (
-            n >= _MIN_WALK_SHARE_LENGTH and (adjacent * 2 >= n - 1 or same_row * 10 >= n * 9)
+        # Uzun bir tuş yürüyüşü, geçişlerin üçte ikisinin komşu tuşlara gitmesi ya da tek bir harf sırasına sıkışma (klavye ezmesi).
+        patterned = (
+            longest_walk >= (16 if distinct <= 10 else 12)
+            or (n >= _MIN_ADJACENT_SHARE_LENGTH and adjacent * 3 >= (n - 1) * 2)
+            or (n >= _MIN_WALK_SHARE_LENGTH and same_row * 10 >= n * 9)
         )
     repeated = repeats_short_unit(view)
     if not patterned and not repeated:

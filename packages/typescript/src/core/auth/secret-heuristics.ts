@@ -259,8 +259,8 @@ export interface WordCoverOptions {
   plain: WordLookup;
   /** Words also matched in leetspeak. */
   leet?: WordLookup;
-  /** Extra condition on the original spelling of a leetspeak match. */
-  leetAllowed?: (original: string) => boolean;
+  /** Extra condition on a match: its position, its original spelling and whether leetspeak was undone. */
+  allowed?: (start: number, end: number, original: string, leet: boolean) => boolean;
 }
 
 /**
@@ -300,11 +300,11 @@ export function coverWithWords(chars: ReadonlyArray<string>, options: WordCoverO
       const piece = original.substring(i, end);
       let word: string | undefined;
       if (plainPossible && options.plain.words.has(piece)) {
-        word = piece;
+        if (!options.allowed || options.allowed(i, end, piece, false)) word = piece;
       } else if (options.leet) {
         for (const variant of leetVariants) {
           const folded = variant.substring(i, end);
-          if (folded !== piece && options.leet.words.has(folded) && (!options.leetAllowed || options.leetAllowed(piece))) {
+          if (folded !== piece && options.leet.words.has(folded) && (!options.allowed || options.allowed(i, end, piece, true))) {
             word = folded;
             break;
           }
