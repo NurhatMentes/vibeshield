@@ -498,7 +498,8 @@ class TestSafeExecRealProcesses:
             pids.append(int(pid_file.read_text()))
         for pid in pids:
             wait_until_gone(pid)
-        assert threading.active_count() == threads_before
+        # Sızıntı yok = sayı artmadı (önceki testten kalan iş parçacığı arada bitebilir).
+        assert threading.active_count() <= threads_before
         assert open_fds() <= fds_before
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
@@ -568,7 +569,9 @@ class TestSafeExecRealProcesses:
         assert exc_info.value.code == "resource-exhausted"
         assert time.monotonic() - started < 2.0
         assert len(created) == 1 and created[0].returncode is not None
-        assert threading.active_count() == threads_before
+        # Sızıntı yok = sayı artmadı. Eşitlik aranmaz: önceki testin okuyucu iş parçacığı
+        # ölçümden sonra bitebilir ve sayı düşer (fd ölçümüyle aynı kural).
+        assert threading.active_count() <= threads_before
         assert open_fds() <= fds_before
 
     def test_none_means_the_default_everywhere_l5(self):
