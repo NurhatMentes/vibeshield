@@ -5072,16 +5072,30 @@
    }
   },
   {
-   "name": "blind spot: computed member names",
+   "name": "computed member names: concatenated literals are folded, a variable name is a blind spot",
    "detector": "rce",
    "language": "javascript",
    "code": "globalThis['ev' + 'al'](input);\nwindow[name](arg);",
-   "expect": [],
+   "expect": [
+    [
+     "js-eval",
+     1
+    ]
+   ],
    "result": {
-    "safe": true,
+    "safe": false,
     "heuristic": true,
     "complete": true,
-    "findings": []
+    "findings": [
+     {
+      "rule": "js-eval",
+      "line": 1,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Parse data with JSON.parse or safeJsonParse and map names to functions explicitly.",
+      "excerpt": "globalThis['…' + '…'](input);"
+     }
+    ]
    }
   },
   {
@@ -5215,16 +5229,30 @@
    }
   },
   {
-   "name": "blind spot: data flow is not followed (Python)",
+   "name": "blind spot: data flow is not followed (Python); getattr with a folded literal name is followed",
    "detector": "rce",
    "language": "python",
    "code": "runner = get_runner()\nrunner(user_input)\nop = getattr(os, 'sys' + 'tem')\nop(command)",
-   "expect": [],
+   "expect": [
+    [
+     "py-shell-command",
+     4
+    ]
+   ],
    "result": {
-    "safe": true,
+    "safe": false,
     "heuristic": true,
     "complete": true,
-    "findings": []
+    "findings": [
+     {
+      "rule": "py-shell-command",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
+      "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
+      "excerpt": "op(command)"
+     }
+    ]
    }
   },
   {
@@ -8209,6 +8237,513 @@
       "excerpt": "y.full_load(d)"
      }
     ]
+   }
+  },
+  {
+   "name": "getattr with a literal name on a sink module",
+   "detector": "rce",
+   "language": "python",
+   "code": "import os\nimport subprocess\ngetattr(os, 'system')(cmd)\ngetattr(os, 'system')('ls -la')\ngetattr(subprocess, 'Popen')(cmd, shell=True)\ngetattr(os, 'popen', None)(cmd)",
+   "expect": [
+    [
+     "py-shell-command",
+     3
+    ],
+    [
+     "py-shell-command-literal",
+     4
+    ],
+    [
+     "py-subprocess-shell",
+     5
+    ],
+    [
+     "py-shell-command",
+     6
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-shell-command",
+      "line": 3,
+      "severity": "critical",
+      "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
+      "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
+      "excerpt": "getattr(os, '…')(cmd)"
+     },
+     {
+      "rule": "py-shell-command-literal",
+      "line": 4,
+      "severity": "high",
+      "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a constant command",
+      "suggestion": "Prefer subprocess.run with an argument list and no shell. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "excerpt": "getattr(os, '…')('…')"
+     },
+     {
+      "rule": "py-subprocess-shell",
+      "line": 5,
+      "severity": "critical",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
+      "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
+      "excerpt": "getattr(subprocess, '…')(cmd, shell=True)"
+     },
+     {
+      "rule": "py-shell-command",
+      "line": 6,
+      "severity": "critical",
+      "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
+      "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
+      "excerpt": "getattr(os, '…', None)(cmd)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "getattr on builtins and through an import alias",
+   "detector": "rce",
+   "language": "python",
+   "code": "import builtins\nimport os as o\ngetattr(builtins, 'eval')(x)\ngetattr(__builtins__, 'exec')(x)\ngetattr(o, 'system')(c)\ngetattr(builtins, 'exec')('print(1)')",
+   "expect": [
+    [
+     "py-eval",
+     3
+    ],
+    [
+     "py-exec",
+     4
+    ],
+    [
+     "py-shell-command",
+     5
+    ],
+    [
+     "py-code-literal",
+     6
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-eval",
+      "line": 3,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Use ast.literal_eval for literals or json.loads for data.",
+      "excerpt": "getattr(builtins, '…')(x)"
+     },
+     {
+      "rule": "py-exec",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "exec() with a non-literal argument",
+      "suggestion": "Do not execute text as code. Map names to functions explicitly.",
+      "excerpt": "getattr(__builtins__, '…')(x)"
+     },
+     {
+      "rule": "py-shell-command",
+      "line": 5,
+      "severity": "critical",
+      "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
+      "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
+      "excerpt": "getattr(o, '…')(c)"
+     },
+     {
+      "rule": "py-code-literal",
+      "line": 6,
+      "severity": "high",
+      "pattern": "eval(), exec() or compile() with a constant argument",
+      "suggestion": "Write the code directly instead of evaluating a string. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "excerpt": "getattr(builtins, '…')('…')"
+     }
+    ]
+   }
+  },
+  {
+   "name": "vars() and __dict__ subscripts with a literal name",
+   "detector": "rce",
+   "language": "python",
+   "code": "import os\nimport subprocess\nvars(os)['system'](c)\nos.__dict__['system'](c)\n__builtins__.__dict__['eval'](x)\nvars(subprocess)['Popen'](cmd, shell=True)",
+   "expect": [
+    [
+     "py-shell-command",
+     3
+    ],
+    [
+     "py-shell-command",
+     4
+    ],
+    [
+     "py-eval",
+     5
+    ],
+    [
+     "py-subprocess-shell",
+     6
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-shell-command",
+      "line": 3,
+      "severity": "critical",
+      "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
+      "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
+      "excerpt": "vars(os)['…'](c)"
+     },
+     {
+      "rule": "py-shell-command",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
+      "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
+      "excerpt": "os.__dict__['…'](c)"
+     },
+     {
+      "rule": "py-eval",
+      "line": 5,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Use ast.literal_eval for literals or json.loads for data.",
+      "excerpt": "__builtins__.__dict__['…'](x)"
+     },
+     {
+      "rule": "py-subprocess-shell",
+      "line": 6,
+      "severity": "critical",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
+      "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
+      "excerpt": "vars(subprocess)['…'](cmd, shell=True)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "getattr with a name built from literals, aliased or passed as a value",
+   "detector": "rce",
+   "language": "python",
+   "code": "import os\nimport threading\ngetattr(os, 'sys' + 'tem')(c)\ngetattr(os, 'sys' 'tem')(c)\nrun = getattr(os, 'system')\nrun(c)\nthreading.Thread(target=getattr(os, 'system'), args=(c,))\ngetattr(os, 'sys' + suffix)(c)",
+   "expect": [
+    [
+     "py-shell-command",
+     3
+    ],
+    [
+     "py-shell-command",
+     4
+    ],
+    [
+     "py-shell-command",
+     6
+    ],
+    [
+     "py-sink-reference",
+     7
+    ],
+    [
+     "py-dynamic-attribute",
+     8
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-shell-command",
+      "line": 3,
+      "severity": "critical",
+      "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
+      "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
+      "excerpt": "getattr(os, '…' + '…')(c)"
+     },
+     {
+      "rule": "py-shell-command",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
+      "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
+      "excerpt": "getattr(os, '…' '…')(c)"
+     },
+     {
+      "rule": "py-shell-command",
+      "line": 6,
+      "severity": "critical",
+      "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
+      "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
+      "excerpt": "run(c)"
+     },
+     {
+      "rule": "py-sink-reference",
+      "line": 7,
+      "severity": "high",
+      "pattern": "Code-execution function passed as a value",
+      "suggestion": "The function will be called with whatever the receiver passes to it. Wrap it in a function that fixes or validates the argument.",
+      "excerpt": "threading.Thread(target=getattr(os, '…'), args=(c,))"
+     },
+     {
+      "rule": "py-dynamic-attribute",
+      "line": 8,
+      "severity": "high",
+      "pattern": "getattr() or setattr() with a non-literal attribute name",
+      "suggestion": "Restrict the attribute name with an allow-list before the lookup.",
+      "excerpt": "getattr(os, '…' + suffix)(c)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "getattr, vars() and __dict__ that do not name a sink stay clean",
+   "detector": "rce",
+   "language": "python",
+   "code": "import os\ngetattr(obj, 'name')\ngetattr(settings, 'system')(c)\ngetattr(os, 'path').join(a, b)\ngetattr(os, 'path')\nvars(obj)['system'](c)\nconfig.__dict__['exec'](x)\ngetattr(os, 'getcwd')()",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: escaped attribute names and subscripts of __builtins__ or globals()",
+   "detector": "rce",
+   "language": "python",
+   "code": "import os\ngetattr(os, 'sys\\x74em')(c)\n__builtins__['eval'](x)\nglobals()['eval'](x)",
+   "expect": [
+    [
+     "py-globals-locals",
+     4
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-globals-locals",
+      "line": 4,
+      "severity": "warning",
+      "pattern": "globals() or locals() call",
+      "suggestion": "Do not expose or modify the symbol table with names that come from input.",
+      "excerpt": "globals()['…'](x)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "getattr with a literal name on a deserializer",
+   "detector": "deserialization",
+   "language": "python",
+   "code": "import pickle\ngetattr(pickle, 'loads')(blob)",
+   "expect": [
+    [
+     "py-pickle-load",
+     2
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-pickle-load",
+      "line": 2,
+      "severity": "critical",
+      "pattern": "pickle, cPickle, dill or cloudpickle load/loads/Unpickler",
+      "suggestion": "Unpickling runs code chosen by whoever produced the data. Use JSON for data that crosses a trust boundary.",
+      "excerpt": "getattr(pickle, '…')(blob)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "bracket access with a literal name on child_process, vm and global objects",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const child_process = require('child_process');\nconst cp = require('child_process');\nconst vm = require('vm');\nchild_process['exec'](cmd);\nrequire('child_process')['execSync'](cmd);\ncp[\"spawn\"](c, a, { shell: true });\nglobalThis['eval'](x);\nwindow['eval'](x);\nvm['runInNewContext'](code);\ncp['exec']('ls -la');",
+   "expect": [
+    [
+     "js-child-process-exec",
+     4
+    ],
+    [
+     "js-child-process-exec",
+     5
+    ],
+    [
+     "js-child-process-shell-option",
+     6
+    ],
+    [
+     "js-eval",
+     7
+    ],
+    [
+     "js-eval",
+     8
+    ],
+    [
+     "js-vm-run",
+     9
+    ],
+    [
+     "js-child-process-literal",
+     10
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "js-child-process-exec",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "child_process.exec/execSync or shelljs.exec with a non-literal command",
+      "suggestion": "exec runs its argument through a shell. Use execFile or spawn with an argument array and a fixed program.",
+      "excerpt": "child_process['…'](cmd);"
+     },
+     {
+      "rule": "js-child-process-exec",
+      "line": 5,
+      "severity": "critical",
+      "pattern": "child_process.exec/execSync or shelljs.exec with a non-literal command",
+      "suggestion": "exec runs its argument through a shell. Use execFile or spawn with an argument array and a fixed program.",
+      "excerpt": "require('…')['…'](cmd);"
+     },
+     {
+      "rule": "js-child-process-shell-option",
+      "line": 6,
+      "severity": "critical",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
+      "suggestion": "Remove the shell option and pass the program and its arguments separately.",
+      "excerpt": "cp['…'](c, a, { shell: true });"
+     },
+     {
+      "rule": "js-eval",
+      "line": 7,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Parse data with JSON.parse or safeJsonParse and map names to functions explicitly.",
+      "excerpt": "globalThis['…'](x);"
+     },
+     {
+      "rule": "js-eval",
+      "line": 8,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Parse data with JSON.parse or safeJsonParse and map names to functions explicitly.",
+      "excerpt": "window['…'](x);"
+     },
+     {
+      "rule": "js-vm-run",
+      "line": 9,
+      "severity": "critical",
+      "pattern": "vm module compiling or running non-literal code",
+      "suggestion": "The vm module is not a security boundary. Do not run untrusted text in it.",
+      "excerpt": "vm['…'](code);"
+     },
+     {
+      "rule": "js-child-process-literal",
+      "line": 10,
+      "severity": "warning",
+      "pattern": "child_process call with a constant command",
+      "suggestion": "Keep the command constant and never append request data to it. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "excerpt": "cp['…']('…');"
+     }
+    ]
+   }
+  },
+  {
+   "name": "computed literal keys in destructuring and concatenated bracket names",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const { ['exec']: run } = require('child_process');\nrun(cmd);\nconst { ['ex' + 'ecSync']: runSync } = require('child_process');\nrunSync(cmd);\nrequire('child_process')['ex' + 'ec'](cmd);",
+   "expect": [
+    [
+     "js-child-process-exec",
+     2
+    ],
+    [
+     "js-child-process-exec",
+     4
+    ],
+    [
+     "js-child-process-exec",
+     5
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "js-child-process-exec",
+      "line": 2,
+      "severity": "critical",
+      "pattern": "child_process.exec/execSync or shelljs.exec with a non-literal command",
+      "suggestion": "exec runs its argument through a shell. Use execFile or spawn with an argument array and a fixed program.",
+      "excerpt": "run(cmd);"
+     },
+     {
+      "rule": "js-child-process-exec",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "child_process.exec/execSync or shelljs.exec with a non-literal command",
+      "suggestion": "exec runs its argument through a shell. Use execFile or spawn with an argument array and a fixed program.",
+      "excerpt": "runSync(cmd);"
+     },
+     {
+      "rule": "js-child-process-exec",
+      "line": 5,
+      "severity": "critical",
+      "pattern": "child_process.exec/execSync or shelljs.exec with a non-literal command",
+      "suggestion": "exec runs its argument through a shell. Use execFile or spawn with an argument array and a fixed program.",
+      "excerpt": "require('…')['…' + '…'](cmd);"
+     }
+    ]
+   }
+  },
+  {
+   "name": "bracket access and computed keys that do not name a sink stay clean",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "config['exec'](x);\nobj['spawn'](c);\nconst { ['exec']: run } = db;\nrun(query);\nsettings['ev' + 'al'](x);",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: a quoted key in destructuring",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const { 'exec': run } = require('child_process');\nrun(cmd);",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
    }
   }
  ]
