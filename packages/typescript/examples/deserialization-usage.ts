@@ -117,8 +117,8 @@ try {
 }
 console.log('\n');
 
-// 4. Static Scanning for Unsafe Deserialization
-console.log('--- 4. Static Scanning for Unsafe Deserialization ---');
+// 4. Static Scanning for Unsafe Deserialization (experimental heuristic, not a SAST tool)
+console.log('--- 4. Static Scanning for Unsafe Deserialization (heuristic) ---');
 const vulnerableSourceCode = `
 import serialize from 'serialize-to-js';
 const express = require('express');
@@ -126,23 +126,36 @@ const app = express();
 
 app.post('/unserialize', (req, res) => {
   const payload = req.body.data;
-  // Dangerous: eval with unserialize keyword
-  const obj = eval("unserialize(" + payload + ")");
-  
+  // Dangerous: eval on request data
+  const obj = eval("(" + payload + ")");
+
   // Dangerous: using serialize-to-js directly
   const data = serialize.deserialize(payload);
-  
+
   res.send("Done");
 });
 `;
 
 console.log('Scanning source code for unsafe deserialization practices...');
 const scanResult = detectUnsafeDeserialization(vulnerableSourceCode);
-console.log(`Safe status: ${scanResult.safe ? '✅ SAFE' : '❌ VULNERABLE'}`);
-console.log(`Findings count: ${scanResult.findings.length}`);
+console.log(`Findings: ${scanResult.findings.length} (expected 3: the import on line 2, eval on line 9, deserialize on line 12)`);
 for (const finding of scanResult.findings) {
-  console.log(`  - Line ${finding.line}: [${finding.severity.toUpperCase()}] Pattern: "${finding.pattern}"`);
-  console.log(`    Code: \`${finding.originalCode}\``);
+  console.log(`  - Line ${finding.line}: [${finding.severity.toUpperCase()}] ${finding.rule}: ${finding.pattern}`);
+  console.log(`    Excerpt: ${finding.excerpt}`);
   console.log(`    Suggestion: ${finding.suggestion}`);
 }
+// Yorum satırları (10 ve 12. satırların üstündekiler) bulgu üretmez; üretirse bu örnek hata verir.
+const reportedLines = scanResult.findings.map((finding) => finding.line);
+if (JSON.stringify(reportedLines) !== JSON.stringify([2, 9, 12])) {
+  throw new Error(`expected findings on lines 2, 9 and 12 but got ${JSON.stringify(reportedLines)}`);
+}
+
+const commentsOnly = `
+// we migrated away from node-serialize
+const note = "never eval(x) to unserialize data";
+const value = JSON.parse(text);
+`;
+const cleanScan = detectUnsafeDeserialization(commentsOnly);
+console.log(`Mentions in a comment and a string only: ${cleanScan.findings.length} findings (expected 0)`);
+if (!cleanScan.safe) throw new Error('a comment or a string was reported');
 console.log('\n=============================================================');

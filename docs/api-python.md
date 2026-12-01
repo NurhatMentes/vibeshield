@@ -311,14 +311,6 @@ def create_permission_matrix(custom_matrix: Dict[str, Any]) -> Dict[str, Any]
 
 Builds a permission matrix from role -> resource -> actions, merged over the defaults. (function)
 
-### `detect_missing_auth_middleware`
-
-```python
-def detect_missing_auth_middleware(code: str) -> Dict[str, Any]
-```
-
-Heuristic source scanner for route definitions without an auth middleware. (function)
-
 ### `enforce_jwt_security`
 
 ```python
@@ -538,14 +530,6 @@ DEFAULT_COMMAND_POLICIES: mappingproxy
 ```
 
 Default allow-list of programs with their argument policies: ping, nslookup, dig, host, whois. (constant)
-
-### `detect_unsafe_deserialization`
-
-```python
-def detect_unsafe_deserialization(code: str) -> Dict[str, Any]
-```
-
-Heuristic, line-based source scanner for unsafe deserialization calls. (function)
 
 ### `enforce_safe_json`
 
@@ -815,13 +799,37 @@ Thrown when input cannot be sanitized (circular or too deeply nested). (class)
 
 ## core/scanners
 
+### `detect_missing_auth_middleware`
+
+```python
+def detect_missing_auth_middleware(code: str, *, language: Optional[str] = None, max_length: Optional[int] = None) -> Dict[str, Any]
+```
+
+Experimental heuristic source scanner for admin, state-changing and object-by-id routes that show no authentication check in the same file. (function)
+
 ### `detect_rce_patterns`
 
 ```python
-def detect_rce_patterns(code: str) -> Dict[str, Any]
+def detect_rce_patterns(code: str, *, language: Optional[str] = None, max_length: Optional[int] = None) -> Dict[str, Any]
 ```
 
-Heuristic source scanner for remote-code-execution patterns (`eval`, `exec`, `child_process`, ...). (function)
+Experimental heuristic source scanner for code-execution sinks (`eval`, `Function`, `child_process`, `vm`; Python `eval` / `exec`, shell commands, `subprocess` with `shell=True`). Not a replacement for a SAST tool. (function)
+
+### `detect_unsafe_deserialization`
+
+```python
+def detect_unsafe_deserialization(code: str, *, language: Optional[str] = None, max_length: Optional[int] = None) -> Dict[str, Any]
+```
+
+Experimental heuristic source scanner for unsafe deserialization (`node-serialize`, `eval(json)`; Python `pickle`, unsafe `yaml.load`, ...). Follows import aliases and ignores comments and strings. (function)
+
+### `STATIC_DETECTOR_RULES`
+
+```python
+STATIC_DETECTOR_RULES: tuple
+```
+
+The rule table behind the three static detectors: id, language, detectors, severity, description, suggestion and pattern of every rule. (constant)
 
 ## core/validation
 

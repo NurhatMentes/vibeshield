@@ -308,14 +308,6 @@ createPermissionMatrix(customMatrix: PermissionMatrix): PermissionMatrix
 
 Builds a permission matrix from role -> resource -> actions, merged over the defaults. (function)
 
-### `detectMissingAuthMiddleware`
-
-```ts
-detectMissingAuthMiddleware(code: string): DetectionResult
-```
-
-Heuristic source scanner for route definitions without an auth middleware. (function)
-
 ### `enforceJwtSecurity`
 
 ```ts
@@ -619,14 +611,6 @@ const DEFAULT_COMMAND_POLICIES: Readonly<Record<string, CommandPolicy>>
 ```
 
 Default allow-list of programs with their argument policies: ping, nslookup, dig, host, whois. (constant)
-
-### `detectUnsafeDeserialization`
-
-```ts
-detectUnsafeDeserialization(code: string): DetectionResult
-```
-
-Heuristic, line-based source scanner for unsafe deserialization calls. (function)
 
 ### `enforceSafeJson`
 
@@ -970,13 +954,85 @@ Thrown when input cannot be sanitized (circular or too deeply nested). (class)
 
 ## core/scanners
 
+### `detectMissingAuthMiddleware`
+
+```ts
+detectMissingAuthMiddleware(code: string, options?: StaticScanOptions): DetectionResult
+```
+
+Experimental heuristic source scanner for admin, state-changing and object-by-id routes that show no authentication check in the same file. (function)
+
 ### `detectRcePatterns`
 
 ```ts
-detectRcePatterns(code: string): DetectionResult
+detectRcePatterns(code: string, options?: StaticScanOptions): DetectionResult
 ```
 
-Heuristic source scanner for remote-code-execution patterns (`eval`, `exec`, `child_process`, ...). (function)
+Experimental heuristic source scanner for code-execution sinks (`eval`, `Function`, `child_process`, `vm`; Python `eval` / `exec`, shell commands, `subprocess` with `shell=True`). Not a replacement for a SAST tool. (function)
+
+### `detectUnsafeDeserialization`
+
+```ts
+detectUnsafeDeserialization(code: string, options?: StaticScanOptions): DetectionResult
+```
+
+Experimental heuristic source scanner for unsafe deserialization (`node-serialize`, `eval(json)`; Python `pickle`, unsafe `yaml.load`, ...). Follows import aliases and ignores comments and strings. (function)
+
+### `STATIC_DETECTOR_RULES`
+
+```ts
+const STATIC_DETECTOR_RULES: readonly Readonly<StaticDetectorRule>[]
+```
+
+The rule table behind the three static detectors: id, language, detectors, severity, description, suggestion and pattern of every rule. (constant)
+
+### `DetectionResult`
+
+```ts
+interface DetectionResult
+```
+
+Result of a static detector: `safe`, `heuristic` (always true), `complete` and the findings. (interface)
+
+### `Finding`
+
+```ts
+interface Finding
+```
+
+One finding of a static detector: rule id, line, severity, description, suggestion and a bounded one-line excerpt. (interface)
+
+### `FindingSeverity`
+
+```ts
+type FindingSeverity
+```
+
+Severity of a static-detector finding: `critical`, `high` or `warning`. (type)
+
+### `ScanLanguage`
+
+```ts
+type ScanLanguage
+```
+
+Source language a static detector can read: `javascript`, `typescript` or `python`. (type)
+
+### `StaticDetectorRule`
+
+```ts
+interface StaticDetectorRule
+```
+
+One row of `STATIC_DETECTOR_RULES`. (interface)
+
+### `StaticScanOptions`
+
+```ts
+interface StaticScanOptions
+```
+
+Options of the static detectors: `language` and `maxLength`. (interface)
 
 ## core/validation
 

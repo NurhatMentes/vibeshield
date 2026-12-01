@@ -138,109 +138,101 @@ class TestDeserializationProtector:
         with pytest.raises(VibeShieldDeserializationError):
             enforce_safe_json('{"a": {"b": {"c": 1}}}', max_depth=2)
 
-    # ── detect_unsafe_deserialization Static Analysis Tests ──────────────────
+    # ── detect_unsafe_deserialization Static Analysis Tests ───────────────
+
+    @staticmethod
+    def _scan(code, language=None):
+        return [(f["rule"], f["line"]) for f in detect_unsafe_deserialization(code, language=language)["findings"]]
 
     def test_detect_unsafe_deserialization_empty(self):
-        """Should return safe for empty input."""
+        """Verify that scanning empty code returns safe=True."""
         res = detect_unsafe_deserialization("")
-        assert res["safe"] is True
-        assert res["findings"] == []
+        assert res == {"safe": True, "heuristic": True, "complete": True, "findings": []}
+
+    def test_detect_unsafe_deserialization_rejects_non_strings(self):
+        """Input that is not a string is an error, not a safe result."""
+        for value in (None, 123, b"pickle.loads(x)", ["pickle.loads(x)"]):
+            with pytest.raises(TypeError, match="code must be a string"):
+                detect_unsafe_deserialization(value)
 
     def test_detect_unsafe_deserialization_safe_code(self):
-        """Should return safe for code with no dangerous deserialization libraries."""
+        """Verify that clean code returns safe=True."""
         code = "x = 1\ny = json.loads('{}')"
         res = detect_unsafe_deserialization(code)
         assert res["safe"] is True
         assert res["findings"] == []
 
     def test_detect_unsafe_deserialization_pickle_loads(self):
-        """Should detect pickle.loads as unsafe."""
-        code = "import pickle\npickle.loads(payload)"
-        res = detect_unsafe_deserialization(code)
+        """Verify that pickle.loads is caught."""
+        res = detect_unsafe_deserialization("import pickle\npickle.loads(payload)")
         assert res["safe"] is False
         assert len(res["findings"]) == 1
         assert res["findings"][0]["line"] == 2
-        assert res["findings"][0]["pattern"] == "pickle"
+        assert res["findings"][0]["rule"] == "py-pickle-load"
         assert res["findings"][0]["severity"] == "critical"
+        assert res["findings"][0]["excerpt"] == "pickle.loads(payload)"
 
     def test_detect_unsafe_deserialization_pickle_load(self):
-        """Should detect pickle.load as unsafe."""
-        code = "import pickle\npickle.load(file_handle)"
-        res = detect_unsafe_deserialization(code)
-        assert res["safe"] is False
-        assert len(res["findings"]) == 1
-        assert res["findings"][0]["line"] == 2
-        assert res["findings"][0]["pattern"] == "pickle"
+        """Verify that pickle.load is caught."""
+        assert self._scan("import pickle\npickle.load(file_handle)") == [("py-pickle-load", 2)]
 
     def test_detect_unsafe_deserialization_marshal(self):
-        """Should detect marshal.loads/load as unsafe."""
-        code = "import marshal\nmarshal.loads(bytes_data)"
-        res = detect_unsafe_deserialization(code)
-        assert res["safe"] is False
-        assert len(res["findings"]) == 1
-        assert res["findings"][0]["line"] == 2
-        assert res["findings"][0]["pattern"] == "marshal"
+        """Verify that marshal.loads is caught."""
+        assert self._scan("import marshal\nmarshal.loads(bytes_data)") == [("py-marshal-load", 2)]
 
     def test_detect_unsafe_deserialization_shelve(self):
-        """Should detect shelve.open as unsafe."""
-        code = "import shelve\nshelve.open('database')"
-        res = detect_unsafe_deserialization(code)
-        assert res["safe"] is False
-        assert len(res["findings"]) == 1
-        assert res["findings"][0]["line"] == 2
-        assert res["findings"][0]["pattern"] == "shelve"
+        """Verify that shelve.open is caught."""
+        res = detect_unsafe_deserialization("import shelve\nshelve.open('database')")
+        assert [(f["rule"], f["line"], f["severity"]) for f in res["findings"]] == [("py-shelve-open", 2, "high")]
 
     def test_detect_unsafe_deserialization_dill(self):
-        """Should detect dill.loads/load as unsafe."""
-        code = "import dill\ndill.loads(payload)"
-        res = detect_unsafe_deserialization(code)
-        assert res["safe"] is False
-        assert len(res["findings"]) == 1
-        assert res["findings"][0]["line"] == 2
-        assert res["findings"][0]["pattern"] == "dill"
+        """Verify that dill.loads is caught."""
+        assert self._scan("import dill\ndill.loads(payload)") == [("py-pickle-load", 2)]
 
     def test_detect_unsafe_deserialization_jsonpickle(self):
-        """Should detect jsonpickle.decode as unsafe."""
-        code = "import jsonpickle\njsonpickle.decode(payload)"
-        res = detect_unsafe_deserialization(code)
-        assert res["safe"] is False
-        assert len(res["findings"]) == 1
-        assert res["findings"][0]["line"] == 2
-        assert res["findings"][0]["pattern"] == "jsonpickle"
+        """Verify that jsonpickle.decode is caught."""
+        assert self._scan("import jsonpickle\njsonpickle.decode(payload)") == [("py-jsonpickle-decode", 2)]
 
     def test_detect_unsafe_deserialization_yaml_load_unsafe(self):
-        """Should detect yaml.load without SafeLoader as unsafe."""
-        code = "import yaml\nyaml.load(data)"
-        res = detect_unsafe_deserialization(code)
-        assert res["safe"] is False
-        assert len(res["findings"]) == 1
-        assert res["findings"][0]["line"] == 2
-        assert res["findings"][0]["pattern"] == "yaml.load without SafeLoader"
+        """Verify that yaml.load without SafeLoader is caught."""
+        res = detect_unsafe_deserialization("import yaml\nyaml.load(data)")
+        assert [(f["rule"], f["line"], f["pattern"]) for f in res["findings"]] == [
+            ("py-yaml-load", 2, "yaml.load, load_all or full_load without a safe loader")
+        ]
 
     def test_detect_unsafe_deserialization_yaml_load_safe_loader(self):
-        """Should consider yaml.load safe when SafeLoader is explicitly used."""
-        code = "import yaml\nyaml.load(data, Loader=yaml.SafeLoader)"
-        res = detect_unsafe_deserialization(code)
+        """Verify that yaml.load with Loader=yaml.SafeLoader is considered safe."""
+        res = detect_unsafe_deserialization("import yaml\nyaml.load(data, Loader=yaml.SafeLoader)")
         assert res["safe"] is True
         assert res["findings"] == []
 
-    def test_detect_unsafe_deserialization_yaml_load_safe_load(self):
-        """Should consider yaml.load safe when safe_load is in the context."""
-        code = "import yaml\nyaml.load(data, Loader=yaml.safe_load)"
-        res = detect_unsafe_deserialization(code)
-        assert res["safe"] is True
-        assert res["findings"] == []
+    def test_detect_unsafe_deserialization_yaml_safe_load(self):
+        """yaml.safe_load is safe; the word safe_load passed as a loader or written in a comment is not a safe loader."""
+        assert self._scan("import yaml\nyaml.safe_load(data)") == []
+        assert self._scan("import yaml\nyaml.load(data, Loader=yaml.safe_load)") == [("py-yaml-load", 2)]
+        assert self._scan("import yaml\nyaml.load(data)  # SafeLoader") == [("py-yaml-load", 2)]
 
     def test_detect_unsafe_deserialization_multiple_findings(self):
-        """Should report multiple unsafe findings, sorted by line number."""
-        code = "pickle.loads(a)\nshelve.open(b)\nyaml.load(c)"
-        res = detect_unsafe_deserialization(code)
-        assert res["safe"] is False
-        assert len(res["findings"]) == 3
-        # Sorted by line
-        assert res["findings"][0]["line"] == 1
-        assert res["findings"][0]["pattern"] == "pickle"
-        assert res["findings"][1]["line"] == 2
-        assert res["findings"][1]["pattern"] == "shelve"
-        assert res["findings"][2]["line"] == 3
-        assert res["findings"][2]["pattern"] == "yaml.load without SafeLoader"
+        """Verify that multiple patterns are caught and sorted by line number."""
+        assert self._scan("pickle.loads(a)\nshelve.open(b)\nyaml.load(c)") == [
+            ("py-pickle-load", 1), ("py-shelve-open", 2), ("py-yaml-load", 3)
+        ]
+
+    def test_detect_unsafe_deserialization_ignores_comments_and_strings(self):
+        """Audit R15 / T21: a mention in a comment or a string is not a call."""
+        code = "# pickle.loads(data)\nmsg = 'use pickle.loads(data) never'\ndoc = \"\"\"yaml.load(x)\"\"\""
+        assert detect_unsafe_deserialization(code)["safe"] is True
+
+    def test_detect_unsafe_deserialization_follows_import_aliases(self):
+        """Audit R15 / T21: `from pickle import loads`, `import pickle as p`, yaml.unsafe_load."""
+        assert self._scan("from pickle import loads\nloads(x)") == [("py-pickle-load", 2)]
+        assert self._scan("import pickle as p\np.loads(x)") == [("py-pickle-load", 2)]
+        assert self._scan("from pickle import loads as unpickle\nunpickle(x)") == [("py-pickle-load", 2)]
+        assert self._scan("import yaml\nyaml.unsafe_load(x)") == [("py-yaml-unsafe-load", 2)]
+        assert self._scan("from json import loads\nloads(x)") == []
+
+    def test_detect_unsafe_deserialization_javascript_source(self):
+        code = "const s = require('node-serialize');\ns.unserialize(cookie);\nconst v = eval('(' + body + ')');"
+        assert self._scan(code, "javascript") == [
+            ("js-unsafe-deserializer-import", 1), ("js-unsafe-deserializer-call", 2), ("js-eval", 3)
+        ]

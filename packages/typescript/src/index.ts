@@ -14,6 +14,10 @@ export type { CorsConfig, CorsValidationResult, CorsValidationOptions } from './
 export { enforceCorsPolicy, resolveCorsHeaders, VibeShieldCorsError } from './core/network/cors-security.js';
 export type { CorsSecurityCheckResult, ResolveCorsOptions } from './core/network/cors-security.js';
 export { detectRcePatterns } from './core/scanners/rce-detector.js';
+export { detectUnsafeDeserialization } from './core/scanners/deserialization-detector.js';
+export { detectMissingAuthMiddleware } from './core/scanners/missing-auth-detector.js';
+export { STATIC_DETECTOR_RULES } from './core/scanners/rules.js';
+export type { DetectionResult, Finding, FindingSeverity, ScanLanguage, StaticDetectorRule, StaticScanOptions } from './core/scanners/types.js';
 export { validateUrl } from './core/network/ssrf-protector.js';
 export { enforceSafeUrl, resolveAndValidateUrl, VibeShieldSSRFError } from './core/network/ssrf-security.js';
 export {
@@ -27,7 +31,7 @@ export type { ArgumentKind, CommandPolicy, CommandPolicyMap, DefaultFlag, FlagWi
 export { safeExec, VibeShieldExecLimitError, VibeShieldExecStartError } from './core/exec/safe-exec.js';
 export type { ExecResult, ExecStartErrorCode, SafeExecOptions } from './core/exec/safe-exec.js';
 export * from './types/index.js';
-export { safeJsonParse, detectUnsafeDeserialization, VibeShieldDeserializationError } from './core/exec/deserialization-protector.js';
+export { safeJsonParse, VibeShieldDeserializationError } from './core/exec/deserialization-protector.js';
 export type { SafeJsonOptions } from './core/exec/deserialization-protector.js';
 export { enforceSafeJson } from './core/exec/safe-parser.js';
 export { validateSchema, assertValidSchema, VibeShieldSchemaError } from './core/validation/schema-validator.js';
@@ -42,7 +46,6 @@ export {
   VibeShieldAuthorizationError, 
   checkPermission, 
   validateResourceOwnership, 
-  detectMissingAuthMiddleware,
   createPermissionMatrix
 } from './core/auth/authorization-protector.js';
 export { requireAuth, requireRole, requirePermission, requireOwnership } from './adapters/http/authorization.js';

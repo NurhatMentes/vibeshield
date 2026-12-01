@@ -171,6 +171,9 @@ describe('Deserialization & Prototype Pollution Protector', () => {
   });
 
   describe('detectUnsafeDeserialization static scanner', () => {
+    const scan = (code: string): Array<[string, number]> =>
+      detectUnsafeDeserialization(code).findings.map((finding) => [finding.rule, finding.line]);
+
     it('21. should return safe=true for code with no security issues', () => {
       const code = `
         const x = JSON.parse('{"a":1}');
@@ -181,17 +184,17 @@ describe('Deserialization & Prototype Pollution Protector', () => {
       expect(result.findings).toHaveLength(0);
     });
 
-    it('22. should detect "node-serialize" imports/requires', () => {
+    it('22. should detect "node-serialize" imports/requires and the unserialize call', () => {
       const code = `
         const serialize = require('node-serialize');
         serialize.unserialize(payload);
       `;
       const result = detectUnsafeDeserialization(code);
       expect(result.safe).toBe(false);
-      expect(result.findings).toHaveLength(1);
-      expect(result.findings[0].pattern).toBe('node-serialize');
-      expect(result.findings[0].line).toBe(2);
-      expect(result.findings[0].severity).toBe('critical');
+      expect(result.findings.map((finding) => [finding.rule, finding.line, finding.severity])).toEqual([
+        ['js-unsafe-deserializer-import', 2, 'high'],
+        ['js-unsafe-deserializer-call', 3, 'critical']
+      ]);
     });
 
     it('23. should detect "serialize-to-js" library usage', () => {
@@ -199,57 +202,62 @@ describe('Deserialization & Prototype Pollution Protector', () => {
         import serialize from 'serialize-to-js';
         const obj = serialize.deserialize(payload);
       `;
-      const result = detectUnsafeDeserialization(code);
-      expect(result.safe).toBe(false);
-      expect(result.findings).toHaveLength(1);
-      expect(result.findings[0].pattern).toBe('serialize-to-js');
-      expect(result.findings[0].line).toBe(2);
+      expect(scan(code)).toEqual([['js-unsafe-deserializer-import', 2], ['js-unsafe-deserializer-call', 3]]);
     });
 
     it('24. should detect "funcserialize" library usage', () => {
-      const code = "const funcserialize = require('funcserialize');";
-      const result = detectUnsafeDeserialization(code);
-      expect(result.safe).toBe(false);
-      expect(result.findings).toHaveLength(1);
-      expect(result.findings[0].pattern).toBe('funcserialize');
+      expect(scan("const funcserialize = require('funcserialize');")).toEqual([['js-unsafe-deserializer-import', 1]]);
     });
 
-    it('25. should detect eval() executing unserialize actions', () => {
+    it('25. should detect eval() executing serialized data', () => {
       const code = `
         const payload = getPayload();
         eval("unserialize(" + payload + ")");
       `;
       const result = detectUnsafeDeserialization(code);
-      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
-      expect(result.findings[0].pattern).toBe('eval() with unserialize');
+      expect(result.findings[0].rule).toBe('js-eval');
       expect(result.findings[0].line).toBe(3);
     });
 
-    it('26. should return multiple findings sorted by line number', () => {
+    it('26. should return multiple findings sorted by line number and skip comments and literal-only eval', () => {
       const code = `
         const serialize = require('node-serialize');
-        // some comment
+        // some comment about serialize-to-js
         eval("unserialize(data)");
         const fs = require('funcserialize');
+        eval('(' + body + ')');
       `;
-      const result = detectUnsafeDeserialization(code);
-      expect(result.safe).toBe(false);
-      expect(result.findings).toHaveLength(3);
-      expect(result.findings[0].line).toBe(2);
-      expect(result.findings[1].line).toBe(4);
-      expect(result.findings[2].line).toBe(5);
+      expect(scan(code)).toEqual([
+        ['js-unsafe-deserializer-import', 2],
+        ['js-unsafe-deserializer-import', 5],
+        ['js-eval', 6]
+      ]);
     });
 
-    it('27. should return safe=true and empty findings for empty/null code inputs', () => {
-      expect(detectUnsafeDeserialization('')).toEqual({ safe: true, findings: [] });
-      expect(detectUnsafeDeserialization(null as any)).toEqual({ safe: true, findings: [] });
+    it('27. should return safe=true for empty code and reject input that is not a string', () => {
+      expect(detectUnsafeDeserialization('')).toEqual({ safe: true, heuristic: true, complete: true, findings: [] });
+      expect(() => detectUnsafeDeserialization(null as any)).toThrow(new TypeError('code must be a string'));
     });
 
-    it('28. should extract original code snippet correctly', () => {
-      const code = "const serialize = require('node-serialize');";
+    it('28. should return a bounded excerpt that does not repeat string contents', () => {
+      const code = "const serialize = require('node-serialize'); // secret-note";
       const result = detectUnsafeDeserialization(code);
-      expect(result.findings[0].originalCode).toBe("const serialize = require('node-serialize');");
+      expect(result.findings[0].excerpt).toBe("const serialize = require('…');");
+    });
+
+    it('29. reports what the README says: eval(json) and new Function(json) (R14)', () => {
+      expect(scan('const a = eval(json);')).toEqual([['js-eval', 1]]);
+      expect(scan("const b = eval('(' + json + ')');")).toEqual([['js-eval', 1]]);
+      expect(scan('const c = new Function(json)();')).toEqual([['js-function-constructor', 1]]);
+    });
+
+    it('30. ignores comments and strings and follows import aliases (E6, T21)', () => {
+      expect(scan('// Dangerous: using serialize-to-js directly\nconst s = "node-serialize";')).toEqual([]);
+      expect(scan("import { unserialize as load } from 'node-serialize';\nload(cookie);")).toEqual([
+        ['js-unsafe-deserializer-import', 1],
+        ['js-unsafe-deserializer-call', 2]
+      ]);
     });
   });
 });

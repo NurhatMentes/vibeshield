@@ -83,6 +83,24 @@ def wait_until_gone(pid):
     assert is_gone(pid), f"process {pid} is still running"
 
 
+def settled_thread_count():
+    """Number of live threads once it has stopped changing.
+
+    A reader thread of an earlier test can still be exiting when a test starts, so a single reading is not
+    a baseline. Waits (at most 2 s) until the count has been the same for 300 ms and returns it.
+    """
+    deadline = time.monotonic() + 2.0
+    count = threading.active_count()
+    stable_since = time.monotonic()
+    while time.monotonic() < deadline and time.monotonic() - stable_since < 0.3:
+        time.sleep(0.02)
+        current = threading.active_count()
+        if current != count:
+            count = current
+            stable_since = time.monotonic()
+    return count
+
+
 def open_fds():
     # Önceki testlerden kalan, henüz toplanmamış nesnelerin tanıtıcıları ölçümü bozmasın.
     gc.collect()
@@ -481,7 +499,7 @@ class TestSafeExecRealProcesses:
     def test_descendants_are_killed_and_nothing_is_leaked_m2(self, tmp_path, limit):
         """Only the direct child used to be killed: descendants lived on, with 2 threads and 2 pipes per call."""
         flood = 'exec("while True: sys.stdout.write(chr(121)*65536)")' if limit == "output" else "time.sleep(60)"
-        threads_before, fds_before = threading.active_count(), open_fds()
+        threads_before, fds_before = settled_thread_count(), open_fds()
         pids = []
         for i in range(5):
             pid_file = tmp_path / f"{limit}-{i}.pid"
@@ -498,7 +516,9 @@ class TestSafeExecRealProcesses:
             pids.append(int(pid_file.read_text()))
         for pid in pids:
             wait_until_gone(pid)
-        assert threading.active_count() == threads_before
+        # Sızıntı yok = sayı aynı. İki ölçüm de sayı durulduktan sonra alınır; `<=` çıkan bir iş parçacığıyla
+        # dengelenen bir sızıntıyı gizlerdi.
+        assert settled_thread_count() == threads_before
         assert open_fds() <= fds_before
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
@@ -558,7 +578,7 @@ class TestSafeExecRealProcesses:
                 raise RuntimeError("can't start new thread")
             return real_start(self)
 
-        threads_before, fds_before = threading.active_count(), open_fds()
+        threads_before, fds_before = settled_thread_count(), open_fds()
         monkeypatch.setattr(safe_exec_module.subprocess, "Popen", RecordingPopen)
         monkeypatch.setattr(threading.Thread, "start", flaky_start)
         started = time.monotonic()
@@ -568,7 +588,9 @@ class TestSafeExecRealProcesses:
         assert exc_info.value.code == "resource-exhausted"
         assert time.monotonic() - started < 2.0
         assert len(created) == 1 and created[0].returncode is not None
-        assert threading.active_count() == threads_before
+        # Sızıntı yok = sayı aynı. İki ölçüm de sayı durulduktan sonra alınır; `<=` çıkan bir iş parçacığıyla
+        # dengelenen bir sızıntıyı gizlerdi.
+        assert settled_thread_count() == threads_before
         assert open_fds() <= fds_before
 
     def test_none_means_the_default_everywhere_l5(self):

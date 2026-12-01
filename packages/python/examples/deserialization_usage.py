@@ -64,11 +64,12 @@ for body in body_texts:
         print(f"  [BLOCKED] Error: {e}")
 print()
 
-# 3. Static Analysis Detector
-print("--- 3. Using detect_unsafe_deserialization() Detector ---")
+# 3. Static Analysis Detector (experimental heuristic, not a SAST tool)
+print("--- 3. Using detect_unsafe_deserialization() Detector (heuristic) ---")
+# (source, lines expected to be reported)
 sample_codes = [
     # Safe code
-    """
+    ("""
 import json
 import yaml
 
@@ -76,20 +77,21 @@ def parse(data):
     obj = json.loads(data)
     cfg = yaml.safe_load(data)
     return obj, cfg
-""",
-    # Unsafe code
-    """
+""", []),
+    # Unsafe code: one finding per call, none for the comments above them
+    ("""
 import pickle
 import yaml
 import marshal
 import shelve
 import dill
 import jsonpickle
+from pickle import loads as unpickle
 
 def do_unsafe(data):
-    # Unsafe pickle
+    # Unsafe pickle.loads
     p = pickle.loads(data)
-    # Unsafe yaml
+    # Unsafe yaml.load
     y = yaml.load(data)
     # Unsafe marshal
     m = marshal.loads(data)
@@ -99,24 +101,29 @@ def do_unsafe(data):
     d = dill.loads(data)
     # Unsafe jsonpickle
     jp = jsonpickle.decode(data)
-""",
+    # Unsafe pickle through an import alias
+    return unpickle(data)
+""", [11, 13, 15, 17, 19, 21, 23]),
     # Safe YAML Loader usage
-    """
+    ("""
 import yaml
 def load_yaml(data):
     return yaml.load(data, Loader=yaml.SafeLoader)
-"""
+""", []),
 ]
 
-for i, code in enumerate(sample_codes, 1):
-    print(f"Analyzing Code Block {i}:")
-    res = detect_unsafe_deserialization(code)
+for i, (code, expected_lines) in enumerate(sample_codes, 1):
+    print(f"Analyzing Code Block {i} (expected findings on lines: {expected_lines or 'none'}):")
+    res = detect_unsafe_deserialization(code.strip())
     if res["safe"]:
-        print("  [SAFE] No unsafe deserialization patterns detected.")
+        print("  No unsafe deserialization patterns reported.")
     else:
-        print(f"  [UNSAFE] Detected {len(res['findings'])} findings:")
+        print(f"  Reported {len(res['findings'])} findings:")
         for finding in res["findings"]:
-            print(f"    - Line {finding['line']}: pattern '{finding['pattern']}' ({finding['severity']})")
-            print(f"      Code: {finding['original_code']}")
+            print(f"    - Line {finding['line']}: {finding['rule']} ({finding['severity']}): {finding['pattern']}")
+            print(f"      Excerpt: {finding['excerpt']}")
             print(f"      Suggestion: {finding['suggestion']}")
+    actual_lines = [finding["line"] for finding in res["findings"]]
+    if actual_lines != expected_lines:
+        raise SystemExit(f"code block {i}: expected lines {expected_lines} but got {actual_lines}")
 print()
