@@ -5,8 +5,10 @@ import {
   TOKEN_PUNCTUATION,
   TOKEN_STRING,
   lexSource,
+  templateTextView,
   tokenize,
   type LexLanguage,
+  type LexedSource,
   type TokenStream
 } from './source-lexer.js';
 import type { DetectionResult, Finding, FindingSeverity, StaticScanOptions } from './types.js';
@@ -46,6 +48,14 @@ const SCAN_INCOMPLETE_RULE: ReportedRule = {
   description: 'Template literal, block comment, JSX text or multi-line string that is never closed',
   suggestion:
     'The construct that opens on this line is still open at the end of the input, so the code after it could not be classified reliably. The scan restarted on the next line; review the rest of the file by hand.'
+};
+
+const SCAN_TEMPLATE_TEXT_RULE: ReportedRule = {
+  id: 'scan-template-text',
+  severity: 'high',
+  description: 'Call the detector reports, inside the text of a template literal that spans lines',
+  suggestion:
+    'Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.'
 };
 
 export interface ResolvedOptions {
@@ -118,12 +128,17 @@ export class ScanContext {
   private readonly seen = new Set<string>();
   private readonly sequenceCache = new Map<string, number[]>();
   private incomplete = false;
+  private readonly lexed: LexedSource;
+  /** `true` for the context of the template-text pass (see `scanTemplateText`). */
+  readonly templateText: boolean;
 
-  constructor(code: string, language: LexLanguage) {
+  /** `lexed` is given for the template-text pass; otherwise `code` is lexed here. */
+  constructor(code: string, language: LexLanguage, lexed?: LexedSource) {
     this.language = language;
-    const lexed = lexSource(code, language);
-    this.tokens = tokenize(lexed);
-    for (const offset of lexed.unterminated) {
+    this.templateText = lexed !== undefined;
+    this.lexed = lexed ?? lexSource(code, language);
+    this.tokens = tokenize(this.lexed);
+    for (const offset of this.lexed.unterminated) {
       this.incomplete = true;
       this.hits.push({ rule: SCAN_INCOMPLETE_RULE, offset, token: -1, line: lineAt(code, offset) });
     }
@@ -198,6 +213,25 @@ export class ScanContext {
     if (this.seen.has(key)) return;
     this.seen.add(key);
     this.hits.push({ rule, offset: this.tokens.pos[token], token, line: this.tokens.line[token] });
+  }
+
+  /**
+   * Template-text pass: runs `scan` again over a view in which the text of every template literal that spans
+   * lines is read as code (`templateTextView`), and reports each line of such text on which `scan` found
+   * something as one `scan-template-text` finding. Two stray backticks pair with each other and turn the
+   * code between them into template text; this pass makes that visible. The result is then incomplete.
+   */
+  scanTemplateText(scan: (context: ScanContext) => void): void {
+    const view = templateTextView(this.lexed);
+    if (view === null) return;
+    const inner = new ScanContext(this.lexed.source, this.language, view.lexed);
+    scan(inner);
+    for (const hit of inner.hits) {
+      if (hit.token < 0 || view.inText[hit.offset] !== 1) continue;
+      this.incomplete = true;
+      // Şablon metni alıntılanmaz (içinde gizli bir değer olabilir); bulgunun alıntısı boştur.
+      this.hits.push({ rule: SCAN_TEMPLATE_TEXT_RULE, offset: hit.offset, token: -1, line: hit.line });
+    }
   }
 
   private excerpt(token: number): string {
