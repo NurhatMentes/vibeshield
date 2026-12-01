@@ -1,54 +1,50 @@
 /**
- * VibeShield environment detection (single source of truth).
+ * VibeShield environment detection.
  *
- * Fail closed: the process counts as production unless one of the environment
- * variables below explicitly names a non-production environment. An unset or
- * unknown value is production, so a forgotten variable can never switch a
- * protection into its lenient development mode.
+ * Güvenli varsayılan: ortam açıkça "geliştirme" olarak işaretlenmedikçe üretim sayılır.
+ * Eskiden yalnızca `NODE_ENV === 'production'` üretimdi; değişken hiç ayarlanmadığında
+ * ya da `prod` / `staging` yazıldığında korumalar sessizce gevşiyordu.
+ *
+ * @module environment
  */
 
-/** Variables consulted, in both language implementations. */
-export const ENVIRONMENT_VARIABLES: ReadonlyArray<string> = ['VIBESHIELD_ENV', 'NODE_ENV', 'PYTHON_ENV', 'ENV'];
+/** Variables consulted, in order. */
+export const ENVIRONMENT_VARIABLES: ReadonlyArray<string> = ['NODE_ENV', 'ENV', 'PYTHON_ENV', 'VIBESHIELD_ENV'];
 
+/** Values (case-insensitive) that mark a non-production environment. */
 const NON_PRODUCTION_VALUES: ReadonlySet<string> = new Set(['development', 'dev', 'test', 'local']);
 
-type EnvironmentSource = Record<string, string | undefined>;
-
-function defaultEnvironment(): EnvironmentSource {
-  return typeof process !== 'undefined' && process.env ? process.env : {};
-}
-
-/** Trims space, tab, CR and LF only, and lower-cases A-Z only: the same in every runtime. */
+/**
+ * Trims space, tab, CR and LF only and lower-cases ASCII letters only. `String.prototype.trim`
+ * ve Python'un `str.strip` işlevi farklı karakter kümeleri kırpar (`\x1f`, `U+FEFF`); aynı değer
+ * iki dilde zıt sonuç vermesin diye küme açıkça yazılır.
+ */
 function normalise(raw: string): string {
   let start = 0;
   let end = raw.length;
-  const blank = (code: number): boolean => code === 0x20 || code === 0x09 || code === 0x0d || code === 0x0a;
-  while (start < end && blank(raw.charCodeAt(start))) start++;
-  while (end > start && blank(raw.charCodeAt(end - 1))) end--;
-  let out = '';
-  for (let i = start; i < end; i++) {
-    const code = raw.charCodeAt(i);
-    out += code >= 0x41 && code <= 0x5a ? String.fromCharCode(code + 0x20) : raw[i];
-  }
-  return out;
+  const isBlank = (character: string): boolean => character === ' ' || character === '\t' || character === '\r' || character === '\n';
+  while (start < end && isBlank(raw[start])) start++;
+  while (end > start && isBlank(raw[end - 1])) end--;
+  return raw.slice(start, end).replace(/[A-Z]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32));
 }
 
 /**
- * The environment is NON-production only when at least one of VIBESHIELD_ENV, NODE_ENV,
- * PYTHON_ENV, ENV is set to `development`, `dev`, `test` or `local` (case-insensitive) AND
- * none of them is set to any other non-empty value. Everything else is production: all
- * unset, an unknown value such as `staging` or `testing`, or a mix of `dev` and `production`.
+ * Returns `true` unless the environment is explicitly marked as non-production.
+ *
+ * Non-production requires at least one of `NODE_ENV`, `ENV`, `PYTHON_ENV`, `VIBESHIELD_ENV`
+ * to be `development`, `dev`, `test` or `local` (case-insensitive) and none of them to hold
+ * any other value. Unset, empty and unknown values (`prod`, `staging`, a typo) are production.
  */
-export function isProductionEnvironment(env: EnvironmentSource = defaultEnvironment()): boolean {
-  let nonProduction = false;
+export function isProductionEnvironment(env: Record<string, string | undefined> = process.env): boolean {
+  let markedNonProduction = false;
   for (const name of ENVIRONMENT_VARIABLES) {
     const raw = env[name];
     if (typeof raw !== 'string') continue;
     const value = normalise(raw);
     if (value === '') continue;
-    // Bilinmeyen ya da üretim değeri her zaman kazanır: gevşek kipe yalnızca açık ve çelişkisiz istekle geçilir.
+    // Değişkenlerden biri bile bilinmeyen bir değer taşıyorsa üretim kabul edilir (fail closed).
     if (!NON_PRODUCTION_VALUES.has(value)) return true;
-    nonProduction = true;
+    markedNonProduction = true;
   }
-  return !nonProduction;
+  return !markedNonProduction;
 }

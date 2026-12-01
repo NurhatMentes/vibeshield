@@ -99,7 +99,7 @@ def test_validation_enforces_array_length_constraints():
 
 def test_performance_logging_timer():
     start = start_audit_timer()
-    assert isinstance(start, float)
+    assert isinstance(start, int)  # time.perf_counter_ns()
     duration = end_audit_timer(start)
     assert isinstance(duration, float)
     assert duration >= 0.0

@@ -2,17 +2,20 @@ export { vibeShield } from './adapters/next/wrapper.js';
 export { sanitize, sanitizeString, sanitizeUrl, escapeHtml, stripHtmlTags, VibeShieldSanitizationError, DEFAULT_SKIP_FIELDS } from './core/sanitization/sanitizer.js';
 export { VibeShieldCache, globalCache } from './core/cache/cache.js';
 export { handleError } from './core/errors/errorHandler.js';
-export { vibeFetch } from './core/network/fetch.js';
+export { vibeFetch, VibeShieldFetchError } from './core/network/fetch.js';
+export { BudgetTracker, createBudgetTracker, globalBudgetTracker, VibeShieldBudgetError } from './core/ai/budget.js';
 export { sanitizeStackTrace } from './core/errors/stack-sanitizer.js';
 export { validateJwtSecret } from './core/auth/jwt-validator.js';
 export { enforceJwtSecurity, VibeShieldJwtSecurityError } from './core/auth/jwt-security.js';
 export type { JwtValidationResult } from './core/auth/jwt-validator.js';
 export type { JwtSecurityOptions, JwtSecurityCheckResult } from './core/auth/jwt-security.js';
 export { validateCorsConfig } from './core/network/cors-validator.js';
-export { enforceCorsPolicy } from './core/network/cors-security.js';
+export type { CorsConfig, CorsValidationResult, CorsValidationOptions } from './core/network/cors-validator.js';
+export { enforceCorsPolicy, resolveCorsHeaders, VibeShieldCorsError } from './core/network/cors-security.js';
+export type { CorsSecurityCheckResult, ResolveCorsOptions } from './core/network/cors-security.js';
 export { detectRcePatterns } from './core/scanners/rce-detector.js';
 export { validateUrl } from './core/network/ssrf-protector.js';
-export { enforceSafeUrl, VibeShieldSSRFError } from './core/network/ssrf-security.js';
+export { enforceSafeUrl, resolveAndValidateUrl, VibeShieldSSRFError } from './core/network/ssrf-security.js';
 export {
   sanitizeShellInput,
   validateSafeCommand,

@@ -1,10 +1,12 @@
 import asyncio
+import http.server
+import threading
 import time
 import json
 import httpx
 from fastapi import FastAPI, Request
 from vibeshield.adapters.middleware import VibeShieldASGIMiddleware
-from vibeshield.core.ai.budget import global_budget_tracker
+from vibeshield.core.ai.budget import VibeShieldBudgetError, create_budget_tracker
 from vibeshield.core.network.fetch import vibe_fetch
 
 # ==========================================
@@ -278,18 +280,30 @@ async def run_budget_showcase():
     print('💸 VIBESHIELD VIBEBUDGETER (FINANCIAL SHIELD) SHOWCASE')
     print('=============================================================\n')
 
-    # Reset state for clean showcase
-    global_budget_tracker.reset_for_test()
+    # A real loopback server stands in for the paid API, so every "Success" below is a real HTTP round trip
+    # and every "Blocked" is a budget decision. Loopback is reachable only because it is allow-listed.
+    class Upstream(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            payload = json.dumps({"usage": {"total_tokens": 12}}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
 
-    # We will simulate the request hitting an arbitrary endpoint using vibe_fetch.
-    # To avoid actually pinging a real endpoint 10 times in a test script, 
-    # we'll ping a fast public mock endpoint or localhost. We'll use localhost.
-    
-    budget_options = {
-        "budget": {
-            "enabled": True,
-            "maxDailyRequests": 5
-        }
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    endpoint = f"http://127.0.0.1:{server.server_address[1]}/v1/chat"
+
+    # The showcase gets its own tracker so that running it again starts from zero. Without "tracker",
+    # budgets are found by "name" (or by their limit values) and keep counting for the whole process.
+    budget = {"enabled": True, "max_daily_requests": 5}
+    fetch_options = {
+        "budget": {**budget, "tracker": create_budget_tracker(budget)},
+        "ssrf": {"allow_hosts": ["127.0.0.1"]},
     }
 
     print('Simulating a rapid loop of 10 external AI API calls...')
@@ -297,18 +311,31 @@ async def run_budget_showcase():
 
     successful_calls = 0
     blocked_calls = 0
+    failed_calls = 0
 
     for i in range(1, 11):
         try:
-            # Pinging localhost just to trigger the fetch (doesn't matter if it 404s, budget tracks the outgoing attempt)
-            await vibe_fetch("http://localhost", options=budget_options)
+            status, _headers, _body = await vibe_fetch(endpoint, options=fetch_options)
             successful_calls += 1
-            print(f"[Call {i}] ✅ Success (Under Budget)")
-        except Exception as e:
+            print(f"[Call {i}] ✅ Success (HTTP {status}, under budget)")
+        except VibeShieldBudgetError as e:
             blocked_calls += 1
             print(f"[Call {i}] ❌ Blocked: {str(e)}")
+        except Exception as e:
+            failed_calls += 1
+            print(f"[Call {i}] ⚠️ Failed (not a budget block): {str(e)}")
 
-    print(f"\nSummary: {successful_calls} calls succeeded, {blocked_calls} calls blocked.\n")
+    print(f"\nSummary: {successful_calls} calls succeeded, {blocked_calls} calls blocked by the budget, {failed_calls} failed.")
+
+    # Without the allow-list the same loopback URL never leaves the process.
+    try:
+        await vibe_fetch(endpoint)
+    except Exception as e:
+        print(f"SSRF check (default policy): {str(e)}")
+
+    server.shutdown()
+    server.server_close()
+    print()
 
 async def main():
     await run_security_showcase()

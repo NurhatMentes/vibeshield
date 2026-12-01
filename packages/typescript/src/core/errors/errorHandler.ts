@@ -1,50 +1,82 @@
 import { ErrorOptions } from '../../types/index.js';
-import { sanitizeStackTrace } from './stack-sanitizer.js';
+import { toSingleLine } from './log-format.js';
+import { describeThrowable, sanitizeText } from './stack-sanitizer.js';
+import { generateTrackingId } from './tracking-id.js';
 
-/**
- * Generates a tracking ID of format VS-XXXX using uppercase alphanumeric characters.
- */
-function generateTrackingId(): string {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  let trackingSuffix = '';
-  for (let i = 0; i < 4; i++) {
-    const randomIndex = Math.floor(Math.random() * chars.length);
-    trackingSuffix += chars.charAt(randomIndex);
+/** How many `error.cause` links are followed when logging. */
+const MAX_CAUSE_DEPTH = 5;
+
+/** The one client-facing shape of a masked error (identical in the Python package). */
+export interface MaskedErrorBody {
+  error: 'Internal Server Error';
+  message: string;
+  trackingId: string;
+}
+
+function causeOf(value: unknown): unknown {
+  try {
+    return typeof value === 'object' && value !== null ? (value as { cause?: unknown }).cause : undefined;
+  } catch {
+    return undefined;
   }
-  return `VS-${trackingSuffix}`;
+}
+
+/** The thrown value followed by its `cause` chain (bounded, cycle-safe), sanitized and bounded in size. */
+function describeWithCauses(error: unknown): string {
+  const parts = [describeThrowable(error)];
+  const seen = new Set<unknown>([error]);
+  let current = causeOf(error);
+  while (current !== undefined && current !== null && !seen.has(current) && parts.length <= MAX_CAUSE_DEPTH) {
+    seen.add(current);
+    parts.push(`Caused by: ${describeThrowable(current)}`);
+    current = causeOf(current);
+  }
+  return sanitizeText(parts.join('\n'));
+}
+
+function messageOf(error: unknown): string {
+  try {
+    if (error instanceof Error) {
+      const message: unknown = error.message;
+      return typeof message === 'string' ? message : describeThrowable(message);
+    }
+  } catch {
+    // Mesaj okunamıyorsa genel tanıma düşülür.
+  }
+  return describeThrowable(error);
 }
 
 /**
- * Handles unhandled errors by logging them internally and returning a sanitized client-side error.
- * 
- * Server-side logs receive the sanitized stack trace (sensitive paths, IPs, and DB info redacted).
- * Client-side responses receive only a generic error message and a tracking ID.
+ * Builds the masked payload for an unhandled error and logs it.
+ *
+ * The server log gets one line: tracking ID, sanitized stack trace and `cause` chain
+ * (credentials, paths, IPs and SQL redacted; line breaks escaped so entries cannot be forged).
+ * The client gets the tracking ID only. With `maskErrors: false` the client also gets the error
+ * message, passed through the same sanitizer and cut to the same length (after redaction).
  */
-export function handleError(error: unknown, options?: ErrorOptions): Response {
-  const trackingId = generateTrackingId();
+export function maskError(error: unknown, options?: ErrorOptions): MaskedErrorBody {
+  const trackingId = generateTrackingId('VS-');
+  // Yalnızca açıkça `false` verilirse kapatılır; hatalı türde bir değer korumayı devre dışı bırakmaz.
   const mask = options?.maskErrors !== false;
   const log = options?.logErrors !== false;
 
   if (log) {
-    // Sanitize the stack trace before logging to prevent accidental leakage in log aggregators
-    const sanitizedTrace = error instanceof Error || typeof error === 'string'
-      ? sanitizeStackTrace(error)
-      : String(error);
-    console.error(`[VibeShield] [${trackingId}] Unhandled exception captured:\n${sanitizedTrace}`);
+    console.error(`[VibeShield] [${trackingId}] Unhandled exception captured: ${toSingleLine(describeWithCauses(error))}`);
   }
 
-  const rawMessage = error instanceof Error ? error.message : String(error);
-
-  const responseBody = {
+  return {
     error: 'Internal Server Error',
-    message: mask
-      ? `An unexpected error occurred. Please contact support with code: ${trackingId}`
-      : rawMessage,
-    code: 'INTERNAL_SERVER_ERROR',
+    message: mask ? `An unexpected error occurred. Reference: ${trackingId}` : sanitizeText(messageOf(error)),
     trackingId,
   };
+}
 
-  return new Response(JSON.stringify(responseBody), {
+/**
+ * Handles unhandled errors by logging them internally and returning a sanitized client-side error
+ * (`500`, body `{ error, message, trackingId }`).
+ */
+export function handleError(error: unknown, options?: ErrorOptions): Response {
+  return new Response(JSON.stringify(maskError(error, options)), {
     status: 500,
     headers: {
       'Content-Type': 'application/json',
