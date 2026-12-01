@@ -120,6 +120,10 @@ def test_crypto_helpers_are_importable_from_their_domain_package():
         verify_password,
     )
 
+    for function in (decrypt_aes, encrypt_aes, generate_hmac, hash_password, process_crypto_fields, verify_hmac, verify_password):
+        assert callable(function)
+        assert getattr(vibeshield, function.__name__) is function
+
 
 def test_crypto_helpers_are_exported_from_the_package_root():
     """I-01 / R26: the documented helpers are reachable as `from vibeshield import ...`."""
