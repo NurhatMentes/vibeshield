@@ -608,19 +608,23 @@ real code bases expect fewer detections and more noise than in the tables, as th
   A subscript of `__builtins__` or `globals()` (`__builtins__['eval'](x)`, `globals()['eval'](x)`) is not. A variable is
   "non-literal" whether it holds user input or a constant, so `spawn(process.execPath, [script])` is reported as `critical` and
   `subprocess.run(['git', *args])` as `warning`.
-- **Constants only in their own scope.** A name assigned exactly once in a scope (a JavaScript block, a Python function body
-  or the module), outside a branch, with a constant value (string literals, a number, `true` / `False` / `None`, an object or
-  dict literal, `dict(...)`, or another such constant, for up to four steps) is resolved at a later use in the same scope:
-  `const opts = { shell: true }; spawn(cmd, args, opts)`, `{ ...opts }`, `kw = {'shell': True}; subprocess.run(cmd, **kw)`,
-  `use_shell = True; subprocess.run(cmd, shell=use_shell)`, `const m = 'exec'; cp[m](cmd)` and
-  `name = 'system'; getattr(os, name)(c)` are reported like the inline form, on the line of the call; `{ shell: false }` and
-  `shell=False` held in a constant stay clean. Anything else keeps the result of an unknown value (a `shell` option of unknown
-  value counts as set, a member name of unknown value is not followed): a name assigned twice anywhere in the scope (also later,
-  or in a nested block), assigned under an `if`, bound as a parameter or loop variable, changed through a member
-  (`opts.shell = x`, `kw['shell'] = x`), or set from a call (`opts = getOptions()`). The constant is not
-  followed into a nested block or function (`const m = 'exec'; if (x) { cp[m](cmd) }` and a module-level `kw` used inside a
-  `def` are not found; an arrow function without braces belongs to the enclosing block), nor across calls or files. At most
-  512 constants are remembered per scope.
+- **Constants only in their own scope, and only to add findings.** A name assigned exactly once in a scope (a JavaScript
+  block, a Python function body or the module), outside a branch, with a constant value (string literals, a number,
+  `true` / `False` / `None`, an object or dict literal, `dict(...)`, or another such constant, for up to four steps) is resolved
+  at a later use in the same scope: `const opts = { shell: true }; spawn(cmd, args, opts)`, `{ ...opts }`,
+  `kw = {'shell': True}; subprocess.run(cmd, **kw)`, `const m = 'exec'; cp[m](cmd)` and `name = 'system'; getattr(os, name)(c)`
+  are reported like the inline form, on the line of the call (`getattr` with a non-literal name keeps its
+  `py-dynamic-attribute` finding as well). A constant can only add a finding or raise its severity, never remove or lower one:
+  a constant `false` written in the call (`shell=use_shell`, `{ shell: useShell }`, `{ shell }`) still counts as a set
+  option, a member name that is not a sink leaves the result as it was, and both suites check every shared case and both
+  corpora against a pinned snapshot of the results before this feature (`test-vectors/static-detectors-baseline.json`). A
+  `shell` set to a false constant inside an options constant (`const opts = { shell: false }`) is simply not added. Anything
+  else keeps the result of an unknown value: a name assigned twice anywhere in the scope (also later, or in a nested block),
+  assigned under an `if`, bound as a parameter or loop variable, changed through a member or `Object.assign`
+  (`opts.shell = x`, `kw['shell'] = x`), set from a call (`opts = getOptions()`), or any name in a Python file that uses
+  `globals()`, `setattr` or `exec`. The constant is not followed into a nested block or function
+  (`const m = 'exec'; if (x) { cp[m](cmd) }` and a module-level `kw` used inside a `def` are not found; an arrow function
+  without braces belongs to the enclosing block), nor across calls or files. At most 512 constants are remembered per scope.
 - **Names without a visible origin.** A bare `run(...)`, `system(...)`, `fork(...)`, `popen(...)`, `loads(...)` or `unserialize(...)` is only
   matched when the file shows where the name comes from (import, `require`, alias) or it is written with its module
   (`os.system`). A module name built at run time (`require('node-' + 'serialize')`) is not followed.

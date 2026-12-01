@@ -8863,7 +8863,7 @@
    }
   },
   {
-   "name": "constant options object: shell false, through a variable, a spread or a constant value, stays a literal command",
+   "name": "constant options object: shell false held in an object constant stays a literal command; a false constant written in the call does not switch shell off",
    "detector": "rce",
    "language": "javascript",
    "code": "const { spawn, execFile } = require('child_process');\nconst opts = { shell: false };\nspawn('ls', ['-la'], opts);\nspawn('ls', ['-la'], { ...opts });\nconst useShell = false;\nspawn('ls', ['-la'], { shell: useShell });\nconst shell = null;\nspawn('ls', ['-la'], { shell });",
@@ -8877,11 +8877,11 @@
      4
     ],
     [
-     "js-child-process-literal",
+     "js-child-process-shell-option",
      6
     ],
     [
-     "js-child-process-literal",
+     "js-child-process-shell-option",
      8
     ]
    ],
@@ -8907,19 +8907,19 @@
       "excerpt": "spawn('…', ['…'], { ...opts });"
      },
      {
-      "rule": "js-child-process-literal",
+      "rule": "js-child-process-shell-option",
       "line": 6,
-      "severity": "warning",
-      "pattern": "child_process call with a constant command",
-      "suggestion": "Keep the command constant and never append request data to it. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "severity": "critical",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
+      "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "excerpt": "spawn('…', ['…'], { shell: useShell });"
      },
      {
-      "rule": "js-child-process-literal",
+      "rule": "js-child-process-shell-option",
       "line": 8,
-      "severity": "warning",
-      "pattern": "child_process call with a constant command",
-      "suggestion": "Keep the command constant and never append request data to it. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "severity": "critical",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
+      "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "excerpt": "spawn('…', ['…'], { shell });"
      }
     ]
@@ -9402,7 +9402,7 @@
    }
   },
   {
-   "name": "constant keyword arguments: shell=False through a dict, dict() or a constant stays without the shell rule",
+   "name": "constant keyword arguments: shell=False inside a dict or dict() constant stays without the shell rule; shell=<false constant> keeps it",
    "detector": "rce",
    "language": "python",
    "code": "import subprocess\nkw = {'shell': False}\nsubprocess.run(cmd, **kw)\nkw2 = dict(shell=None)\nsubprocess.run(cmd, **kw2)\nuse_shell = False\nsubprocess.run(cmd, shell=use_shell)",
@@ -9416,7 +9416,7 @@
      5
     ],
     [
-     "py-process-dynamic-command",
+     "py-subprocess-shell",
      7
     ]
    ],
@@ -9442,11 +9442,11 @@
       "excerpt": "subprocess.run(cmd, **kw2)"
      },
      {
-      "rule": "py-process-dynamic-command",
+      "rule": "py-subprocess-shell",
       "line": 7,
-      "severity": "warning",
-      "pattern": "subprocess call with a non-literal program or argument list",
-      "suggestion": "Make sure the program is fixed or comes from an allow-list and no argument is built from a request without validation.",
+      "severity": "critical",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
+      "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "excerpt": "subprocess.run(cmd, shell=use_shell)"
      }
     ]
@@ -9543,14 +9543,22 @@
    }
   },
   {
-   "name": "attribute name held in a constant: getattr, vars() and __dict__ resolve like the literal, without py-dynamic-attribute",
+   "name": "attribute name held in a constant: getattr, vars() and __dict__ resolve like the literal; py-dynamic-attribute is kept",
    "detector": "rce",
    "language": "python",
    "code": "import os\nname = 'system'\ngetattr(os, name)(c)\nrun = getattr(os, name)\nrun(c)\nvars(os)[name](c)\nos.__dict__[name](c)\npart = 'sys'\ngetattr(os, part + 'tem')(c)\nhelper = 'path'\ngetattr(os, helper)",
    "expect": [
     [
+     "py-dynamic-attribute",
+     3
+    ],
+    [
      "py-shell-command",
      3
+    ],
+    [
+     "py-dynamic-attribute",
+     4
     ],
     [
      "py-shell-command",
@@ -9565,8 +9573,16 @@
      7
     ],
     [
+     "py-dynamic-attribute",
+     9
+    ],
+    [
      "py-shell-command",
      9
+    ],
+    [
+     "py-dynamic-attribute",
+     11
     ]
    ],
    "result": {
@@ -9575,12 +9591,28 @@
     "complete": true,
     "findings": [
      {
+      "rule": "py-dynamic-attribute",
+      "line": 3,
+      "severity": "high",
+      "pattern": "getattr() or setattr() with a non-literal attribute name",
+      "suggestion": "Restrict the attribute name with an allow-list before the lookup.",
+      "excerpt": "getattr(os, name)(c)"
+     },
+     {
       "rule": "py-shell-command",
       "line": 3,
       "severity": "critical",
       "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
       "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
       "excerpt": "getattr(os, name)(c)"
+     },
+     {
+      "rule": "py-dynamic-attribute",
+      "line": 4,
+      "severity": "high",
+      "pattern": "getattr() or setattr() with a non-literal attribute name",
+      "suggestion": "Restrict the attribute name with an allow-list before the lookup.",
+      "excerpt": "run = getattr(os, name)"
      },
      {
       "rule": "py-shell-command",
@@ -9607,12 +9639,28 @@
       "excerpt": "os.__dict__[name](c)"
      },
      {
+      "rule": "py-dynamic-attribute",
+      "line": 9,
+      "severity": "high",
+      "pattern": "getattr() or setattr() with a non-literal attribute name",
+      "suggestion": "Restrict the attribute name with an allow-list before the lookup.",
+      "excerpt": "getattr(os, part + '…')(c)"
+     },
+     {
       "rule": "py-shell-command",
       "line": 9,
       "severity": "critical",
       "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
       "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
       "excerpt": "getattr(os, part + '…')(c)"
+     },
+     {
+      "rule": "py-dynamic-attribute",
+      "line": 11,
+      "severity": "high",
+      "pattern": "getattr() or setattr() with a non-literal attribute name",
+      "suggestion": "Restrict the attribute name with an allow-list before the lookup.",
+      "excerpt": "getattr(os, helper)"
      }
     ]
    }
@@ -9742,6 +9790,10 @@
      5
     ],
     [
+     "py-dynamic-attribute",
+     8
+    ],
+    [
      "py-shell-command",
      8
     ]
@@ -9760,12 +9812,324 @@
       "excerpt": "c(cmd)"
      },
      {
+      "rule": "py-dynamic-attribute",
+      "line": 8,
+      "severity": "high",
+      "pattern": "getattr() or setattr() with a non-literal attribute name",
+      "suggestion": "Restrict the attribute name with an allow-list before the lookup.",
+      "excerpt": "getattr(os, n2)(cmd)"
+     },
+     {
       "rule": "py-shell-command",
       "line": 8,
       "severity": "critical",
       "pattern": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
       "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
       "excerpt": "getattr(os, n2)(cmd)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "fail-open: globals() write after a false shell constant",
+   "detector": "rce",
+   "language": "python",
+   "code": "import subprocess\nuse_shell = False\nglobals()['use_shell'] = True\nsubprocess.run(cmd, shell=use_shell)",
+   "expect": [
+    [
+     "py-globals-locals",
+     3
+    ],
+    [
+     "py-subprocess-shell",
+     4
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-globals-locals",
+      "line": 3,
+      "severity": "warning",
+      "pattern": "globals() or locals() call",
+      "suggestion": "Do not expose or modify the symbol table with names that come from input.",
+      "excerpt": "globals()['…'] = True"
+     },
+     {
+      "rule": "py-subprocess-shell",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
+      "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
+      "excerpt": "subprocess.run(cmd, shell=use_shell)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "fail-open: setattr on the module after a false shell constant",
+   "detector": "rce",
+   "language": "python",
+   "code": "import subprocess, sys\nuse_shell = False\nsetattr(sys.modules[__name__], 'use_shell', True)\nsubprocess.run(cmd, shell=use_shell)",
+   "expect": [
+    [
+     "py-subprocess-shell",
+     4
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-subprocess-shell",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
+      "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
+      "excerpt": "subprocess.run(cmd, shell=use_shell)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "fail-open: a false shell constant does not switch shell off",
+   "detector": "rce",
+   "language": "python",
+   "code": "import subprocess\nuse_shell = False\nsubprocess.run(cmd, shell=use_shell)",
+   "expect": [
+    [
+     "py-subprocess-shell",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-subprocess-shell",
+      "line": 3,
+      "severity": "critical",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
+      "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
+      "excerpt": "subprocess.run(cmd, shell=use_shell)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "fail-open: getattr with a constant non-sink name keeps py-dynamic-attribute",
+   "detector": "rce",
+   "language": "python",
+   "code": "import os\nname = 'path'\ngetattr(os, name)(c)",
+   "expect": [
+    [
+     "py-dynamic-attribute",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-dynamic-attribute",
+      "line": 3,
+      "severity": "high",
+      "pattern": "getattr() or setattr() with a non-literal attribute name",
+      "suggestion": "Restrict the attribute name with an allow-list before the lookup.",
+      "excerpt": "getattr(os, name)(c)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "fail-open: getattr with a constant name rewritten through globals()",
+   "detector": "rce",
+   "language": "python",
+   "code": "import os\nname = 'path'\nglobals()['name'] = 'system'\ngetattr(os, name)(c)",
+   "expect": [
+    [
+     "py-globals-locals",
+     3
+    ],
+    [
+     "py-dynamic-attribute",
+     4
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-globals-locals",
+      "line": 3,
+      "severity": "warning",
+      "pattern": "globals() or locals() call",
+      "suggestion": "Do not expose or modify the symbol table with names that come from input.",
+      "excerpt": "globals()['…'] = '…'"
+     },
+     {
+      "rule": "py-dynamic-attribute",
+      "line": 4,
+      "severity": "high",
+      "pattern": "getattr() or setattr() with a non-literal attribute name",
+      "suggestion": "Restrict the attribute name with an allow-list before the lookup.",
+      "excerpt": "getattr(os, name)(c)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "fail-open: getattr on any object with a constant name keeps py-dynamic-attribute",
+   "detector": "rce",
+   "language": "python",
+   "code": "name = 'title'\ngetattr(obj, name)",
+   "expect": [
+    [
+     "py-dynamic-attribute",
+     2
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-dynamic-attribute",
+      "line": 2,
+      "severity": "high",
+      "pattern": "getattr() or setattr() with a non-literal attribute name",
+      "suggestion": "Restrict the attribute name with an allow-list before the lookup.",
+      "excerpt": "getattr(obj, name)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "fail-open: a constant non-sink member name is no weaker than without it",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const cp = require('child_process');\nconst m = 'toString';\ncp[m](x);",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "fail-open: an options constant changed by Object.assign",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const cp = require('child_process');\nconst opts = { shell: false };\nObject.assign(opts, { shell: true });\ncp.spawn(c, a, opts);",
+   "expect": [
+    [
+     "js-child-process-dynamic-command",
+     4
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "js-child-process-dynamic-command",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "child_process spawn/execFile with a non-literal program",
+      "suggestion": "Make sure the program path is fixed or comes from an allow-list, never from a request.",
+      "excerpt": "cp.spawn(c, a, opts);"
+     }
+    ]
+   }
+  },
+  {
+   "name": "fail-open: a false constant in the call options does not switch shell off",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const { spawn } = require('child_process');\nconst useShell = false;\nspawn('ls', ['-la'], { shell: useShell });\nconst shell = null;\nspawn('ls', ['-la'], { shell });",
+   "expect": [
+    [
+     "js-child-process-shell-option",
+     3
+    ],
+    [
+     "js-child-process-shell-option",
+     5
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "js-child-process-shell-option",
+      "line": 3,
+      "severity": "critical",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
+      "suggestion": "Remove the shell option and pass the program and its arguments separately.",
+      "excerpt": "spawn('…', ['…'], { shell: useShell });"
+     },
+     {
+      "rule": "js-child-process-shell-option",
+      "line": 5,
+      "severity": "critical",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
+      "suggestion": "Remove the shell option and pass the program and its arguments separately.",
+      "excerpt": "spawn('…', ['…'], { shell });"
+     }
+    ]
+   }
+  },
+  {
+   "name": "fail-open: a pattern with a quoted key never shadows a sink name",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const { 'run': exec } = helpers;\nexec(cmd);\nconst m = 'run';\nconst { [m]: execSync } = helpers;\nexecSync(cmd);",
+   "expect": [
+    [
+     "js-child-process-exec",
+     2
+    ],
+    [
+     "js-child-process-exec",
+     5
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "js-child-process-exec",
+      "line": 2,
+      "severity": "critical",
+      "pattern": "child_process.exec/execSync or shelljs.exec with a non-literal command",
+      "suggestion": "exec runs its argument through a shell. Use execFile or spawn with an argument array and a fixed program.",
+      "excerpt": "exec(cmd);"
+     },
+     {
+      "rule": "js-child-process-exec",
+      "line": 5,
+      "severity": "critical",
+      "pattern": "child_process.exec/execSync or shelljs.exec with a non-literal command",
+      "suggestion": "exec runs its argument through a shell. Use execFile or spawn with an argument array and a fixed program.",
+      "excerpt": "execSync(cmd);"
      }
     ]
    }

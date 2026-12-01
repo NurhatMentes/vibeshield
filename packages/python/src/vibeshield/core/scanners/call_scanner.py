@@ -11,6 +11,9 @@ value (``const m = 'exec'``, ``kw = {'shell': True}``, ``use_shell = True``). Su
 when the name has no other assignment anywhere in that scope (an index of all assignments is built once,
 on the first candidate), the definition is not inside a branch, and it is read from the same scope after
 the definition. Nothing else is followed: not into nested blocks or functions, not across calls or files.
+A constant may only add a finding or raise its severity: a value that would switch an option off, a
+member name that is not a sink, or a pattern the scanner did not read before never removes or lowers
+what the same code gives without constant tracking.
 
 TypeScript tarafı (``call-scanner.ts``) bu dosyanın karşılığıdır; ikisi aynı kararları vermek zorundadır.
 """
@@ -60,6 +63,10 @@ _JS_DECLARING = frozenset(("const", "let", "var", "function", "class", "as"))
 _PY_DECLARING = frozenset(("def", "class", "as"))
 #: Python statements whose names are all assigned (or removed): ``import a, b``, ``global a``, ``del a``.
 _PY_NAME_STATEMENTS = frozenset(("import", "global", "nonlocal", "del"))
+#: Python names that can rebind any module-level name (``globals()['x'] = 1``, ``setattr(module, 'x', 1)``): no constants then.
+_PY_NAMESPACE_WRITERS = frozenset(("globals", "setattr", "exec", "__setattr__"))
+#: JavaScript calls that change the object given as their first argument (``Object.assign(opts, ...)``).
+_JS_OBJECT_WRITERS = frozenset(("assign", "defineProperty", "defineProperties", "merge", "extend", "mixin"))
 #: Operator characters of compound assignments (``+=``, ``>>=``, ``//=``, ``**=``, ``??=``, Python ``:=``).
 _JS_ASSIGNMENT_OPERATORS = frozenset(("+", "-", "*", "/", "%", "&", "|", "^", "?", "<", ">"))
 _PY_ASSIGNMENT_OPERATORS = frozenset(("+", "-", "*", "/", "%", "&", "|", "^", "@", "<", ">", ":"))
@@ -168,15 +175,19 @@ class _Scope:
 class _WriteIndex:
     """Every place where a name is assigned, declared or possibly changed; built on demand, once per scan."""
 
-    __slots__ = ("is_write", "previous", "next", "def_end")
+    __slots__ = ("is_write", "previous", "next", "def_end", "dynamic")
 
-    def __init__(self, is_write: bytearray, previous: List[int], next_write: List[int], def_end: Dict[int, int]) -> None:
+    def __init__(
+        self, is_write: bytearray, previous: List[int], next_write: List[int], def_end: Dict[int, int], dynamic: bool
+    ) -> None:
         self.is_write = is_write
         #: Previous and next write of the same name, or -1.
         self.previous = previous
         self.next = next_write
         #: Python: token at which the body of the ``def`` at each key ends.
         self.def_end = def_end
+        #: Python: the file writes names dynamically (``globals()``, ``setattr``, ``exec``), so no name is a constant.
+        self.dynamic = dynamic
 
 
 class _CallScanner:
@@ -194,6 +205,8 @@ class _CallScanner:
         self.writes: Optional[_WriteIndex] = None
         #: Set by ``_literal_name`` when a part of the name came from a constant.
         self.name_from_constant = False
+        #: Set by ``_destructured_names`` for a pattern that is only read because of this feature (see ``_declaration``).
+        self.weak_pattern = False
         self.star_modules: List[List[str]] = []
         self.option_cache: Dict[Tuple[str, int], bool] = {}
         self.functions: Set[str] = set()
@@ -335,11 +348,12 @@ class _CallScanner:
             start += 1
         return path if start == 0 else path[start:]
 
-    def _bind(self, name: str, path: List[str], at: int) -> None:
+    def _bind(self, name: str, path: List[str], at: int, weak: bool = False) -> None:
         normal = self._normalize(path)
         joined = ".".join(normal)
         if joined not in self.rules.interesting:
-            self._shadow(name)
+            if not weak:
+                self._shadow(name)
             return
         self._set_binding(name, normal)
         access_rule = self.rules.access.get(joined)
@@ -372,6 +386,8 @@ class _CallScanner:
         if value is None:
             return
         writes = self._write_index()
+        if writes.dynamic:
+            return
         count = self.ctx.tokens.count
         end = count
         if scope is not self.root:
@@ -487,6 +503,7 @@ class _CallScanner:
         mode = 0
         mode_depth = 0
         statement_column = 0
+        dynamic = False
         for i in range(count):
             if not js and first[i] and depth[i] == 0:
                 statement_column = column[i]
@@ -517,6 +534,8 @@ class _CallScanner:
                 continue
             word = text[i]
             write = mode != 0
+            if not js and word in _PY_NAMESPACE_WRITERS:
+                dynamic = True
             if not js:
                 if mode == 2 and word == "in" and depth[i] == mode_depth:
                     mode = 0
@@ -542,6 +561,7 @@ class _CallScanner:
                         (is_punct(i + 1, "+") and is_punct(i + 2, "+")) or (is_punct(i + 1, "-") and is_punct(i + 2, "-"))
                         or (is_punct(i - 1, "+") and is_punct(i - 2, "+")) or (is_punct(i - 1, "-") and is_punct(i - 2, "-"))
                         or (is_punct(i - 1, "(") and is_id(i - 2, "for") and (is_id(i + 1, "of") or is_id(i + 1, "in")))
+                        or (is_punct(i - 1, "(") and is_id(i - 2) and text[i - 2] in _JS_OBJECT_WRITERS)
                     )
                 elif depth[i] == 0:
                     # `a, b = ...` ve `x: int = 1`
@@ -567,7 +587,7 @@ class _CallScanner:
                 previous[i] = before
                 next_write[before] = i
             last[name] = i
-        return _WriteIndex(is_write, previous, next_write, def_end)
+        return _WriteIndex(is_write, previous, next_write, def_end, dynamic)
 
     # ---- expressions -----------------------------------------------------------------------------
 
@@ -629,12 +649,11 @@ class _CallScanner:
                     j = i + 4
                     resolved = True
             elif word in _PY_MEMBER_LOOKUPS and is_punct(i + 1, "(") and word not in self.bindings:
-                self.name_from_constant = False
                 member = self._member_lookup(i)
                 if member is not None:
-                    # `getattr` çağrısının kendi kuralı (değişken adlı `getattr`) da değerlendirilir; ad bir sabitten geldiyse değişken değildir.
-                    if not self.name_from_constant:
-                        self._call([word], i, i + 1, False)
+                    # `getattr` çağrısının kendi kuralı (değişken adlı `getattr`) da değerlendirilir; ad bir sabitten gelse de
+                    # (sabit bir bulguyu yalnızca ekleyebilir, kaldıramaz).
+                    self._call([word], i, i + 1, False)
                     path, j = member
                     resolved = True
             else:
@@ -981,15 +1000,17 @@ class _CallScanner:
             j += 1
         return False
 
-    def _is_false_value(self, start: int, end: int) -> bool:
-        """True when the value in ``[start, end)`` is one of the literals that switch an option off, or a constant holding one."""
+    def _is_false_value(self, start: int, end: int, constants: bool = False) -> bool:
+        """True when the value in ``[start, end)`` is one of the literals that switch an option off. With ``constants``
+        (only inside an object reached through a constant, which is never read without this feature) a constant
+        holding such a literal counts too; in the call itself a constant never switches an option off."""
         tokens = self.ctx.tokens
         kind, text = tokens.kind, tokens.text
         false_values = _JS_FALSE_VALUES if self.js else _PY_FALSE_VALUES
         if end - start != 1:
             return False
         at = start
-        if kind[at] == TOKEN_IDENTIFIER and text[at] not in false_values:
+        if constants and kind[at] == TOKEN_IDENTIFIER and text[at] not in false_values:
             value = self._constant(text[at])
             if value is None or value.token < 0:
                 return False
@@ -1035,7 +1056,7 @@ class _CallScanner:
         while start < limit:
             end = self._next_comma(start, limit)
             if is_id(start, name) and is_punct(start + 1, "=") and not is_punct(start + 2, "="):
-                if not self._is_false_value(start + 2, end):
+                if not self._is_false_value(start + 2, end, level > 0):
                     return True
             elif is_punct(start, "*") and is_punct(start + 1, "*") and self._spread_enables(name, start + 2, end, level):
                 return True
@@ -1065,10 +1086,10 @@ class _CallScanner:
                 entry_end = self._next_comma(entry, closing)
                 named = (js and is_id(entry, name)) or (ctx.is_string(entry) and text[entry] == name)
                 if named and is_punct(entry + 1, ":"):
-                    enabled = not self._is_false_value(entry + 2, entry_end)
+                    enabled = not self._is_false_value(entry + 2, entry_end, level > 0)
                 elif js and is_id(entry, name) and entry + 1 == entry_end:
                     # `{ shell }` kısaltması: değeri aynı adlı sabittir.
-                    enabled = not self._is_false_value(entry, entry_end)
+                    enabled = not self._is_false_value(entry, entry_end, level > 0)
                 elif js and is_punct(entry, ".") and is_punct(entry + 1, ".") and is_punct(entry + 2, "."):
                     enabled = self._spread_enables(name, entry + 3, entry_end, level)
                 elif not js and is_punct(entry, "*") and is_punct(entry + 1, "*"):
@@ -1134,9 +1155,10 @@ class _CallScanner:
 
     # ---- binding statements ----------------------------------------------------------------------
 
-    def _bind_from(self, names: _BindingNames, r: int) -> int:
+    def _bind_from(self, names: _BindingNames, r: int, weak: bool = False) -> int:
         """Binds ``names`` (local name, member or None) to what the expression starting at token ``r`` refers to.
-        Returns the token index after that expression, or -1 when it is not a plain chain."""
+        Returns the token index after that expression, or -1 when it is not a plain chain. A ``weak`` binding
+        only records watched paths and never marks a name as locally redefined."""
         ctx = self.ctx
         start = r
         if self.js and ctx.is_punct(start, "<"):
@@ -1149,8 +1171,9 @@ class _CallScanner:
             start += 1
         chain = self._parse_chain(start) if ctx.is_id(start) or ctx.is_punct(start, "(") else None
         if chain is None:
-            for name, _member in names:
-                self._shadow(name)
+            if not weak:
+                for name, _member in names:
+                    self._shadow(name)
             return -1
         path = self._resolve(chain)
         end = chain[1]
@@ -1161,11 +1184,12 @@ class _CallScanner:
                 path = self._resolve(chain)
                 end = chain[1] + 1
         if not self._ends_statement(end):
-            for name, _member in names:
-                self._shadow(name)
+            if not weak:
+                for name, _member in names:
+                    self._shadow(name)
             return -1
         for name, member in names:
-            self._bind(name, path if member is None else path + [member], start)
+            self._bind(name, path if member is None else path + [member], start, weak)
         return end
 
     def _destructured_names(self, open_at: int, closing: int) -> Optional[_BindingNames]:
@@ -1190,9 +1214,13 @@ class _CallScanner:
                 if _MEMBER_NAME.fullmatch(text[k]) is None or not ctx.is_id(k + 2):
                     return None
                 names.append((text[k + 2], text[k]))
+                self.weak_pattern = True
             elif ctx.is_punct(k, "["):
                 # `{ ['exec']: run }`: hesaplanan anahtar yalnızca sabit bir adsa izlenir.
+                self.name_from_constant = False
                 computed = self._subscript_name(k)
+                if self.name_from_constant:
+                    self.weak_pattern = True
                 after = ctx.tokens.close[k] + 1
                 if computed is None or not ctx.is_punct(after, ":") or not ctx.is_id(after + 1):
                     return None
@@ -1222,8 +1250,14 @@ class _CallScanner:
                 names = [(text[at], None)]
                 after = at + 1
             elif is_punct(at, "{") and close[at] >= 0 and close[at] - at <= _MAX_LITERAL_TOKENS:
+                self.weak_pattern = False
                 names = self._destructured_names(at, close[at])
                 after = close[at] + 1
+                if names is not None and self.weak_pattern:
+                    # Bu desen sabit izlemeden önce hiç okunmuyordu: yalnızca izlenen yolları bağlar, hiçbir adı gölgelemez.
+                    if is_punct(after, "=") and not is_punct(after + 1, "="):
+                        self._bind_from(names, after + 1, True)
+                    return
             if names is None:
                 return
             if is_punct(after, ":"):

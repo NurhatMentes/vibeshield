@@ -88,8 +88,8 @@ import subprocess
 options = {"shell": True}
 subprocess.run(command, **options)    # like shell=True written in the call
 name = "system"
-getattr(os, name)(command)            # like os.system(command)
-""", ["py-subprocess-shell", "py-shell-command"], "python"),
+getattr(os, name)(command)            # like os.system(command); py-dynamic-attribute stays
+""", ["py-subprocess-shell", "py-dynamic-attribute", "py-shell-command"], "python"),
 ]
 
 for title, code, expected, language in scenarios:
