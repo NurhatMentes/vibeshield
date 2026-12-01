@@ -197,7 +197,7 @@ class TestDeserializationProtector:
         """Verify that yaml.load without SafeLoader is caught."""
         res = detect_unsafe_deserialization("import yaml\nyaml.load(data)")
         assert [(f["rule"], f["line"], f["pattern"]) for f in res["findings"]] == [
-            ("py-yaml-load", 2, "yaml.load/load_all without a safe loader")
+            ("py-yaml-load", 2, "yaml.load, load_all or full_load without a safe loader")
         ]
 
     def test_detect_unsafe_deserialization_yaml_load_safe_loader(self):

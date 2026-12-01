@@ -6,6 +6,10 @@ reports it when no authentication-looking identifier is visible in the route's o
 router-level guard of the same file. It cannot see guards that live in another file, and it cannot
 tell whether a visible guard is correct.
 
+Only objects that look like a router are considered: a name assigned from a framework constructor
+in the same file (``express()``, ``Router()``, ``Flask(...)``, ``APIRouter(...)``, ...) or a conventional name
+(``app``, ``router``, ``server``, names ending in ``Router`` / ``_bp`` / ``app``). ``axios.post('/x')`` is not a route.
+
 TypeScript tarafı (``route-scanner.ts``) bu dosyanın karşılığıdır; ikisi aynı kararları vermek zorundadır.
 """
 import re
@@ -19,7 +23,8 @@ _MAX_ROUTER_GUARDS = 64
 _MAX_DECORATORS = 16
 _MAX_BODY_STATEMENTS = 2000
 _MAX_HANDLER_TOKENS = 2000
-_CHECK_RANK = {"object-reference": 1, "state-changing": 2, "admin": 3}
+_MAX_FUNCTION_BODIES = 4
+_CHECK_RANK = {"unguarded": 0, "object-reference": 1, "state-changing": 2, "admin": 3}
 _PARAM_PATTERNS = (
     re.compile(r"^:([A-Za-z0-9_]+)"),
     re.compile(r"^<(?:[A-Za-z0-9_]+:)?([A-Za-z0-9_]+)>\Z"),
@@ -32,6 +37,11 @@ _STATE_CHANGING_LITERALS = frozenset(("POST", "PUT", "PATCH", "DELETE"))
 
 _auth = STATIC_DETECTOR_DATA["auth"]
 _GUARD_IDENTIFIER = re.compile(_auth["guardIdentifier"])
+_GUARD_IDENTIFIER_BY_LANGUAGE = {
+    "javascript": re.compile(_auth["guardIdentifierByLanguage"]["javascript"]),
+    "python": re.compile(_auth["guardIdentifierByLanguage"]["python"]),
+}
+_GUARD_NEGATION = re.compile(_auth["guardNegation"])
 _GUARD_STRINGS = frozenset(_auth["guardStrings"])
 _ADMIN_SEGMENTS = frozenset(_auth["adminSegments"])
 _PUBLIC_SEGMENTS = frozenset(_auth["publicSegments"])
@@ -40,9 +50,15 @@ _STATE_CHANGING = frozenset(_auth["stateChangingMethods"])
 _JS_ROUTE_METHODS = frozenset(_auth["jsRouteMethods"])
 _PY_ROUTE_METHODS = frozenset(_auth["pythonRouteMethods"])
 _NEXT_METHODS = frozenset(_auth["nextMethods"])
+_FRAMEWORK_CONSTRUCTORS = frozenset(_auth["frameworkConstructors"])
+_CONVENTIONAL_RECEIVERS = frozenset(_auth["conventionalReceivers"])
+_CONVENTIONAL_SUFFIXES = tuple(_auth["conventionalReceiverSuffixes"])
 _ROUTE_RULES: Dict[str, Dict[str, Any]] = {
     rule["pattern"]["check"]: rule for rule in STATIC_DETECTOR_DATA["rules"] if rule["pattern"]["kind"] == "route"
 }
+
+#: (first token, last token, parameter list) of one function definition
+_FunctionBody = Tuple[int, int, int]
 
 
 def _ascii_lower(text: str) -> str:
@@ -63,6 +79,10 @@ def _is_id_like(name: str) -> bool:
     return plain == "id" or plain.endswith("id") or plain == "uuid" or plain == "pk"
 
 
+def _is_public_path(path: str) -> bool:
+    return any(segment in _PUBLIC_SEGMENTS for segment in _ascii_lower(path).split("/"))
+
+
 def classify_route(method: str, path: str, receiver: str) -> Optional[str]:
     """Decides which check, if any, a route with this method and path calls for. A router whose name
     contains ``admin`` (``adminRouter``, ``admin_bp``) makes every route on it an admin route."""
@@ -72,7 +92,7 @@ def classify_route(method: str, path: str, receiver: str) -> Optional[str]:
     if method == "use":
         return None
     if method in _STATE_CHANGING:
-        return None if any(segment in _PUBLIC_SEGMENTS for segment in segments) else "state-changing"
+        return None if _is_public_path(path) else "state-changing"
     if method != "get" and method != "head" and method != "route":
         return None
     id_parameter = False
@@ -91,6 +111,7 @@ class _RouteScanner:
         self.ctx = ctx
         tokens = ctx.tokens
         count, kind, text = tokens.count, tokens.kind, tokens.text
+        self._language_guard = _GUARD_IDENTIFIER_BY_LANGUAGE[ctx.language]
         marks = bytearray(count)
         for sequence in _auth["guardSequences"]:
             for at in ctx.occurrences(sequence):
@@ -110,12 +131,19 @@ class _RouteScanner:
                 total += 1
             evidence[i + 1] = total
         self._evidence = evidence
+        self._routers: Set[str] = set()
+        self._collect_routers()
 
     def _is_guard_name(self, name: str) -> bool:
         cached = self._guard_cache.get(name)
         if cached is not None:
             return cached
-        result = _GUARD_IDENTIFIER.search(_ascii_lower(name).replace("_", "")) is not None
+        plain = _ascii_lower(name).replace("_", "")
+        # `noAuth`, `skipAuth`, `publicRoute` koruma değil, korumanın kaldırıldığını söyleyen adlardır.
+        result = (
+            (_GUARD_IDENTIFIER.search(plain) is not None or self._language_guard.search(plain) is not None)
+            and _GUARD_NEGATION.search(plain) is None
+        )
         self._guard_cache[name] = result
         return result
 
@@ -129,8 +157,43 @@ class _RouteScanner:
         if check is None:
             return
         rule = _ROUTE_RULES.get(check)
-        if rule is not None:
+        if rule is not None and (rule["language"] == "any" or rule["language"] == self.ctx.language):
             self.ctx.report(rule, at)
+
+    def _collect_routers(self) -> None:
+        """Names assigned from a framework constructor: ``const app = express()``, ``router = APIRouter(...)``."""
+        ctx = self.ctx
+        tokens = ctx.tokens
+        count, text = tokens.count, tokens.text
+        is_id, is_punct = ctx.is_id, ctx.is_punct
+        for i in range(count - 2):
+            if not is_id(i) or not is_punct(i + 1, "=") or is_punct(i + 2, "="):
+                continue
+            j = i + 2
+            if is_id(j, "new") or is_id(j, "await"):
+                j += 1
+            if not is_id(j):
+                continue
+            if text[j] == "require" and is_punct(j + 1, "(") and ctx.is_string(j + 2) and is_punct(j + 3, ")") and is_punct(j + 4, "("):
+                if text[j + 2] in _FRAMEWORK_CONSTRUCTORS:
+                    self._routers.add(text[i])
+                continue
+            last = text[j]
+            j += 1
+            segments = 0
+            while segments < 4 and is_punct(j, ".") and is_id(j + 1):
+                last = text[j + 1]
+                j += 2
+                segments += 1
+            if is_punct(j, "(") and last in _FRAMEWORK_CONSTRUCTORS:
+                self._routers.add(text[i])
+
+    def _is_router(self, name: str) -> bool:
+        if name == "":
+            return False
+        if name in self._routers or name in _CONVENTIONAL_RECEIVERS:
+            return True
+        return _ascii_lower(name).endswith(_CONVENTIONAL_SUFFIXES)
 
     def _arguments_end(self, open_at: int) -> int:
         """End (exclusive) of the argument list that opens at token ``open_at``."""
@@ -152,12 +215,12 @@ class _RouteScanner:
 
     # ---- JavaScript: Express-style routers -------------------------------------------------------
 
-    def _function_bodies(self) -> Dict[str, Tuple[int, int]]:
+    def _function_bodies(self) -> Dict[str, List[_FunctionBody]]:
         """Token ranges of ``function name(...) { ... }`` and ``const name = (...) => { ... }`` bodies, by name."""
         ctx = self.ctx
         tokens = ctx.tokens
         count, text, close = tokens.count, tokens.text, tokens.close
-        bodies: Dict[str, Tuple[int, int]] = {}
+        bodies: Dict[str, List[_FunctionBody]] = {}
         for i in range(count):
             if not ctx.is_id(i):
                 continue
@@ -181,18 +244,26 @@ class _RouteScanner:
             # Parametrelerden sonra dönüş tipi ya da `=>` gelebilir; gövdenin açılış ayracı yakında olmalı.
             for k in range(close[params] + 1, min(count, close[params] + 1 + _MAX_DECORATORS)):
                 if ctx.is_punct(k, "{"):
-                    if close[k] >= 0 and name not in bodies:
-                        bodies[name] = (i, close[k])
+                    if close[k] >= 0:
+                        found = bodies.get(name)
+                        if found is None:
+                            bodies[name] = [(i, close[k], params)]
+                        elif len(found) < _MAX_FUNCTION_BODIES:
+                            found.append((i, close[k], params))
                     break
                 if ctx.is_punct(k, ";"):
                     break
         return bodies
 
-    def _scan_express(self) -> None:
+    def _handler_is_guarded(self, bodies: Dict[str, List[_FunctionBody]], name: str) -> bool:
+        """True when ``name`` is defined in this file and every definition shows a guard."""
+        found = bodies.get(name)
+        return found is not None and all(self._guarded(body[0], body[1]) for body in found)
+
+    def _scan_express(self, bodies: Dict[str, List[_FunctionBody]]) -> None:
         ctx = self.ctx
         tokens = ctx.tokens
         count, text, open_of = tokens.count, tokens.text, tokens.open
-        bodies = self._function_bodies()
         router_guards: List[Tuple[str, Optional[str], int]] = []
         guarded_receivers: Set[str] = set()
         guarded_mounts: Set[str] = set()
@@ -215,11 +286,20 @@ class _RouteScanner:
                     receiver = previous[1]
                     if path is None:
                         path = previous[0]
+            # `axios.post('/x')`, `cache.get('/x')`, `request(app).delete('/x')` yönlendirici değildir.
+            if not self._is_router(receiver):
+                continue
             if path is not None:
                 chained_paths[open_at] = (path, receiver)
             if method == "use" and self._guarded(open_at + 1, self._arguments_end(open_at)):
+                # `/api/*` gibi bir önek, yıldızdan önceki yolu korur.
+                prefix = path
+                if prefix is not None:
+                    star = prefix.find("*")
+                    if star >= 0:
+                        prefix = prefix[:star]
                 if len(router_guards) < _MAX_ROUTER_GUARDS:
-                    router_guards.append((receiver, path, i))
+                    router_guards.append((receiver, prefix, i))
                 guarded_receivers.add(receiver)
                 guarded_mounts.update(self._direct_arguments(open_at))
                 continue
@@ -238,66 +318,108 @@ class _RouteScanner:
                 for guard_receiver, prefix, guard_token in router_guards
             ):
                 continue
-            covered = False
-            for name in self._direct_arguments(open_at):
-                body = bodies.get(name)
-                if (body is not None and self._guarded(body[0], body[1])) or (method == "use" and name in guarded_receivers):
-                    covered = True
-                    break
-            if covered:
+            if any(
+                self._handler_is_guarded(bodies, name) or (method == "use" and name in guarded_receivers)
+                for name in self._direct_arguments(open_at)
+            ):
                 continue
             self._report(check, token)
 
     # ---- JavaScript: Next.js handler exports -----------------------------------------------------
 
-    def _scan_next_handlers(self) -> None:
+    def _is_pages_signature(self, params: int) -> bool:
+        """True when the parameter list at ``params`` looks like ``(req, res)``."""
+        ctx = self.ctx
+        text, close = ctx.tokens.text, ctx.tokens.close
+        if not ctx.is_punct(params, "(") or not ctx.is_id(params + 1) or text[params + 1] not in _PAGES_REQUEST_NAMES:
+            return False
+        closing = min(close[params], params + _MAX_DECORATORS * 2) if close[params] >= 0 else params + 1
+        for k in range(params + 2, closing):
+            if ctx.is_id(k) and text[k] in _PAGES_RESPONSE_NAMES:
+                return True
+        return False
+
+    def _pages_handler_changes_state(self, start: int, end: int) -> bool:
+        """A pages-API handler has no method in its name: it changes state unless it only lets ``GET`` through."""
+        ctx = self.ctx
+        text = ctx.tokens.text
+        changes_state = False
+        reads_only = False
+        for k in range(start, min(end, start + _MAX_HANDLER_TOKENS)):
+            if not ctx.is_string(k):
+                continue
+            if text[k] == "GET":
+                reads_only = True
+            elif text[k] in _STATE_CHANGING_LITERALS:
+                changes_state = True
+        return changes_state or not reads_only
+
+    def _scan_next_handlers(self, bodies: Dict[str, List[_FunctionBody]]) -> None:
         ctx = self.ctx
         tokens = ctx.tokens
         count, text, close = tokens.count, tokens.text, tokens.close
-        exports_at = [i for i in range(count) if ctx.is_id(i, "export") and ctx.starts_line(i)]
+        is_id, is_punct = ctx.is_id, ctx.is_punct
+        exports_at = [i for i in range(count) if is_id(i, "export") and ctx.starts_line(i)]
         for e, i in enumerate(exports_at):
             end = exports_at[e + 1] if e + 1 < len(exports_at) else count
             j = i + 1
-            is_default = ctx.is_id(j, "default")
+            is_default = is_id(j, "default")
             if is_default:
                 j += 1
-            if ctx.is_id(j, "async"):
+
+            if not is_default and is_punct(j, "{") and close[j] >= 0:
+                # `async function POST() {}` ... `export { POST }` ya da `export { handler as POST }`
+                k = j + 1
+                stop = min(close[j], j + _MAX_ROUTER_GUARDS)
+                while k < stop:
+                    if not is_id(k) or is_id(k, "as"):
+                        k += 1
+                        continue
+                    local = text[k]
+                    exported = text[k + 2] if is_id(k + 1, "as") and is_id(k + 2) else local
+                    if is_id(k + 1, "as"):
+                        k += 2
+                    k += 1
+                    if exported not in _NEXT_METHODS or exported == "GET":
+                        continue
+                    if local in bodies and not self._handler_is_guarded(bodies, local):
+                        self._report("state-changing", i)
+                continue
+            if is_default and is_id(j) and not is_id(j, "async") and not is_id(j, "function") and not is_punct(j + 1, "(") and not is_punct(j + 1, "="):
+                # `const handler = async (req, res) => {...}` ... `export default handler`
+                found = bodies.get(text[j])
+                if found is None or not any(self._is_pages_signature(body[2]) for body in found):
+                    continue
+                if self._handler_is_guarded(bodies, text[j]):
+                    continue
+                if any(self._pages_handler_changes_state(body[0], body[1]) for body in found):
+                    self._report("state-changing", i)
+                continue
+
+            if is_id(j, "async"):
                 j += 1
             method: Optional[str] = None
             pages_handler = False
-            if ctx.is_id(j, "function"):
-                named = ctx.is_id(j + 1)
+            if is_id(j, "function"):
+                named = is_id(j + 1)
                 params = j + 2 if named else j + 1
                 if not is_default and named and text[j + 1] in _NEXT_METHODS:
                     method = text[j + 1]
-                elif is_default and ctx.is_punct(params, "(") and ctx.is_id(params + 1) and text[params + 1] in _PAGES_REQUEST_NAMES:
-                    closing = min(close[params], params + _MAX_DECORATORS * 2) if close[params] >= 0 else params + 1
-                    for k in range(params + 2, closing):
-                        if ctx.is_id(k) and text[k] in _PAGES_RESPONSE_NAMES:
-                            pages_handler = True
+                elif is_default:
+                    pages_handler = self._is_pages_signature(params)
+            elif is_default and is_punct(j, "("):
+                # `export default async (req, res) => {...}`
+                pages_handler = close[j] >= 0 and is_punct(close[j] + 1, "=") and is_punct(close[j] + 2, ">") and self._is_pages_signature(j)
             elif (
-                not is_default and (ctx.is_id(j, "const") or ctx.is_id(j, "let")) and ctx.is_id(j + 1)
-                and text[j + 1] in _NEXT_METHODS and ctx.is_punct(j + 2, "=")
+                not is_default and (is_id(j, "const") or is_id(j, "let")) and is_id(j + 1)
+                and text[j + 1] in _NEXT_METHODS and is_punct(j + 2, "=")
             ):
                 method = text[j + 1]
             if method is None and not pages_handler:
                 continue
             if self._guarded(i, end):
                 continue
-            if pages_handler:
-                # Yöntem bilinmiyor: yalnızca GET'e izin verdiği görülmüyorsa durum değiştiren işleyici sayılır.
-                changes_state = False
-                reads_only = False
-                for k in range(i, min(end, i + _MAX_HANDLER_TOKENS)):
-                    if not ctx.is_string(k):
-                        continue
-                    if text[k] == "GET":
-                        reads_only = True
-                    elif text[k] in _STATE_CHANGING_LITERALS:
-                        changes_state = True
-                if changes_state or not reads_only:
-                    self._report("state-changing", i)
-            elif method != "GET":
+            if self._pages_handler_changes_state(i, end) if pages_handler else method != "GET":
                 self._report("state-changing", i)
 
     # ---- Python: Flask / FastAPI decorators ------------------------------------------------------
@@ -372,6 +494,8 @@ class _RouteScanner:
                 continue
             method = names[-1]
             receiver = names[-2]
+            if not self._is_router(receiver):
+                continue
             if method == "before_request":
                 # Flask: `@bp.before_request` işlevi kimlik denetimi yapıyorsa o blueprint korunur.
                 start, end = extent_of(statement)
@@ -397,12 +521,16 @@ class _RouteScanner:
                     methods = listed
             sites.append((i, statement, methods, text[j + 1], receiver))
 
+        # Dosyada kimlik doğrulamaya dair hiçbir iz yoksa salt okunur yollar da bildirilir.
+        file_shows_no_guard = self._evidence[count] == 0
         for token, statement, methods, path, receiver in sites:
             check: Optional[str] = None
             for method in methods:
                 candidate = classify_route(method, path, receiver)
                 if candidate is not None and (check is None or _CHECK_RANK[candidate] > _CHECK_RANK[check]):
                     check = candidate
+            if check is None and file_shows_no_guard and not _is_public_path(path):
+                check = "unguarded"
             if check is None or receiver in guarded_receivers:
                 continue
             start, end = extent_of(statement)
@@ -414,8 +542,9 @@ class _RouteScanner:
         if self.ctx.language == "python":
             self._scan_decorators()
         else:
-            self._scan_express()
-            self._scan_next_handlers()
+            bodies = self._function_bodies()
+            self._scan_express(bodies)
+            self._scan_next_handlers(bodies)
 
 
 def scan_routes(ctx: ScanContext) -> None:

@@ -17,7 +17,7 @@ from vibeshield import (
 )
 from vibeshield.core.scanners.rules import STATIC_DETECTOR_DATA
 from vibeshield.core.scanners.scan_context import DEFAULT_SCAN_MAX_LENGTH, MAX_EXCERPT_LENGTH, MAX_SCAN_FINDINGS
-from vibeshield.core.scanners.source_lexer import TOKEN_STRING, lex_source, tokenize
+from vibeshield.core.scanners.source_lexer import MAX_RECOVERIES, TOKEN_STRING, lex_source, tokenize
 
 ROOT = Path(__file__).resolve().parents[3]
 VECTORS = json.loads((ROOT / "test-vectors" / "static-detectors.json").read_text(encoding="utf-8"))["cases"]
@@ -61,6 +61,24 @@ def test_rule_table_is_the_shared_json_file():
     assert STATIC_DETECTOR_DATA["defaultBindings"] == RULE_FILE["defaultBindings"]
     assert list(STATIC_DETECTOR_RULES) == RULE_FILE["rules"]
     assert isinstance(STATIC_DETECTOR_RULES, tuple)
+
+
+def test_public_rule_table_is_a_read_only_copy():
+    """Changing the exported table must not change what the detectors do."""
+    with pytest.raises(TypeError):
+        STATIC_DETECTOR_RULES[0]["severity"] = "warning"
+    eval_rule = next(rule for rule in STATIC_DETECTOR_RULES if rule["id"] == "py-eval")
+    eval_rule["pattern"]["args"] = "static"
+    assert detect_rce_patterns("eval(x)")["findings"][0]["severity"] == "critical"
+    assert next(rule for rule in STATIC_DETECTOR_DATA["rules"] if rule["id"] == "py-eval")["pattern"]["args"] == "dynamic"
+    eval_rule["pattern"]["args"] = "dynamic"
+
+
+def test_literal_argument_rules_say_that_the_argument_is_constant():
+    literal_rules = [rule for rule in STATIC_DETECTOR_RULES if rule["id"].endswith("-literal")]
+    assert len(literal_rules) > 5
+    for rule in literal_rules:
+        assert "The argument here is a constant" in rule["suggestion"]
 
 
 def test_rule_table_rows_are_complete():
@@ -222,6 +240,55 @@ def test_every_result_is_marked_heuristic():
     assert detect_missing_auth_middleware("@app.get('/')\ndef home(): pass")["heuristic"] is True
 
 
+# ---- a construct that is never closed is reported, not trusted (H2) --------------------------
+
+def _incomplete(line):
+    return {
+        "rule": "scan-incomplete",
+        "line": line,
+        "severity": "high",
+        "pattern": "Template literal, block comment, JSX text or multi-line string that is never closed",
+        "suggestion": (
+            "The construct that opens on this line is still open at the end of the input, so the code after it could not be "
+            "classified reliably. The scan restarted on the next line; review the rest of the file by hand."
+        ),
+        "excerpt": "",
+    }
+
+
+_OPENERS = [
+    ("const a = 1;\nconst s = `abc;\nconst b = 2;\n", "javascript"),
+    ("const a = 1;\n/* abc\nconst b = 2;\n", "javascript"),
+    ("const a = 1;\nconst A = <div><div>x</div> open\nconst b = 2;\n", "javascript"),
+    ("a = 1\ns = '''abc\nb = 2\n", "python"),
+    ('a = 1\ns = f"""abc {a}\nb = 2\n', "python"),
+]
+
+
+@pytest.mark.parametrize("detect", ALL_DETECTORS)
+def test_unterminated_construct_is_unsafe_and_incomplete(detect):
+    for source, language in _OPENERS:
+        assert detect(source, language=language) == {"safe": False, "heuristic": True, "complete": False, "findings": [_incomplete(2)]}
+
+
+def test_scanning_continues_after_the_opening_line():
+    result = detect_rce_patterns("const s = `abc;\neval(x);\n", language="javascript")
+    assert result["complete"] is False
+    assert [(f["rule"], f["line"]) for f in result["findings"]] == [("scan-incomplete", 1), ("js-eval", 2)]
+
+
+def test_restarts_are_bounded():
+    result = detect_rce_patterns("`${\n" * (MAX_RECOVERIES + 4) + "eval(x);\n", language="javascript")
+    assert [f["rule"] for f in result["findings"]] == ["scan-incomplete"] * (MAX_RECOVERIES + 1)
+    assert len(lex_source("`${\n" * 50, "javascript").unterminated) == MAX_RECOVERIES + 1
+
+
+def test_closed_constructs_are_complete():
+    for source in ("const s = `a\nb`;", "/* a\nb */", "const A = <p>a\nb</p>;"):
+        assert detect_rce_patterns(source, language="javascript") == EMPTY_RESULT
+    assert detect_rce_patterns("s = '''a\nb'''")["complete"] is True
+
+
 # ---- lexer pre-pass ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("source,language", [
@@ -259,6 +326,53 @@ def test_line_breaks():
     assert tokenize(lex_source("a\nb\r\nc\rd", "javascript")).line == [1, 2, 3, 4]
 
 
+def test_jsx_text_is_blank_and_jsx_expressions_are_code():
+    """H1"""
+    assert lex_source("const a = <p>Don't `x` {b} // c</p>;", "javascript").code == "const a = <p>          {b}     </p>;"
+    assert lex_source("const a = <T,>(x) => x; // </U>", "javascript").code == "const a = <T,>(x) => x;        "
+    assert lex_source("x = <br />; y = `z`", "javascript").code == "x = <br />; y = ` `"
+
+
+def test_slash_after_a_statement_head_is_a_regex():
+    """H1"""
+    assert lex_source("if (m) /'/.test(s); eval(x)", "javascript").code == "if (m) / /.test(s); eval(x)"
+    assert lex_source("y = (a) / 2 / b; eval(x)", "javascript").code == "y = (a) / 2 / b; eval(x)"
+
+
+def test_line_separators_end_a_line_comment():
+    """L1"""
+    assert lex_source("// a\u2028b // c\u2029d", "javascript").code == "    \u2028b     \u2029d"
+
+
+def test_fstring_format_specs_named_characters_and_raw_fstrings():
+    """M3"""
+    assert lex_source("f\"{a:'>10} {b!r:{w}}\"; c", "python").code == " \"{a:    } {b!r:{w}}\"; c"
+    assert lex_source('f"\\N{DASH}{a}"; c', "python").code == ' "        {a}"; c'
+    assert lex_source('rf"\\{a}"; c', "python").code == '  " {a}"; c'
+
+
+def test_columns_are_code_points_and_line_starts_are_known():
+    """M4"""
+    tokens = tokenize(lex_source("x = '''\n\U0001F600\U0001F600'''; y\n  \U0001F600z = 1 + \\\n2\n", "python"))
+    assert tokens.text == ["x", "=", "\n\U0001F600\U0001F600", ";", "y", "\U0001F600z", "=", "1", "+", "2"]
+    assert tokens.column == [0, 2, 4, 5, 7, 2, 5, 7, 9, 0]
+    assert tokens.first == [True, False, False, False, False, True, False, False, False, False]
+
+
+def test_jsx_text_regex_after_a_head_and_named_characters_are_not_returned():
+    """M3"""
+    cases = [
+        ("if (ok) /hunter2secret/.test(s), eval(x)", "javascript", "if (ok) / /.test(s), eval(x)"),
+        ("<p>password is hunter2secret {eval(x)}</p>", "javascript", "<p> {eval(x)}</p>"),
+        ('print(f"\\N{hunter2secret}", eval(x))', "python", "print( '…', eval(x))"),
+        ("print(f\"{'hunter2secret'}\", eval(x))", "python", "print( \"{'…'}\", eval(x))"),
+    ]
+    for source, language, excerpt in cases:
+        result = detect_rce_patterns(source, language=language)
+        assert [f["excerpt"] for f in result["findings"]] == [excerpt]
+        assert "hunter2secret" not in json.dumps(result)
+
+
 # ---- linear time ------------------------------------------------------------------------------
 
 def _fill(unit: str, size: int) -> str:
@@ -291,6 +405,20 @@ def _hostile(size: int):
         ("nested decorators", nested),
         ("router guards then routes", guards),
         ("dependencies keywords", _fill("dependencies=", size)),
+        ("unclosed JSX tags", _fill("x = <a>", size)),
+        ("JSX elements", _fill("x = <a>t</a>;", size)),
+        ("JSX tags with open expressions", _fill("<a b={", size)),
+        ("many distinct JSX tag names", "".join(f"x = <t{i}>y</t{i}>;" for i in range(size // 16))[:size]),
+        ("regex candidates after heads", _fill("if (x) /", size)),
+        ("restarts", _fill("`${\n", size)),
+        ("open blocks", _fill("{ const exec = 1; ", size)),
+        ("groups", _fill("(a, eval)", size)),
+        ("value references", _fill("f(eval, exec, ", size)),
+        ("unclosed format specs", _fill('f"{x:', size)),
+        ("nested defs", "".join(f"{' ' * (i % 40)}def f{i}():\n{' ' * (i % 40 + 1)}eval = {i}\n" for i in range(size // 50))[:size]),
+        ("declarator lists", _fill("const a = f(1), ", size)),
+        ("declarations with an open parenthesis", _fill("const f = (", size)),
+        ("option objects", _fill("spawn('a', { shell: x, ", size)),
     ]
 
 

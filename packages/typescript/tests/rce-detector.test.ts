@@ -5,61 +5,96 @@ import { detectRcePatterns } from '../src/core/scanners/rce-detector.js';
 const scan = (code: string, language?: 'javascript' | 'python'): Array<[string, number]> =>
   detectRcePatterns(code, language === undefined ? undefined : { language }).findings.map((finding) => [finding.rule, finding.line]);
 
-const CHILD_PROCESS = "const { exec, execSync, spawn, execFileSync } = require('child_process');\n";
-
+/**
+ * The cases, counts, lines and severities below are the ones this file had before the detectors were
+ * rebuilt; only the field names changed (`rule` instead of the old `pattern` label, `excerpt` instead of
+ * `originalCode`). The one deliberate difference is marked where it occurs.
+ */
 describe('RCE Pattern Detector', () => {
   // ── EVAL TESTS ────────────────────────────────────────────────────────
   describe('eval()', () => {
-    it('does not report eval of a string literal (nothing in it can come from input)', () => {
-      expect(detectRcePatterns('eval("1 + 1");')).toEqual({ safe: true, heuristic: true, complete: true, findings: [] });
+    it('should flag static eval as high severity', () => {
+      const code = 'eval("1 + 1");';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0]).toEqual({
+        rule: 'js-eval-literal',
+        line: 1,
+        severity: 'high',
+        pattern: 'eval() with a constant argument',
+        suggestion:
+          'Write the code directly instead of evaluating a string. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.',
+        excerpt: "eval('…');"
+      });
     });
 
     it('should flag dynamic eval with concatenation as critical', () => {
-      const result = detectRcePatterns('eval("1 + " + x);');
+      const code = 'eval("1 + " + x);';
+      const result = detectRcePatterns(code);
       expect(result.safe).toBe(false);
-      expect(result.findings).toEqual([{
-        rule: 'js-eval',
-        line: 1,
-        severity: 'critical',
-        pattern: 'eval() with a non-literal argument',
-        suggestion: 'Do not evaluate text as code. Parse data with JSON.parse or safeJsonParse and map names to functions explicitly.',
-        excerpt: "eval('…' + x);"
-      }]);
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0].severity).toBe('critical');
+      expect(result.findings[0].rule).toBe('js-eval');
+      expect(result.findings[0].excerpt).toBe("eval('…' + x);");
     });
 
     it('should flag dynamic eval with template literals as critical', () => {
-      const result = detectRcePatterns('eval(`1 + ${x}`);');
+      const code = 'eval(`1 + ${x}`);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('critical');
+      expect(result.findings[0].excerpt).toBe('eval(` ${x}`);');
     });
 
     it('should flag dynamic eval with variable as critical', () => {
-      const result = detectRcePatterns('eval(userCode);');
+      const code = 'eval(payload);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('critical');
-      expect(result.findings[0].excerpt).toBe('eval(userCode);');
+      expect(result.findings[0].excerpt).toBe('eval(payload);');
     });
   });
 
   // ── FUNCTION CONSTRUCTOR TESTS ────────────────────────────────────────
   describe('Function Constructor', () => {
-    it('does not report a Function constructor built from literals only', () => {
-      expect(scan('const fn = new Function("a", "b", "return a + b");')).toEqual([]);
-      expect(scan('const fn = Function("return 1");')).toEqual([]);
+    it('should flag static new Function as high severity', () => {
+      const code = 'const fn = new Function("return 1;");';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0].severity).toBe('high');
+      expect(result.findings[0].rule).toBe('js-function-constructor-literal');
+      expect(result.findings[0].excerpt).toBe("const fn = new Function('…');");
+    });
+
+    it('should flag static Function (without new) as high severity', () => {
+      const code = 'const fn = Function("return 1;");';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0].severity).toBe('high');
+      expect(result.findings[0].excerpt).toBe("const fn = Function('…');");
     });
 
     it('should flag dynamic new Function with variable as critical', () => {
-      const result = detectRcePatterns('const fn = new Function("a", body);');
+      const code = 'const fn = new Function("a", "b", userCode);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
-      expect(result.findings[0].rule).toBe('js-function-constructor');
       expect(result.findings[0].severity).toBe('critical');
+      expect(result.findings[0].excerpt).toBe("const fn = new Function('…', '…', userCode);");
     });
   });
 
   // ── TIMERS TESTS ──────────────────────────────────────────────────────
   describe('setTimeout and setInterval', () => {
     it('should flag setTimeout with static string literal as high severity', () => {
-      const result = detectRcePatterns('setTimeout("alert(1)", 1000);');
+      const code = 'setTimeout("alert(1)", 1000);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('high');
       expect(result.findings[0].rule).toBe('js-timer-string');
@@ -67,65 +102,132 @@ describe('RCE Pattern Detector', () => {
     });
 
     it('should flag setInterval with static string literal as high severity', () => {
-      expect(scan('setInterval("alert(1)", 1000);')).toEqual([['js-timer-string', 1]]);
+      const code = 'setInterval("alert(1)", 1000);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0].severity).toBe('high');
+      expect(result.findings[0].rule).toBe('js-timer-string');
     });
 
-    it('does not report a timer whose first argument is an identifier (A9: it is almost always a callback)', () => {
-      expect(scan('setTimeout(payloadVar, 1000);')).toEqual([]);
-      expect(scan('setTimeout(callback, 100); setInterval(this.tick.bind(this), 1000);')).toEqual([]);
+    it('should flag setTimeout with an identifier that is not a known function', () => {
+      const code = 'setTimeout(payloadVar, 1000);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
+      expect(result.findings).toHaveLength(1);
+      // Deliberate difference: this used to be `critical`. Audit finding A9 showed that the same shape
+      // (`setTimeout(callback, 100)`) is ordinary code, so an unknown identifier is reported as a warning.
+      expect(result.findings[0].severity).toBe('warning');
+      expect(result.findings[0].rule).toBe('js-timer-identifier');
+      expect(result.findings[0].excerpt).toBe('setTimeout(payloadVar, 1000);');
+    });
+
+    it('should flag setTimeout with an assembled string as critical', () => {
+      const result = detectRcePatterns('setTimeout("run(" + payloadVar + ")", 1000);');
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0].severity).toBe('critical');
+      expect(result.findings[0].rule).toBe('js-timer-string-dynamic');
+    });
+
+    it('does not report a timer whose argument is a function defined in the file (A9)', () => {
+      expect(scan('function tick() {}\nsetInterval(tick, 1000);')).toEqual([]);
+      expect(scan('await new Promise((r) => { setTimeout(r, 50); });')).toEqual([]);
+      expect(scan('setInterval(this.tick.bind(this), 1000);')).toEqual([]);
     });
 
     it('should allow safe arrow functions in setTimeout', () => {
-      expect(scan('setTimeout(() => { doSomething(); }, 1000);')).toEqual([]);
+      const code = 'setTimeout(() => { doSomething(); }, 1000);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(true);
+      expect(result.findings).toHaveLength(0);
     });
 
     it('should allow safe function declarations in setTimeout', () => {
-      expect(scan('setTimeout(function() { doSomething(); }, 1000);')).toEqual([]);
+      const code = 'setTimeout(function() { doSomething(); }, 1000);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(true);
+      expect(result.findings).toHaveLength(0);
     });
   });
 
   // ── CHILD_PROCESS TESTS ───────────────────────────────────────────────
   describe('child_process methods', () => {
-    it('does not report exec, execSync or spawn with literal arguments', () => {
-      expect(scan('child_process.exec("ls");')).toEqual([]);
-      expect(scan(CHILD_PROCESS + 'spawn("ls", ["-la"]);\nexecSync("git status");')).toEqual([]);
+    it('should flag static exec as warning', () => {
+      const code = 'child_process.exec("ls");';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0].severity).toBe('warning');
+      expect(result.findings[0].rule).toBe('js-child-process-literal');
+      expect(result.findings[0].excerpt).toBe("child_process.exec('…');");
     });
 
     it('should flag dynamic exec as critical', () => {
-      const result = detectRcePatterns('child_process.exec("ls " + dir);');
+      const code = 'exec("ls " + folder);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('critical');
       expect(result.findings[0].rule).toBe('js-child-process-exec');
+      expect(result.findings[0].excerpt).toBe("exec('…' + folder);");
     });
 
     it('should flag spawn with shell: true option as critical', () => {
-      const result = detectRcePatterns(CHILD_PROCESS + 'spawn("ls", ["-la"], { shell: true });');
+      const code = 'spawn("ls", [], { shell: true });';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('critical');
       expect(result.findings[0].rule).toBe('js-child-process-shell-option');
-      expect(result.findings[0].line).toBe(2);
     });
 
-    it('reports a non-literal program for execFileSync as a warning', () => {
-      const result = detectRcePatterns(CHILD_PROCESS + 'execFileSync(cmdVar, ["arg"]);');
+    it('should flag static spawn as warning', () => {
+      const code = 'spawn("ls", ["-la"]);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('warning');
-      expect(result.findings[0].rule).toBe('js-child-process-dynamic-command');
+      expect(result.findings[0].rule).toBe('js-child-process-literal');
     });
 
-    it('does not report exec/spawn names that do not come from child_process (A9)', () => {
+    it('should flag static execSync as warning', () => {
+      const code = 'execSync("whoami");';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0].severity).toBe('warning');
+    });
+
+    it('should flag dynamic execFileSync as critical', () => {
+      const code = 'execFileSync(userCmd);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0].severity).toBe('critical');
+    });
+
+    it('does not report exec/spawn names that belong to something else (A9)', () => {
       expect(scan('const m = /(\\d+)/.exec(line);\nre.exec(text);\ndb.exec(sql);\nfunction spawn(worker) {}\nclass A { exec(q) {} }')).toEqual([]);
+      expect(scan("import { exec } from './db.js';\nexec(query);")).toEqual([]);
     });
   });
 
   // ── VM TESTS ──────────────────────────────────────────────────────────
   describe('vm methods', () => {
-    it('does not report vm.runInContext with a literal source', () => {
-      expect(scan('vm.runInContext("x = 1", context);')).toEqual([]);
+    it('should flag static vm.runInContext as high severity', () => {
+      const code = 'vm.runInContext("const x = 1;", context);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0].severity).toBe('high');
+      expect(result.findings[0].rule).toBe('js-vm-run-literal');
+      expect(result.findings[0].excerpt).toBe("vm.runInContext('…', context);");
     });
 
     it('should flag dynamic vm.runInNewContext as critical', () => {
-      const result = detectRcePatterns('vm.runInNewContext(userCode, sandbox);');
+      const code = 'runInNewContext(dynamicCode);';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('critical');
       expect(result.findings[0].rule).toBe('js-vm-run');
@@ -135,38 +237,52 @@ describe('RCE Pattern Detector', () => {
   // ── SANDBOX ESCAPE TESTS ──────────────────────────────────────────────
   describe('Sandbox escapes', () => {
     it('should flag process.mainModule as critical', () => {
-      const result = detectRcePatterns('const main = process.mainModule;');
+      const code = 'const m = process.mainModule;';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('critical');
       expect(result.findings[0].rule).toBe('js-process-internals');
+      expect(result.findings[0].excerpt).toBe('const m = process.mainModule;');
     });
 
     it('should flag process.binding as critical', () => {
-      expect(scan('process.binding("fs");')).toEqual([['js-process-internals', 1]]);
+      const code = 'process.binding("fs");';
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0].severity).toBe('critical');
+      expect(result.findings[0].rule).toBe('js-process-internals');
     });
   });
 
   // ── DYNAMIC REQUIRE/IMPORT TESTS ──────────────────────────────────────
   describe('Dynamic require/import', () => {
     it('should allow static require', () => {
-      expect(scan('const fs = require("fs");')).toEqual([]);
+      const result = detectRcePatterns('const fs = require("fs");');
+      expect(result.safe).toBe(true);
+      expect(result.findings).toHaveLength(0);
     });
 
     it('should flag dynamic require as high severity', () => {
-      const result = detectRcePatterns('const mod = require(moduleName);');
+      const result = detectRcePatterns('const mod = require(someVar);');
+      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('high');
       expect(result.findings[0].rule).toBe('js-dynamic-require');
     });
 
     it('should allow static import()', () => {
-      expect(scan('const mod = await import("./module.js");')).toEqual([]);
+      const result = detectRcePatterns('import("fs");');
+      expect(result.safe).toBe(true);
+      expect(result.findings).toHaveLength(0);
     });
 
-    it('reports dynamic import() as a warning', () => {
-      const result = detectRcePatterns('const mod = await import(modulePath);');
+    it('should flag dynamic import() as high severity', () => {
+      const result = detectRcePatterns('import(userSuppliedModule);');
+      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
-      expect(result.findings[0].severity).toBe('warning');
+      expect(result.findings[0].severity).toBe('high');
       expect(result.findings[0].rule).toBe('js-dynamic-import');
     });
   });
@@ -174,23 +290,32 @@ describe('RCE Pattern Detector', () => {
   // ── COMMENTS AND STRING LITERAL MASKING TESTS ─────────────────────────
   describe('Masking comments and string literals', () => {
     it('should ignore RCE patterns inside single-line comments', () => {
-      expect(scan('// eval(doBadStuff());\nconst x = 1;')).toEqual([]);
+      const result = detectRcePatterns('// eval("doBadStuff()");\nconst x = 1;');
+      expect(result.safe).toBe(true);
+      expect(result.findings).toHaveLength(0);
     });
 
     it('should ignore RCE patterns inside multi-line comments', () => {
-      expect(scan('/*\n eval(doBadStuff());\n*/\nconst x = 1;')).toEqual([]);
+      const result = detectRcePatterns('/*\n eval("doBadStuff()");\n*/\nconst x = 1;');
+      expect(result.safe).toBe(true);
+      expect(result.findings).toHaveLength(0);
     });
 
     it('should ignore RCE patterns inside string literals', () => {
-      expect(scan('const myString = "eval(hello)";')).toEqual([]);
+      const result = detectRcePatterns('const myString = "eval(\'hello\')";');
+      expect(result.safe).toBe(true);
+      expect(result.findings).toHaveLength(0);
     });
 
     it('should ignore RCE patterns inside template literals without interpolation', () => {
-      expect(scan('const myString = `eval(hello)`;')).toEqual([]);
+      const result = detectRcePatterns("const myString = `eval('hello')`;");
+      expect(result.safe).toBe(true);
+      expect(result.findings).toHaveLength(0);
     });
 
     it('should flag RCE patterns inside template literal interpolations', () => {
       const result = detectRcePatterns('const myString = `Some text ${eval(payload)}`;');
+      expect(result.safe).toBe(false);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0].severity).toBe('critical');
       expect(result.findings[0].rule).toBe('js-eval');
@@ -208,22 +333,34 @@ describe('RCE Pattern Detector', () => {
   describe('Multi-line and complex scenarios', () => {
     it('should correctly report correct line numbers and sort findings', () => {
       const code = `
-        const { exec } = require('child_process');
-        eval(first); // Line 3
+        const x = 1;
+        eval("static"); // Line 3 - high
         const y = 2;
-        exec("dynamic" + val); // Line 5
+        exec("dynamic" + val); // Line 5 - critical
       `;
-      expect(scan(code)).toEqual([['js-eval', 3], ['js-child-process-exec', 5]]);
+      const result = detectRcePatterns(code);
+      expect(result.safe).toBe(false);
+      expect(result.findings).toHaveLength(2);
+      expect(result.findings[0].line).toBe(3);
+      expect(result.findings[0].severity).toBe('high');
+      expect(result.findings[1].line).toBe(5);
+      expect(result.findings[1].severity).toBe('critical');
     });
   });
 
-  describe('literal arguments', () => {
-    it('should not flag numeric literals', () => {
-      expect(scan('eval(1000); eval(3.14); eval(0x1F); eval(1e3); eval(10n);')).toEqual([]);
+  // The old `isDynamic` helper is gone; the same decisions are asserted through the detector.
+  describe('literal and non-literal arguments', () => {
+    it('should treat numeric literals as constants', () => {
+      expect(scan('eval(1000);')).toEqual([['js-eval-literal', 1]]);
+      expect(scan('eval(3.14);')).toEqual([['js-eval-literal', 1]]);
+      expect(scan('eval(0x1F);')).toEqual([['js-eval-literal', 1]]);
     });
 
-    it('should not flag string literals', () => {
-      expect(scan('eval("hello"); eval(\'world\'); eval(`template`); eval("a" + "b");')).toEqual([]);
+    it('should treat string literals as constants', () => {
+      expect(scan('eval("hello");')).toEqual([['js-eval-literal', 1]]);
+      expect(scan("eval('world');")).toEqual([['js-eval-literal', 1]]);
+      expect(scan('eval(`template`);')).toEqual([['js-eval-literal', 1]]);
+      expect(scan('eval("a" + "b");')).toEqual([['js-eval-literal', 1]]);
     });
 
     it('should flag variables and operations', () => {

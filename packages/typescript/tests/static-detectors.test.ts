@@ -10,7 +10,7 @@ import {
 } from '../src/index.js';
 import { STATIC_DETECTOR_DATA } from '../src/core/scanners/rules.js';
 import { DEFAULT_SCAN_MAX_LENGTH, MAX_EXCERPT_LENGTH, MAX_SCAN_FINDINGS } from '../src/core/scanners/scan-context.js';
-import { lexSource, tokenize, TOKEN_STRING } from '../src/core/scanners/source-lexer.js';
+import { lexSource, tokenize, MAX_RECOVERIES, TOKEN_STRING } from '../src/core/scanners/source-lexer.js';
 
 type Detector = (code: string, options?: StaticScanOptions) => DetectionResult;
 
@@ -76,9 +76,19 @@ describe('static detectors: rule table', () => {
     }
   });
 
-  it('is frozen, so a caller cannot switch a rule off for everyone', () => {
+  it('is frozen all the way down, so a caller cannot switch a rule off for everyone', () => {
     expect(Object.isFrozen(STATIC_DETECTOR_RULES)).toBe(true);
     expect(Object.isFrozen(STATIC_DETECTOR_RULES[0])).toBe(true);
+    expect(Object.isFrozen(STATIC_DETECTOR_RULES[0].pattern)).toBe(true);
+    expect(Object.isFrozen(STATIC_DETECTOR_DATA.auth.publicSegments)).toBe(true);
+    expect(() => { (STATIC_DETECTOR_RULES[0] as { severity: string }).severity = 'warning'; }).toThrow(TypeError);
+    expect(detectRcePatterns('eval(x)').findings[0].severity).toBe('critical');
+  });
+
+  it('gives every literal-argument rule a suggestion that says the argument is constant', () => {
+    const literalRules = STATIC_DETECTOR_RULES.filter((rule) => rule.id.endsWith('-literal'));
+    expect(literalRules.length).toBeGreaterThan(5);
+    for (const rule of literalRules) expect(rule.suggestion).toContain('The argument here is a constant');
   });
 
   it('is the rule table printed in the README', () => {
@@ -155,11 +165,22 @@ describe('static detectors: input handling', () => {
   it.each(all)('%s rejects unknown or invalid options', (_name, detect) => {
     expect(() => detect('x', { langauge: 'python' } as never)).toThrow(new TypeError('unknown option; supported options: language, maxLength'));
     expect(() => detect('x', { language: 'ruby' } as never)).toThrow(new TypeError("language must be 'javascript', 'typescript' or 'python'"));
-    expect(() => detect('x', 'python' as never)).toThrow(new TypeError('options must be an object'));
-    expect(() => detect('x', null as never)).toThrow(new TypeError('options must be an object'));
+    expect(() => detect('x', 'python' as never)).toThrow(new TypeError('options must be a plain object'));
+    expect(() => detect('x', null as never)).toThrow(new TypeError('options must be a plain object'));
     for (const maxLength of [0, -1, 1.5, NaN, Infinity, '100', null]) {
       expect(() => detect('x', { maxLength } as never)).toThrow(new TypeError('maxLength must be a positive integer'));
     }
+  });
+
+  it.each(all)('%s reads options from the own keys of a plain object only (L8)', (_name, detect) => {
+    class Options { language = 'python'; }
+    const inherited = Object.create({ language: 'python', maxLength: 1 });
+    for (const value of [new Map([['language', 'python']]), new Date(), [], new Options(), inherited, () => undefined]) {
+      expect(() => detect('x', value as never)).toThrow(new TypeError('options must be a plain object'));
+    }
+    const bare = Object.assign(Object.create(null), { language: 'python' });
+    expect(detect('# eval(x)', bare).safe).toBe(true);
+    expect(detect('x', { language: undefined, maxLength: undefined }).safe).toBe(true);
   });
 
   it.each(all)('%s flags input above the limit and does not scan it', (_name, detect) => {
@@ -219,6 +240,20 @@ describe('static detectors: results are bounded and never echo literals', () => 
     expect(JSON.stringify(python)).not.toContain('SECRET123');
   });
 
+  it('does not return JSX text, a regex after an if head or f-string named characters either (M3)', () => {
+    const cases: Array<[string, 'javascript' | 'python', string]> = [
+      ['if (ok) /hunter2secret/.test(s), eval(x)', 'javascript', 'if (ok) / /.test(s), eval(x)'],
+      ['<p>password is hunter2secret {eval(x)}</p>', 'javascript', '<p> {eval(x)}</p>'],
+      ['print(f"\\N{hunter2secret}", eval(x))', 'python', "print( '…', eval(x))"],
+      ['print(f"{\'hunter2secret\'}", eval(x))', 'python', 'print( "{\'…\'}", eval(x))']
+    ];
+    for (const [source, language, excerpt] of cases) {
+      const result = detectRcePatterns(source, { language });
+      expect(result.findings.map((finding) => finding.excerpt)).toEqual([excerpt]);
+      expect(JSON.stringify(result)).not.toContain('hunter2secret');
+    }
+  });
+
   it('shows string literals as a placeholder in the excerpt', () => {
     expect(detectRcePatterns("require('child_process').exec('rm -rf ' + dir);").findings[0].excerpt).toBe("require('…').exec('…' + dir);");
   });
@@ -247,6 +282,55 @@ describe('static detectors: results are bounded and never echo literals', () => 
     expect(detectRcePatterns('eval(x)').heuristic).toBe(true);
     expect(detectUnsafeDeserialization('JSON.parse(x)').heuristic).toBe(true);
     expect(detectMissingAuthMiddleware("app.get('/', home)").heuristic).toBe(true);
+  });
+});
+
+describe('static detectors: a construct that is never closed is reported, not trusted (H2)', () => {
+  const all: Array<[string, Detector]> = [
+    ['detectRcePatterns', detectRcePatterns],
+    ['detectUnsafeDeserialization', detectUnsafeDeserialization],
+    ['detectMissingAuthMiddleware', detectMissingAuthMiddleware]
+  ];
+  const incomplete = (line: number) => ({
+    rule: 'scan-incomplete',
+    line,
+    severity: 'high',
+    pattern: 'Template literal, block comment, JSX text or multi-line string that is never closed',
+    suggestion:
+      'The construct that opens on this line is still open at the end of the input, so the code after it could not be classified reliably. The scan restarted on the next line; review the rest of the file by hand.',
+    excerpt: ''
+  });
+  const openers: Array<[string, string, 'javascript' | 'python']> = [
+    ['template literal', 'const a = 1;\nconst s = `abc;\nconst b = 2;\n', 'javascript'],
+    ['block comment', 'const a = 1;\n/* abc\nconst b = 2;\n', 'javascript'],
+    ['JSX text', 'const a = 1;\nconst A = <div><div>x</div> open\nconst b = 2;\n', 'javascript'],
+    ['triple-quoted string', "a = 1\ns = '''abc\nb = 2\n", 'python'],
+    ['triple-quoted f-string', 'a = 1\ns = f"""abc {a}\nb = 2\n', 'python']
+  ];
+
+  it.each(all)('%s: safe is false and complete is false', (_name, detect) => {
+    for (const [, source, language] of openers) {
+      expect(detect(source, { language })).toEqual({ safe: false, heuristic: true, complete: false, findings: [incomplete(2)] });
+    }
+  });
+
+  it('keeps reporting what follows the opening line', () => {
+    const result = detectRcePatterns('const s = `abc;\neval(x);\n');
+    expect(result.complete).toBe(false);
+    expect(result.findings.map((finding) => [finding.rule, finding.line])).toEqual([['scan-incomplete', 1], ['js-eval', 2]]);
+  });
+
+  it('does not restart more than MAX_RECOVERIES times', () => {
+    const result = detectRcePatterns('`${\n'.repeat(MAX_RECOVERIES + 4) + 'eval(x);\n');
+    expect(result.findings.map((finding) => finding.rule)).toEqual(new Array(MAX_RECOVERIES + 1).fill('scan-incomplete'));
+    expect(lexSource('`${\n'.repeat(50), 'javascript').unterminated).toHaveLength(MAX_RECOVERIES + 1);
+  });
+
+  it('a closed construct is complete', () => {
+    for (const source of ['const s = `a\nb`;', '/* a\nb */', 'const A = <p>a\nb</p>;']) {
+      expect(detectRcePatterns(source)).toEqual({ safe: true, heuristic: true, complete: true, findings: [] });
+    }
+    expect(detectRcePatterns("s = '''a\nb'''", { language: 'python' }).complete).toBe(true);
   });
 });
 
@@ -285,6 +369,34 @@ describe('static detectors: lexer pre-pass', () => {
   it('counts \\n, \\r\\n and \\r as line breaks (A30)', () => {
     expect(tokenize(lexSource('a\nb\r\nc\rd', 'javascript')).line).toEqual([1, 2, 3, 4]);
   });
+
+  it('blanks JSX text and keeps JSX expressions as code (H1)', () => {
+    expect(lexSource("const a = <p>Don't `x` {b} // c</p>;", 'javascript').code).toBe('const a = <p>          {b}     </p>;');
+    expect(lexSource('const a = <T,>(x) => x; // </U>', 'javascript').code).toBe('const a = <T,>(x) => x;        ');
+    expect(lexSource('x = <br />; y = `z`', 'javascript').code).toBe('x = <br />; y = ` `');
+  });
+
+  it('reads a slash after an if/while/for head as a regex literal, after any other ) as division (H1)', () => {
+    expect(lexSource("if (m) /'/.test(s); eval(x)", 'javascript').code).toBe('if (m) / /.test(s); eval(x)');
+    expect(lexSource('y = (a) / 2 / b; eval(x)', 'javascript').code).toBe('y = (a) / 2 / b; eval(x)');
+  });
+
+  it('ends a line comment at U+2028 and U+2029 (L1)', () => {
+    expect(lexSource('// a\u2028b // c\u2029d', 'javascript').code).toBe('    \u2028b     \u2029d');
+  });
+
+  it('handles f-string format specs, named characters and raw f-strings (M3)', () => {
+    expect(lexSource('f"{a:\'>10} {b!r:{w}}"; c', 'python').code).toBe(' "{a:    } {b!r:{w}}"; c');
+    expect(lexSource('f"\\N{DASH}{a}"; c', 'python').code).toBe(' "        {a}"; c');
+    expect(lexSource('rf"\\{a}"; c', 'python').code).toBe('  " {a}"; c');
+  });
+
+  it('counts columns in code points and knows which tokens start a line (M4)', () => {
+    const tokens = tokenize(lexSource("x = '''\n\u{1F600}\u{1F600}'''; y\n  \u{1F600}z = 1 + \\\n2\n", 'python'));
+    expect(tokens.text).toEqual(['x', '=', '\n\u{1F600}\u{1F600}', ';', 'y', '\u{1F600}z', '=', '1', '+', '2']);
+    expect(tokens.column).toEqual([0, 2, 4, 5, 7, 2, 5, 7, 9, 0]);
+    expect(tokens.first).toEqual([true, false, false, false, false, true, false, false, false, false]);
+  });
 });
 
 describe('static detectors: linear time on hostile input', () => {
@@ -315,7 +427,21 @@ describe('static detectors: linear time on hostile input', () => {
     ['route decorators', fill("@app.route('/admin')\ndef f(): pass\n")],
     ['nested decorators', Array.from({ length: 12000 }, (_, i) => `${' '.repeat(i % 60)}@a.post('/x')\n${' '.repeat(i % 60)}def f():\n`).join('')],
     ['router guards then routes', "app.use(requireAuth)\n".repeat(20000) + "app.post('/x', h)\n".repeat(20000)],
-    ['dependencies keywords', fill('dependencies=')]
+    ['dependencies keywords', fill('dependencies=')],
+    ['unclosed JSX tags', fill('x = <a>')],
+    ['JSX elements', fill('x = <a>t</a>;')],
+    ['JSX tags with open expressions', fill('<a b={')],
+    ['many distinct JSX tag names', Array.from({ length: 60000 }, (_, i) => `x = <t${i}>y</t${i}>;`).join('').slice(0, size)],
+    ['regex candidates after heads', fill('if (x) /')],
+    ['restarts', fill('`${\n')],
+    ['open blocks', fill('{ const exec = 1; ')],
+    ['groups', fill('(a, eval)')],
+    ['value references', fill('f(eval, exec, ')],
+    ['unclosed format specs', fill('f"{x:')],
+    ['nested defs', Array.from({ length: 20000 }, (_, i) => `${' '.repeat(i % 40)}def f${i}():\n${' '.repeat((i % 40) + 1)}eval = ${i}\n`).join('').slice(0, size)],
+    ['declarator lists', fill('const a = f(1), ')],
+    ['declarations with an open parenthesis', fill('const f = (')],
+    ['option objects', fill("spawn('a', { shell: x, ")]
   ];
 
   it.each(hostile)('%s', (_name, source) => {

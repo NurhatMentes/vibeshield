@@ -4,72 +4,215 @@
     {
       "id": "js-eval",
       "language": "javascript",
-      "detectors": ["rce", "deserialization"],
+      "detectors": [
+        "rce",
+        "deserialization"
+      ],
       "severity": "critical",
       "description": "eval() with a non-literal argument",
       "suggestion": "Do not evaluate text as code. Parse data with JSON.parse or safeJsonParse and map names to functions explicitly.",
-      "pattern": { "kind": "call", "targets": ["eval"], "args": "dynamic" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "eval"
+        ],
+        "args": "dynamic"
+      }
+    },
+    {
+      "id": "js-eval-literal",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "eval() with a constant argument",
+      "suggestion": "Write the code directly instead of evaluating a string. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "eval"
+        ],
+        "args": "static"
+      }
     },
     {
       "id": "js-function-constructor",
       "language": "javascript",
-      "detectors": ["rce", "deserialization"],
+      "detectors": [
+        "rce",
+        "deserialization"
+      ],
       "severity": "critical",
       "description": "Function constructor with a non-literal argument",
       "suggestion": "Do not build functions from text. Use ordinary functions and pass data as arguments.",
-      "pattern": { "kind": "call", "targets": ["Function"], "args": "dynamic-any" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "Function"
+        ],
+        "args": "dynamic-any"
+      }
+    },
+    {
+      "id": "js-function-constructor-literal",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "Function constructor with constant arguments",
+      "suggestion": "Use an ordinary function declaration. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "Function"
+        ],
+        "args": "static-all"
+      }
     },
     {
       "id": "js-function-constructor-indirect",
       "language": "javascript",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "high",
       "description": "Function constructor reached through .constructor.constructor or Reflect.construct",
       "suggestion": "Do not reach the Function constructor indirectly; it evaluates its argument as code.",
-      "pattern": { "kind": "tokens", "sequences": [[".", "constructor", ".", "constructor", "("], ["Reflect", ".", "construct", "(", "Function"]] }
+      "pattern": {
+        "kind": "tokens",
+        "sequences": [
+          [
+            ".",
+            "constructor",
+            ".",
+            "constructor",
+            "("
+          ],
+          [
+            "Reflect",
+            ".",
+            "construct",
+            "(",
+            "Function"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "js-timer-string-dynamic",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "critical",
+      "description": "setTimeout/setInterval with an assembled string argument",
+      "suggestion": "Pass a function to setTimeout/setInterval. A string is evaluated as code in browsers.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "setTimeout",
+          "setInterval"
+        ],
+        "args": "dynamic",
+        "firstArg": "string"
+      }
     },
     {
       "id": "js-timer-string",
       "language": "javascript",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "high",
       "description": "setTimeout/setInterval with a string argument",
       "suggestion": "Pass a function to setTimeout/setInterval. A string is evaluated as code in browsers.",
-      "pattern": { "kind": "call", "targets": ["setTimeout", "setInterval"], "args": "string" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "setTimeout",
+          "setInterval"
+        ],
+        "args": "static",
+        "firstArg": "string"
+      }
+    },
+    {
+      "id": "js-timer-identifier",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "warning",
+      "description": "setTimeout/setInterval with an identifier that is not a function defined in this file",
+      "suggestion": "If the variable holds a string, it is evaluated as code in browsers. Pass a function, or make sure the value is one.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "setTimeout",
+          "setInterval"
+        ],
+        "args": "identifier"
+      }
     },
     {
       "id": "js-child-process-exec",
       "language": "javascript",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "critical",
       "description": "child_process.exec/execSync or shelljs.exec with a non-literal command",
       "suggestion": "exec runs its argument through a shell. Use execFile or spawn with an argument array and a fixed program.",
-      "pattern": { "kind": "call", "targets": ["child_process.exec", "child_process.execSync", "shelljs.exec"], "args": "dynamic" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "child_process.exec",
+          "child_process.execSync",
+          "shelljs.exec"
+        ],
+        "args": "dynamic"
+      }
     },
     {
       "id": "js-child-process-shell-option",
       "language": "javascript",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "critical",
-      "description": "child_process spawn/execFile with the shell option enabled",
+      "description": "child_process spawn/execFile with a shell option that is not the literal false",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "pattern": {
         "kind": "call",
-        "targets": ["child_process.spawn", "child_process.spawnSync", "child_process.execFile", "child_process.execFileSync"],
+        "targets": [
+          "child_process.spawn",
+          "child_process.spawnSync",
+          "child_process.execFile",
+          "child_process.execFileSync"
+        ],
         "args": "any",
-        "argTokens": [["shell", ":", "true"], ["shell", ":", "!", "0"], ["shell", ":", "1"], ["shell", ":", "<str>"]]
+        "option": "shell"
       }
     },
     {
       "id": "js-child-process-shell-binary",
       "language": "javascript",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "critical",
       "description": "child_process spawn/execFile running a shell binary",
       "suggestion": "Do not start sh, bash, cmd or PowerShell with assembled input. Run the target program directly with an argument array.",
       "pattern": {
         "kind": "call",
-        "targets": ["child_process.spawn", "child_process.spawnSync", "child_process.execFile", "child_process.execFileSync"],
+        "targets": [
+          "child_process.spawn",
+          "child_process.spawnSync",
+          "child_process.execFile",
+          "child_process.execFileSync"
+        ],
         "args": "any",
         "firstArgString": "^(?:[^\\n]*[/\\\\])?(?:sh|bash|zsh|dash|ksh|csh|fish|cmd|cmd\\.exe|powershell|powershell\\.exe|pwsh)$"
       }
@@ -77,155 +220,486 @@
     {
       "id": "js-child-process-dynamic-command",
       "language": "javascript",
-      "detectors": ["rce"],
-      "severity": "warning",
-      "description": "child_process spawn/execFile/fork with a non-literal program",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "critical",
+      "description": "child_process spawn/execFile with a non-literal program",
       "suggestion": "Make sure the program path is fixed or comes from an allow-list, never from a request.",
       "pattern": {
         "kind": "call",
-        "targets": ["child_process.spawn", "child_process.spawnSync", "child_process.execFile", "child_process.execFileSync", "child_process.fork"],
+        "targets": [
+          "child_process.spawn",
+          "child_process.spawnSync",
+          "child_process.execFile",
+          "child_process.execFileSync"
+        ],
         "args": "dynamic"
+      }
+    },
+    {
+      "id": "js-child-process-fork",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "warning",
+      "description": "child_process.fork with a non-literal module path",
+      "suggestion": "Make sure the module path is fixed or comes from an allow-list, never from a request.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "child_process.fork"
+        ],
+        "args": "dynamic"
+      }
+    },
+    {
+      "id": "js-child-process-literal",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "warning",
+      "description": "child_process call with a constant command",
+      "suggestion": "Keep the command constant and never append request data to it. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "child_process.exec",
+          "child_process.execSync",
+          "child_process.spawn",
+          "child_process.spawnSync",
+          "child_process.execFile",
+          "child_process.execFileSync"
+        ],
+        "args": "static"
       }
     },
     {
       "id": "js-vm-run",
       "language": "javascript",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "critical",
       "description": "vm module compiling or running non-literal code",
       "suggestion": "The vm module is not a security boundary. Do not run untrusted text in it.",
       "pattern": {
         "kind": "call",
-        "targets": ["vm.runInNewContext", "vm.runInContext", "vm.runInThisContext", "vm.compileFunction", "vm.Script", "vm.SourceTextModule"],
+        "targets": [
+          "vm.runInNewContext",
+          "vm.runInContext",
+          "vm.runInThisContext",
+          "vm.compileFunction",
+          "vm.Script",
+          "vm.SourceTextModule"
+        ],
         "args": "dynamic"
+      }
+    },
+    {
+      "id": "js-vm-run-literal",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "vm module compiling or running a constant string",
+      "suggestion": "The vm module is not a security boundary. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "vm.runInNewContext",
+          "vm.runInContext",
+          "vm.runInThisContext",
+          "vm.compileFunction",
+          "vm.Script",
+          "vm.SourceTextModule"
+        ],
+        "args": "static"
       }
     },
     {
       "id": "js-process-internals",
       "language": "javascript",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "critical",
       "description": "Access to process.mainModule, process.binding, process._linkedBinding or process.dlopen",
       "suggestion": "Process internals give access to native bindings and the module loader; application code has no reason to use them.",
-      "pattern": { "kind": "access", "targets": ["process.mainModule", "process.binding", "process._linkedBinding", "process.dlopen"] }
+      "pattern": {
+        "kind": "access",
+        "targets": [
+          "process.mainModule",
+          "process.binding",
+          "process._linkedBinding",
+          "process.dlopen"
+        ]
+      }
     },
     {
       "id": "js-dynamic-require",
       "language": "javascript",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "high",
       "description": "require() with a non-literal module name",
       "suggestion": "Use static module names, or look the name up in an allow-list before requiring it.",
-      "pattern": { "kind": "call", "targets": ["require", "module.require"], "args": "dynamic" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "require",
+          "module.require"
+        ],
+        "args": "dynamic"
+      }
     },
     {
       "id": "js-dynamic-import",
       "language": "javascript",
-      "detectors": ["rce"],
-      "severity": "warning",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
       "description": "import() with a non-literal module name",
       "suggestion": "Use static module names, or look the name up in an allow-list before importing it.",
-      "pattern": { "kind": "call", "targets": ["import"], "args": "dynamic" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "import"
+        ],
+        "args": "dynamic"
+      }
+    },
+    {
+      "id": "js-sink-reference",
+      "language": "javascript",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "Code-execution function passed as a value",
+      "suggestion": "The function will be called with whatever the receiver passes to it. Wrap it in a function that fixes or validates the argument.",
+      "pattern": {
+        "kind": "reference",
+        "targets": [
+          "eval",
+          "Function",
+          "child_process.exec",
+          "child_process.execSync",
+          "vm.runInNewContext",
+          "vm.runInContext",
+          "vm.runInThisContext"
+        ]
+      }
     },
     {
       "id": "js-unsafe-deserializer-call",
       "language": "javascript",
-      "detectors": ["deserialization"],
+      "detectors": [
+        "deserialization"
+      ],
       "severity": "critical",
       "description": "node-serialize/serialize-to-js/funcster deserialize call",
       "suggestion": "These functions execute code embedded in the payload. Use JSON with safeJsonParse.",
       "pattern": {
         "kind": "call",
-        "targets": ["node-serialize.unserialize", "serialize-to-js.deserialize", "funcster.deserialize", "funcster.deepDeserialize", "funcserialize.unserialize", "funcserialize.deserialize"],
+        "targets": [
+          "node-serialize.unserialize",
+          "serialize-to-js.deserialize",
+          "funcster.deserialize",
+          "funcster.deepDeserialize",
+          "funcserialize.unserialize",
+          "funcserialize.deserialize"
+        ],
         "args": "any"
       }
     },
     {
       "id": "js-unsafe-deserializer-import",
       "language": "javascript",
-      "detectors": ["deserialization"],
+      "detectors": [
+        "deserialization"
+      ],
       "severity": "high",
       "description": "Import of node-serialize, serialize-to-js, funcster or funcserialize",
       "suggestion": "These libraries evaluate code when they deserialize. Replace them with JSON and safeJsonParse.",
-      "pattern": { "kind": "import", "modules": ["node-serialize", "serialize-to-js", "funcster", "funcserialize"] }
+      "pattern": {
+        "kind": "import",
+        "modules": [
+          "node-serialize",
+          "serialize-to-js",
+          "funcster",
+          "funcserialize"
+        ]
+      }
     },
     {
       "id": "js-v8-deserialize",
       "language": "javascript",
-      "detectors": ["deserialization"],
+      "detectors": [
+        "deserialization"
+      ],
       "severity": "warning",
       "description": "v8.deserialize() call",
       "suggestion": "v8.deserialize is not designed for untrusted input. Use JSON for data that crosses a trust boundary.",
-      "pattern": { "kind": "call", "targets": ["v8.deserialize"], "args": "any" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "v8.deserialize"
+        ],
+        "args": "any"
+      }
     },
     {
       "id": "py-eval",
       "language": "python",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "critical",
       "description": "eval() with a non-literal argument",
       "suggestion": "Do not evaluate text as code. Use ast.literal_eval for literals or json.loads for data.",
-      "pattern": { "kind": "call", "targets": ["eval"], "args": "dynamic" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "eval"
+        ],
+        "args": "dynamic"
+      }
     },
     {
       "id": "py-exec",
       "language": "python",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "critical",
       "description": "exec() with a non-literal argument",
       "suggestion": "Do not execute text as code. Map names to functions explicitly.",
-      "pattern": { "kind": "call", "targets": ["exec"], "args": "dynamic" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "exec"
+        ],
+        "args": "dynamic"
+      }
     },
     {
       "id": "py-compile",
       "language": "python",
-      "detectors": ["rce"],
-      "severity": "high",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "critical",
       "description": "compile() with a non-literal source",
       "suggestion": "Compiling text is the first half of executing it. Do not compile input you do not control.",
-      "pattern": { "kind": "call", "targets": ["compile"], "args": "dynamic" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "compile"
+        ],
+        "args": "dynamic"
+      }
+    },
+    {
+      "id": "py-code-literal",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "eval(), exec() or compile() with a constant argument",
+      "suggestion": "Write the code directly instead of evaluating a string. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "eval",
+          "exec",
+          "compile"
+        ],
+        "args": "static"
+      }
     },
     {
       "id": "py-shell-command",
       "language": "python",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "critical",
       "description": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a non-literal command",
       "suggestion": "These functions run their argument through a shell. Use subprocess.run with an argument list and no shell.",
       "pattern": {
         "kind": "call",
-        "targets": ["os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput", "asyncio.create_subprocess_shell", "asyncio.subprocess.create_subprocess_shell"],
+        "targets": [
+          "os.system",
+          "os.popen",
+          "subprocess.getoutput",
+          "subprocess.getstatusoutput",
+          "asyncio.create_subprocess_shell",
+          "asyncio.subprocess.create_subprocess_shell"
+        ],
         "args": "dynamic"
+      }
+    },
+    {
+      "id": "py-shell-command-literal",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a constant command",
+      "suggestion": "Prefer subprocess.run with an argument list and no shell. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "os.system",
+          "os.popen",
+          "subprocess.getoutput",
+          "subprocess.getstatusoutput",
+          "asyncio.create_subprocess_shell",
+          "asyncio.subprocess.create_subprocess_shell"
+        ],
+        "args": "static"
+      }
+    },
+    {
+      "id": "py-os-exec",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "critical",
+      "description": "os.exec*, os.spawn* or pty.spawn with a non-literal argument",
+      "suggestion": "Make sure the program is fixed or comes from an allow-list and no argument is built from a request without validation.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "os.execl",
+          "os.execle",
+          "os.execlp",
+          "os.execlpe",
+          "os.execv",
+          "os.execve",
+          "os.execvp",
+          "os.execvpe",
+          "os.spawnl",
+          "os.spawnle",
+          "os.spawnlp",
+          "os.spawnlpe",
+          "os.spawnv",
+          "os.spawnve",
+          "os.spawnvp",
+          "os.spawnvpe",
+          "os.posix_spawn",
+          "os.posix_spawnp",
+          "pty.spawn"
+        ],
+        "args": "dynamic-any"
+      }
+    },
+    {
+      "id": "py-os-exec-literal",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "os.exec*, os.spawn* or pty.spawn with constant arguments",
+      "suggestion": "Prefer subprocess.run with an argument list. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "os.execl",
+          "os.execle",
+          "os.execlp",
+          "os.execlpe",
+          "os.execv",
+          "os.execve",
+          "os.execvp",
+          "os.execvpe",
+          "os.spawnl",
+          "os.spawnle",
+          "os.spawnlp",
+          "os.spawnlpe",
+          "os.spawnv",
+          "os.spawnve",
+          "os.spawnvp",
+          "os.spawnvpe",
+          "os.posix_spawn",
+          "os.posix_spawnp",
+          "pty.spawn"
+        ],
+        "args": "static-all"
       }
     },
     {
       "id": "py-subprocess-shell",
       "language": "python",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "critical",
-      "description": "subprocess call with shell=True and a non-literal command",
+      "description": "subprocess call with a shell argument that is not the literal False and a non-literal command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "pattern": {
         "kind": "call",
-        "targets": ["subprocess.run", "subprocess.Popen", "subprocess.call", "subprocess.check_call", "subprocess.check_output"],
+        "targets": [
+          "subprocess.run",
+          "subprocess.Popen",
+          "subprocess.call",
+          "subprocess.check_call",
+          "subprocess.check_output"
+        ],
         "args": "dynamic",
-        "argTokens": [["shell", "=", "True"], ["shell", "=", "1"]]
+        "option": "shell"
+      }
+    },
+    {
+      "id": "py-subprocess-shell-literal",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "subprocess call with a shell argument that is not the literal False and a constant command",
+      "suggestion": "Drop shell=True and pass the program and its arguments as a list. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "subprocess.run",
+          "subprocess.Popen",
+          "subprocess.call",
+          "subprocess.check_call",
+          "subprocess.check_output"
+        ],
+        "args": "static",
+        "option": "shell"
       }
     },
     {
       "id": "py-process-dynamic-command",
       "language": "python",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "warning",
-      "description": "Process started with a non-literal program or argument list",
+      "description": "subprocess call with a non-literal program or argument list",
       "suggestion": "Make sure the program is fixed or comes from an allow-list and no argument is built from a request without validation.",
       "pattern": {
         "kind": "call",
         "targets": [
-          "subprocess.run", "subprocess.Popen", "subprocess.call", "subprocess.check_call", "subprocess.check_output",
-          "asyncio.create_subprocess_exec", "pty.spawn", "os.posix_spawn", "os.posix_spawnp",
-          "os.execl", "os.execle", "os.execlp", "os.execlpe", "os.execv", "os.execve", "os.execvp", "os.execvpe",
-          "os.spawnl", "os.spawnle", "os.spawnlp", "os.spawnlpe", "os.spawnv", "os.spawnve", "os.spawnvp", "os.spawnvpe"
+          "subprocess.run",
+          "subprocess.Popen",
+          "subprocess.call",
+          "subprocess.check_call",
+          "subprocess.check_output",
+          "asyncio.create_subprocess_exec"
         ],
         "args": "dynamic"
       }
@@ -233,24 +707,119 @@
     {
       "id": "py-dunder-import",
       "language": "python",
-      "detectors": ["rce"],
+      "detectors": [
+        "rce"
+      ],
       "severity": "high",
       "description": "__import__() with a non-literal module name",
       "suggestion": "Import modules statically, or look the name up in an allow-list first.",
-      "pattern": { "kind": "call", "targets": ["__import__"], "args": "dynamic" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "__import__"
+        ],
+        "args": "dynamic"
+      }
+    },
+    {
+      "id": "py-dunder-import-literal",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "warning",
+      "description": "__import__() with a constant module name",
+      "suggestion": "Use an import statement. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "__import__"
+        ],
+        "args": "static"
+      }
+    },
+    {
+      "id": "py-globals-locals",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "warning",
+      "description": "globals() or locals() call",
+      "suggestion": "Do not expose or modify the symbol table with names that come from input.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "globals",
+          "locals"
+        ],
+        "args": "any"
+      }
+    },
+    {
+      "id": "py-dynamic-attribute",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "getattr() or setattr() with a non-literal attribute name",
+      "suggestion": "Restrict the attribute name with an allow-list before the lookup.",
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "getattr",
+          "setattr"
+        ],
+        "args": "dynamic",
+        "argIndex": 1
+      }
+    },
+    {
+      "id": "py-sink-reference",
+      "language": "python",
+      "detectors": [
+        "rce"
+      ],
+      "severity": "high",
+      "description": "Code-execution function passed as a value",
+      "suggestion": "The function will be called with whatever the receiver passes to it. Wrap it in a function that fixes or validates the argument.",
+      "pattern": {
+        "kind": "reference",
+        "targets": [
+          "eval",
+          "exec",
+          "os.system",
+          "os.popen",
+          "subprocess.getoutput"
+        ]
+      }
     },
     {
       "id": "py-pickle-load",
       "language": "python",
-      "detectors": ["deserialization"],
+      "detectors": [
+        "deserialization"
+      ],
       "severity": "critical",
       "description": "pickle, cPickle, dill or cloudpickle load/loads/Unpickler",
       "suggestion": "Unpickling runs code chosen by whoever produced the data. Use JSON for data that crosses a trust boundary.",
       "pattern": {
         "kind": "call",
         "targets": [
-          "pickle.load", "pickle.loads", "pickle.Unpickler", "cPickle.load", "cPickle.loads", "cPickle.Unpickler",
-          "_pickle.load", "_pickle.loads", "_pickle.Unpickler", "dill.load", "dill.loads", "cloudpickle.load", "cloudpickle.loads"
+          "pickle.load",
+          "pickle.loads",
+          "pickle.Unpickler",
+          "cPickle.load",
+          "cPickle.loads",
+          "cPickle.Unpickler",
+          "_pickle.load",
+          "_pickle.loads",
+          "_pickle.Unpickler",
+          "dill.load",
+          "dill.loads",
+          "cloudpickle.load",
+          "cloudpickle.loads"
         ],
         "args": "any"
       }
@@ -258,114 +827,269 @@
     {
       "id": "py-marshal-load",
       "language": "python",
-      "detectors": ["deserialization"],
+      "detectors": [
+        "deserialization"
+      ],
       "severity": "critical",
       "description": "marshal.load/loads",
       "suggestion": "marshal is not safe against malicious data. Use JSON for data that crosses a trust boundary.",
-      "pattern": { "kind": "call", "targets": ["marshal.load", "marshal.loads"], "args": "any" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "marshal.load",
+          "marshal.loads"
+        ],
+        "args": "any"
+      }
     },
     {
       "id": "py-jsonpickle-decode",
       "language": "python",
-      "detectors": ["deserialization"],
+      "detectors": [
+        "deserialization"
+      ],
       "severity": "critical",
       "description": "jsonpickle.decode",
       "suggestion": "jsonpickle.decode builds arbitrary objects named in the payload. Use json.loads.",
-      "pattern": { "kind": "call", "targets": ["jsonpickle.decode", "jsonpickle.unpickler.decode"], "args": "any" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "jsonpickle.decode",
+          "jsonpickle.unpickler.decode"
+        ],
+        "args": "any"
+      }
     },
     {
       "id": "py-yaml-load",
       "language": "python",
-      "detectors": ["deserialization"],
+      "detectors": [
+        "deserialization"
+      ],
       "severity": "critical",
-      "description": "yaml.load/load_all without a safe loader",
+      "description": "yaml.load, load_all or full_load without a safe loader",
       "suggestion": "Use yaml.safe_load, or pass Loader=yaml.SafeLoader.",
       "pattern": {
         "kind": "call",
-        "targets": ["yaml.load", "yaml.load_all"],
+        "targets": [
+          "yaml.load",
+          "yaml.load_all",
+          "yaml.full_load",
+          "yaml.full_load_all"
+        ],
         "args": "any",
-        "notArgTokens": [["SafeLoader"], ["CSafeLoader"], ["BaseLoader"], ["CBaseLoader"]]
+        "notArgTokens": [
+          [
+            "SafeLoader"
+          ],
+          [
+            "CSafeLoader"
+          ],
+          [
+            "BaseLoader"
+          ],
+          [
+            "CBaseLoader"
+          ]
+        ],
+        "notArgTokensUnless": [
+          [
+            "else"
+          ],
+          [
+            "or"
+          ],
+          [
+            "and"
+          ]
+        ]
       }
     },
     {
       "id": "py-yaml-unsafe-load",
       "language": "python",
-      "detectors": ["deserialization"],
+      "detectors": [
+        "deserialization"
+      ],
       "severity": "critical",
       "description": "yaml.unsafe_load/unsafe_load_all",
       "suggestion": "Use yaml.safe_load.",
-      "pattern": { "kind": "call", "targets": ["yaml.unsafe_load", "yaml.unsafe_load_all"], "args": "any" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "yaml.unsafe_load",
+          "yaml.unsafe_load_all"
+        ],
+        "args": "any"
+      }
     },
     {
       "id": "py-shelve-open",
       "language": "python",
-      "detectors": ["deserialization"],
+      "detectors": [
+        "deserialization"
+      ],
       "severity": "high",
       "description": "shelve.open",
       "suggestion": "A shelf is a pickle database; opening one written by someone else runs their code.",
-      "pattern": { "kind": "call", "targets": ["shelve.open"], "args": "any" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "shelve.open"
+        ],
+        "args": "any"
+      }
     },
     {
       "id": "py-pickle-wrapper-load",
       "language": "python",
-      "detectors": ["deserialization"],
+      "detectors": [
+        "deserialization"
+      ],
       "severity": "high",
       "description": "pandas.read_pickle or joblib.load",
       "suggestion": "These functions unpickle their input. Load only files your own code wrote.",
-      "pattern": { "kind": "call", "targets": ["pandas.read_pickle", "joblib.load"], "args": "any" }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "pandas.read_pickle",
+          "joblib.load"
+        ],
+        "args": "any"
+      }
     },
     {
       "id": "py-numpy-allow-pickle",
       "language": "python",
-      "detectors": ["deserialization"],
+      "detectors": [
+        "deserialization"
+      ],
       "severity": "high",
-      "description": "numpy.load with allow_pickle=True",
+      "description": "numpy.load with an allow_pickle argument that is not the literal False",
       "suggestion": "Leave allow_pickle at its default (False) for files you did not write.",
-      "pattern": { "kind": "call", "targets": ["numpy.load"], "args": "any", "argTokens": [["allow_pickle", "=", "True"]] }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "numpy.load"
+        ],
+        "args": "any",
+        "option": "allow_pickle"
+      }
     },
     {
       "id": "py-torch-load",
       "language": "python",
-      "detectors": ["deserialization"],
+      "detectors": [
+        "deserialization"
+      ],
       "severity": "high",
       "description": "torch.load without weights_only=True",
       "suggestion": "Pass weights_only=True, or load only checkpoints your own code wrote.",
-      "pattern": { "kind": "call", "targets": ["torch.load"], "args": "any", "notArgTokens": [["weights_only", "=", "True"]] }
+      "pattern": {
+        "kind": "call",
+        "targets": [
+          "torch.load"
+        ],
+        "args": "any",
+        "notArgTokens": [
+          [
+            "weights_only",
+            "=",
+            "True"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "py-deserializer-reference",
+      "language": "python",
+      "detectors": [
+        "deserialization"
+      ],
+      "severity": "high",
+      "description": "Unsafe deserializer passed as a value",
+      "suggestion": "The function will be called with whatever the receiver passes to it. Deserialize with json.loads instead.",
+      "pattern": {
+        "kind": "reference",
+        "targets": [
+          "pickle.loads",
+          "pickle.load",
+          "marshal.loads",
+          "dill.loads",
+          "cloudpickle.loads",
+          "jsonpickle.decode",
+          "yaml.unsafe_load"
+        ]
+      }
     },
     {
       "id": "auth-admin-route",
       "language": "any",
-      "detectors": ["auth"],
+      "detectors": [
+        "auth"
+      ],
       "severity": "critical",
       "description": "Admin route without a visible authentication or role check",
       "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
-      "pattern": { "kind": "route", "check": "admin" }
+      "pattern": {
+        "kind": "route",
+        "check": "admin"
+      }
     },
     {
       "id": "auth-state-changing-route",
       "language": "any",
-      "detectors": ["auth"],
+      "detectors": [
+        "auth"
+      ],
       "severity": "high",
       "description": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
       "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
-      "pattern": { "kind": "route", "check": "state-changing" }
+      "pattern": {
+        "kind": "route",
+        "check": "state-changing"
+      }
     },
     {
       "id": "auth-object-route",
       "language": "any",
-      "detectors": ["auth"],
+      "detectors": [
+        "auth"
+      ],
       "severity": "warning",
       "description": "Route reading a user-scoped object by id without a visible authentication or ownership check",
       "suggestion": "Authenticate the caller and compare it with the owner of the object (requireOwnership / @require_ownership).",
-      "pattern": { "kind": "route", "check": "object-reference" }
+      "pattern": {
+        "kind": "route",
+        "check": "object-reference"
+      }
+    },
+    {
+      "id": "auth-unguarded-route",
+      "language": "python",
+      "detectors": [
+        "auth"
+      ],
+      "severity": "warning",
+      "description": "Read-only route in a file that shows no authentication at all",
+      "suggestion": "Confirm that every route of this file is meant to be public, or add an authentication check (@require_auth).",
+      "pattern": {
+        "kind": "route",
+        "check": "unguarded"
+      }
     }
   ],
   "defaultBindings": {
     "javascript": {
+      "exec": "child_process.exec",
       "execSync": "child_process.execSync",
+      "spawn": "child_process.spawn",
       "spawnSync": "child_process.spawnSync",
       "execFile": "child_process.execFile",
-      "execFileSync": "child_process.execFileSync"
+      "execFileSync": "child_process.execFileSync",
+      "runInNewContext": "vm.runInNewContext",
+      "runInContext": "vm.runInContext",
+      "runInThisContext": "vm.runInThisContext"
     },
     "python": {
       "Popen": "subprocess.Popen",
@@ -374,30 +1098,247 @@
     }
   },
   "auth": {
-    "guardIdentifier": "auth(?!or(?!i[sz]))|permission|ownership|adminonly|(?:require|ensure|verify|assert)(?:role|admin|user|login|loggedin|owner|access|signedin)|(?:is|has|check)(?:role|admin|owner|loggedin|signedin|access)|current(?:user|admin|account|principal|identity)|getsession|getserversession|(?:verify|validate|check|decode|require)(?:token|jwt|session|apikey|accesstoken)|(?:login|admin|role|roles|token|jwt|user|staff|superuser|session|apikey)required|serversession|jwt|apikey|bearer|protect|guard|rbac",
+    "guardIdentifier": "auth(?!or(?!i[sz]))|permission|ownership|adminonly|(?:require|ensure|verify|assert)(?:role|admin|user|login|loggedin|owner|access|signedin)|(?:is|has|check)(?:role|admin|owner|loggedin|signedin|access)|current(?:user|admin|account|principal|identity)|getserversession|(?:verify|validate|check|decode|require)(?:token|jwt|session|apikey|accesstoken)|(?:login|admin|role|roles|token|jwt|user|staff|superuser|session|apikey)required|serversession|jwt|apikey|bearer|protect|guard|rbac",
+    "guardIdentifierByLanguage": {
+      "javascript": "^getsession$",
+      "python": "^$"
+    },
+    "guardNegation": "^no(?=auth|guard|protect|login|permission|jwt|token)|^(?:skip|public|without|disable|bypass|ignore|optional|allowanon|anonymous)|unprotected|unauthenticated|unguarded|unsecured",
     "guardSequences": [
-      ["req", ".", "user"], ["req", ".", "userId"], ["req", ".", "session"],
-      ["request", ".", "user"], ["request", ".", "session"],
-      ["g", ".", "user"], ["ctx", ".", "user"], ["ctx", ".", "state", ".", "user"], ["context", ".", "user"],
-      ["res", ".", "locals", ".", "user"], ["session", "["], ["session", ".", "get"], ["in", "session"]
+      [
+        "req",
+        ".",
+        "user"
+      ],
+      [
+        "req",
+        ".",
+        "userId"
+      ],
+      [
+        "req",
+        ".",
+        "session"
+      ],
+      [
+        "request",
+        ".",
+        "user"
+      ],
+      [
+        "request",
+        ".",
+        "session"
+      ],
+      [
+        "g",
+        ".",
+        "user"
+      ],
+      [
+        "ctx",
+        ".",
+        "user"
+      ],
+      [
+        "ctx",
+        ".",
+        "state",
+        ".",
+        "user"
+      ],
+      [
+        "context",
+        ".",
+        "user"
+      ],
+      [
+        "res",
+        ".",
+        "locals",
+        ".",
+        "user"
+      ],
+      [
+        "session",
+        "["
+      ],
+      [
+        "session",
+        ".",
+        "get"
+      ],
+      [
+        "in",
+        "session"
+      ]
     ],
-    "guardStrings": ["authorization", "x-api-key"],
-    "adminSegments": ["admin", "admins", "administrator", "superadmin"],
+    "guardStrings": [
+      "authorization",
+      "x-api-key"
+    ],
+    "adminSegments": [
+      "admin",
+      "admins",
+      "administrator",
+      "superadmin"
+    ],
     "publicSegments": [
-      "login", "logout", "signin", "signout", "sign-out", "sign-in", "sign_in", "signup", "sign-up", "sign_up", "register", "auth", "oauth", "oauth2", "callback",
-      "webhook", "webhooks", "token", "refresh", "forgot-password", "forgot_password", "reset-password", "reset_password",
-      "password-reset", "verify", "verify-email", "confirm", "health", "healthz", "ping", "status", "contact", "subscribe",
-      "newsletter", "public", "csp-report", "search"
+      "login",
+      "logout",
+      "signin",
+      "signout",
+      "sign-out",
+      "sign-in",
+      "sign_in",
+      "signup",
+      "sign-up",
+      "sign_up",
+      "register",
+      "auth",
+      "oauth",
+      "oauth2",
+      "callback",
+      "webhook",
+      "webhooks",
+      "token",
+      "refresh",
+      "forgot-password",
+      "forgot_password",
+      "reset-password",
+      "reset_password",
+      "password-reset",
+      "verify",
+      "verify-email",
+      "confirm",
+      "health",
+      "healthz",
+      "ping",
+      "contact",
+      "subscribe",
+      "newsletter",
+      "public",
+      "csp-report",
+      "search"
     ],
     "sensitiveSegments": [
-      "users", "user", "accounts", "account", "orders", "order", "invoices", "invoice", "payments", "payment", "profiles", "profile",
-      "messages", "message", "documents", "document", "files", "file", "tickets", "ticket", "subscriptions", "subscription",
-      "customers", "customer", "billing", "transactions", "transaction", "sessions", "keys", "tokens", "reports", "report",
-      "notifications", "carts", "cart", "addresses", "wallets", "wallet", "settings", "members", "patients", "records"
+      "users",
+      "user",
+      "accounts",
+      "account",
+      "orders",
+      "order",
+      "invoices",
+      "invoice",
+      "payments",
+      "payment",
+      "profiles",
+      "profile",
+      "messages",
+      "message",
+      "documents",
+      "document",
+      "files",
+      "file",
+      "tickets",
+      "ticket",
+      "subscriptions",
+      "subscription",
+      "customers",
+      "customer",
+      "billing",
+      "transactions",
+      "transaction",
+      "sessions",
+      "keys",
+      "tokens",
+      "reports",
+      "report",
+      "notifications",
+      "carts",
+      "cart",
+      "addresses",
+      "wallets",
+      "wallet",
+      "settings",
+      "members",
+      "patients",
+      "records"
     ],
-    "stateChangingMethods": ["post", "put", "patch", "delete", "all"],
-    "jsRouteMethods": ["get", "post", "put", "patch", "delete", "all", "use", "head", "options"],
-    "pythonRouteMethods": ["route", "get", "post", "put", "patch", "delete", "api_route", "head", "options"],
-    "nextMethods": ["GET", "POST", "PUT", "PATCH", "DELETE"]
+    "stateChangingMethods": [
+      "post",
+      "put",
+      "patch",
+      "delete",
+      "all"
+    ],
+    "jsRouteMethods": [
+      "get",
+      "post",
+      "put",
+      "patch",
+      "delete",
+      "all",
+      "use",
+      "head",
+      "options"
+    ],
+    "pythonRouteMethods": [
+      "route",
+      "get",
+      "post",
+      "put",
+      "patch",
+      "delete",
+      "api_route",
+      "head",
+      "options"
+    ],
+    "nextMethods": [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE"
+    ],
+    "frameworkConstructors": [
+      "express",
+      "Router",
+      "Fastify",
+      "fastify",
+      "Hono",
+      "Koa",
+      "KoaRouter",
+      "Elysia",
+      "restify",
+      "createServer",
+      "polka",
+      "Flask",
+      "FastAPI",
+      "APIRouter",
+      "Blueprint",
+      "Quart",
+      "Sanic",
+      "Starlette",
+      "Bottle",
+      "Api",
+      "Namespace",
+      "APIBlueprint"
+    ],
+    "conventionalReceivers": [
+      "app",
+      "router",
+      "server",
+      "fastify",
+      "bp",
+      "blueprint"
+    ],
+    "conventionalReceiverSuffixes": [
+      "router",
+      "routes",
+      "_bp",
+      "blueprint",
+      "app"
+    ]
   }
 }

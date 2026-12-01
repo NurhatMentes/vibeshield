@@ -7,6 +7,10 @@
  * router-level guard of the same file. It cannot see guards that live in another file, and it cannot
  * tell whether a visible guard is correct.
  *
+ * Only objects that look like a router are considered: a name assigned from a framework constructor
+ * in the same file (`express()`, `Router()`, `Flask(...)`, `APIRouter(...)`, ...) or a conventional name
+ * (`app`, `router`, `server`, names ending in `Router` / `_bp` / `app`). `axios.post('/x')` is not a route.
+ *
  * Python tarafı (`route_scanner.py`) bu dosyanın karşılığıdır; ikisi aynı kararları vermek zorundadır.
  */
 import { STATIC_DETECTOR_DATA } from './rules.js';
@@ -20,7 +24,8 @@ const MAX_ROUTER_GUARDS = 64;
 const MAX_DECORATORS = 16;
 const MAX_BODY_STATEMENTS = 2000;
 const MAX_HANDLER_TOKENS = 2000;
-const CHECK_RANK: Record<RouteCheck, number> = { 'object-reference': 1, 'state-changing': 2, admin: 3 };
+const MAX_FUNCTION_BODIES = 4;
+const CHECK_RANK: Record<RouteCheck, number> = { unguarded: 0, 'object-reference': 1, 'state-changing': 2, admin: 3 };
 const PARAM_COLON = /^:([A-Za-z0-9_]+)/u;
 const PARAM_ANGLE = /^<(?:[A-Za-z0-9_]+:)?([A-Za-z0-9_]+)>$/u;
 const PARAM_BRACE = /^\{([A-Za-z0-9_]+)(?::[^}]*)?\}$/u;
@@ -30,6 +35,11 @@ const PAGES_RESPONSE_NAMES = new Set(['res', 'response']);
 
 const auth = STATIC_DETECTOR_DATA.auth;
 const GUARD_IDENTIFIER = new RegExp(auth.guardIdentifier, 'u');
+const GUARD_IDENTIFIER_BY_LANGUAGE = {
+  javascript: new RegExp(auth.guardIdentifierByLanguage.javascript, 'u'),
+  python: new RegExp(auth.guardIdentifierByLanguage.python, 'u')
+};
+const GUARD_NEGATION = new RegExp(auth.guardNegation, 'u');
 const GUARD_STRINGS = new Set(auth.guardStrings);
 const ADMIN_SEGMENTS = new Set(auth.adminSegments);
 const PUBLIC_SEGMENTS = new Set(auth.publicSegments);
@@ -38,6 +48,8 @@ const STATE_CHANGING = new Set(auth.stateChangingMethods);
 const JS_ROUTE_METHODS = new Set(auth.jsRouteMethods);
 const PY_ROUTE_METHODS = new Set(auth.pythonRouteMethods);
 const NEXT_METHODS = new Set(auth.nextMethods);
+const FRAMEWORK_CONSTRUCTORS = new Set(auth.frameworkConstructors);
+const CONVENTIONAL_RECEIVERS = new Set(auth.conventionalReceivers);
 
 function routeRules(): Map<RouteCheck, StaticDetectorRule> {
   const rules = new Map<RouteCheck, StaticDetectorRule>();
@@ -64,6 +76,10 @@ function isIdLike(name: string): boolean {
   return plain === 'id' || plain.endsWith('id') || plain === 'uuid' || plain === 'pk';
 }
 
+function isPublicPath(path: string): boolean {
+  return asciiLower(path).split('/').some((segment) => PUBLIC_SEGMENTS.has(segment));
+}
+
 /**
  * Decides which check, if any, a route with this method and path calls for. A router whose name
  * contains `admin` (`adminRouter`, `admin_bp`) makes every route on it an admin route.
@@ -72,7 +88,7 @@ export function classifyRoute(method: string, path: string, receiver: string): R
   const segments = asciiLower(path).split('/').filter((segment) => segment !== '');
   if (segments.some((segment) => ADMIN_SEGMENTS.has(segment)) || asciiLower(receiver).includes('admin')) return 'admin';
   if (method === 'use') return null;
-  if (STATE_CHANGING.has(method)) return segments.some((segment) => PUBLIC_SEGMENTS.has(segment)) ? null : 'state-changing';
+  if (STATE_CHANGING.has(method)) return isPublicPath(path) ? null : 'state-changing';
   if (method !== 'get' && method !== 'head' && method !== 'route') return null;
   let idParameter = false;
   let sensitive = false;
@@ -84,13 +100,22 @@ export function classifyRoute(method: string, path: string, receiver: string): R
   return idParameter && sensitive ? 'object-reference' : null;
 }
 
+interface FunctionBody {
+  start: number;
+  end: number;
+  params: number;
+}
+
 class RouteScanner {
   /** `evidence[i]` = number of guard-looking tokens before token `i`. */
   private readonly evidence: number[];
   private readonly guardCache = new Map<string, boolean>();
+  private readonly routers = new Set<string>();
+  private readonly languageGuard: RegExp;
 
   constructor(private readonly ctx: ScanContext) {
     const { count, kind, text } = ctx.tokens;
+    this.languageGuard = GUARD_IDENTIFIER_BY_LANGUAGE[ctx.language];
     const marks = new Uint8Array(count);
     for (const sequence of auth.guardSequences) {
       for (const at of ctx.occurrences(sequence)) marks[at] = 1;
@@ -104,12 +129,15 @@ class RouteScanner {
       evidence[i + 1] = evidence[i] + (hit ? 1 : 0);
     }
     this.evidence = evidence;
+    this.collectRouters();
   }
 
   private isGuardName(name: string): boolean {
     const cached = this.guardCache.get(name);
     if (cached !== undefined) return cached;
-    const result = GUARD_IDENTIFIER.test(asciiLower(name).split('_').join(''));
+    const plain = asciiLower(name).split('_').join('');
+    // `noAuth`, `skipAuth`, `publicRoute` koruma değil, korumanın kaldırıldığını söyleyen adlardır.
+    const result = (GUARD_IDENTIFIER.test(plain) || this.languageGuard.test(plain)) && !GUARD_NEGATION.test(plain);
     this.guardCache.set(name, result);
     return result;
   }
@@ -124,7 +152,37 @@ class RouteScanner {
   private report(check: RouteCheck | null, at: number): void {
     if (check === null) return;
     const rule = ROUTE_RULES.get(check);
-    if (rule !== undefined) this.ctx.report(rule, at);
+    if (rule !== undefined && (rule.language === 'any' || rule.language === this.ctx.language)) this.ctx.report(rule, at);
+  }
+
+  /** Names assigned from a framework constructor: `const app = express()`, `router = APIRouter(...)`. */
+  private collectRouters(): void {
+    const ctx = this.ctx;
+    const { count, text } = ctx.tokens;
+    for (let i = 0; i + 2 < count; i++) {
+      if (!ctx.isId(i) || !ctx.isPunct(i + 1, '=') || ctx.isPunct(i + 2, '=')) continue;
+      let j = i + 2;
+      if (ctx.isId(j, 'new') || ctx.isId(j, 'await')) j++;
+      if (!ctx.isId(j)) continue;
+      if (text[j] === 'require' && ctx.isPunct(j + 1, '(') && ctx.isString(j + 2) && ctx.isPunct(j + 3, ')') && ctx.isPunct(j + 4, '(')) {
+        if (FRAMEWORK_CONSTRUCTORS.has(text[j + 2])) this.routers.add(text[i]);
+        continue;
+      }
+      let last = text[j];
+      j++;
+      for (let segments = 0; segments < 4 && ctx.isPunct(j, '.') && ctx.isId(j + 1); segments++) {
+        last = text[j + 1];
+        j += 2;
+      }
+      if (ctx.isPunct(j, '(') && FRAMEWORK_CONSTRUCTORS.has(last)) this.routers.add(text[i]);
+    }
+  }
+
+  private isRouter(name: string): boolean {
+    if (name === '') return false;
+    if (this.routers.has(name) || CONVENTIONAL_RECEIVERS.has(name)) return true;
+    const lower = asciiLower(name);
+    return auth.conventionalReceiverSuffixes.some((suffix) => lower.endsWith(suffix));
   }
 
   /** End (exclusive) of the argument list that opens at token `open`. */
@@ -149,10 +207,10 @@ class RouteScanner {
   // ---- JavaScript: Express-style routers -------------------------------------------------------
 
   /** Token ranges of `function name(...) { ... }` and `const name = (...) => { ... }` bodies, by name. */
-  private functionBodies(): Map<string, [number, number]> {
+  private functionBodies(): Map<string, FunctionBody[]> {
     const ctx = this.ctx;
     const { count, text, close } = ctx.tokens;
-    const bodies = new Map<string, [number, number]>();
+    const bodies = new Map<string, FunctionBody[]>();
     for (let i = 0; i < count; i++) {
       if (!ctx.isId(i)) continue;
       let name = '';
@@ -173,7 +231,11 @@ class RouteScanner {
       // Parametrelerden sonra dönüş tipi ya da `=>` gelebilir; gövdenin açılış ayracı yakında olmalı.
       for (let k = close[params] + 1; k < Math.min(count, close[params] + 1 + MAX_DECORATORS); k++) {
         if (ctx.isPunct(k, '{')) {
-          if (close[k] >= 0 && !bodies.has(name)) bodies.set(name, [i, close[k]]);
+          if (close[k] >= 0) {
+            const list = bodies.get(name);
+            if (list === undefined) bodies.set(name, [{ start: i, end: close[k], params }]);
+            else if (list.length < MAX_FUNCTION_BODIES) list.push({ start: i, end: close[k], params });
+          }
           break;
         }
         if (ctx.isPunct(k, ';')) break;
@@ -182,10 +244,15 @@ class RouteScanner {
     return bodies;
   }
 
-  private scanExpress(): void {
+  /** `true` when `name` is defined in this file and every definition shows a guard. */
+  private handlerIsGuarded(bodies: Map<string, FunctionBody[]>, name: string): boolean {
+    const list = bodies.get(name);
+    return list !== undefined && list.every((body) => this.guarded(body.start, body.end));
+  }
+
+  private scanExpress(bodies: Map<string, FunctionBody[]>): void {
     const ctx = this.ctx;
     const { count, text, open: openOf } = ctx.tokens;
-    const bodies = this.functionBodies();
     const routerGuards: Array<{ receiver: string; prefix: string | null; token: number }> = [];
     const guardedReceivers = new Set<string>();
     const guardedMounts = new Set<string>();
@@ -207,9 +274,17 @@ class RouteScanner {
           if (path === null) path = previous.path;
         }
       }
+      // `axios.post('/x')`, `cache.get('/x')`, `request(app).delete('/x')` yönlendirici değildir.
+      if (!this.isRouter(receiver)) continue;
       if (path !== null) chainedPaths.set(open, { path, receiver });
       if (method === 'use' && this.guarded(open + 1, this.argumentsEnd(open))) {
-        if (routerGuards.length < MAX_ROUTER_GUARDS) routerGuards.push({ receiver, prefix: path, token: i });
+        // `/api/*` gibi bir önek, yıldızdan önceki yolu korur.
+        let prefix = path;
+        if (prefix !== null) {
+          const star = prefix.indexOf('*');
+          if (star >= 0) prefix = prefix.slice(0, star);
+        }
+        if (routerGuards.length < MAX_ROUTER_GUARDS) routerGuards.push({ receiver, prefix, token: i });
         guardedReceivers.add(receiver);
         for (const name of this.directArguments(open)) guardedMounts.add(name);
         continue;
@@ -225,17 +300,40 @@ class RouteScanner {
       if (routerGuards.some((guard) => guard.receiver === site.receiver && guard.token < site.token &&
         (guard.prefix === null || site.path.startsWith(guard.prefix)))) continue;
       const handlers = this.directArguments(site.open);
-      if (handlers.some((name) => {
-        const body = bodies.get(name);
-        return (body !== undefined && this.guarded(body[0], body[1])) || (site.method === 'use' && guardedReceivers.has(name));
-      })) continue;
+      if (handlers.some((name) => this.handlerIsGuarded(bodies, name) || (site.method === 'use' && guardedReceivers.has(name)))) continue;
       this.report(check, site.token);
     }
   }
 
   // ---- JavaScript: Next.js handler exports -----------------------------------------------------
 
-  private scanNextHandlers(): void {
+  /** `true` when the parameter list at `params` looks like `(req, res)`. */
+  private isPagesSignature(params: number): boolean {
+    const ctx = this.ctx;
+    const { text, close } = ctx.tokens;
+    if (!ctx.isPunct(params, '(') || !ctx.isId(params + 1) || !PAGES_REQUEST_NAMES.has(text[params + 1])) return false;
+    const closing = close[params] >= 0 ? Math.min(close[params], params + MAX_DECORATORS * 2) : params + 1;
+    for (let k = params + 2; k < closing; k++) {
+      if (ctx.isId(k) && PAGES_RESPONSE_NAMES.has(text[k])) return true;
+    }
+    return false;
+  }
+
+  /** A pages-API handler has no method in its name: it changes state unless it only lets `GET` through. */
+  private pagesHandlerChangesState(from: number, to: number): boolean {
+    const ctx = this.ctx;
+    const { text } = ctx.tokens;
+    let changesState = false;
+    let readsOnly = false;
+    for (let k = from; k < Math.min(to, from + MAX_HANDLER_TOKENS); k++) {
+      if (!ctx.isString(k)) continue;
+      if (text[k] === 'GET') readsOnly = true;
+      else if (text[k] === 'POST' || text[k] === 'PUT' || text[k] === 'PATCH' || text[k] === 'DELETE') changesState = true;
+    }
+    return changesState || !readsOnly;
+  }
+
+  private scanNextHandlers(bodies: Map<string, FunctionBody[]>): void {
     const ctx = this.ctx;
     const { count, text, close } = ctx.tokens;
     const exportsAt: number[] = [];
@@ -248,38 +346,45 @@ class RouteScanner {
       let j = i + 1;
       const isDefault = ctx.isId(j, 'default');
       if (isDefault) j++;
+
+      if (!isDefault && ctx.isPunct(j, '{') && close[j] >= 0) {
+        // `async function POST() {}` ... `export { POST }` ya da `export { handler as POST }`
+        for (let k = j + 1; k < Math.min(close[j], j + MAX_ROUTER_GUARDS); k++) {
+          if (!ctx.isId(k) || ctx.isId(k, 'as')) continue;
+          const local = text[k];
+          const exported = ctx.isId(k + 1, 'as') && ctx.isId(k + 2) ? text[k + 2] : local;
+          if (ctx.isId(k + 1, 'as')) k += 2;
+          if (!NEXT_METHODS.has(exported) || exported === 'GET') continue;
+          if (bodies.has(local) && !this.handlerIsGuarded(bodies, local)) this.report('state-changing', i);
+        }
+        continue;
+      }
+      if (isDefault && ctx.isId(j) && !ctx.isId(j, 'async') && !ctx.isId(j, 'function') && !ctx.isPunct(j + 1, '(') && !ctx.isPunct(j + 1, '=')) {
+        // `const handler = async (req, res) => {...}` ... `export default handler`
+        const list = bodies.get(text[j]);
+        if (list === undefined || !list.some((body) => this.isPagesSignature(body.params))) continue;
+        if (this.handlerIsGuarded(bodies, text[j])) continue;
+        if (list.some((body) => this.pagesHandlerChangesState(body.start, body.end))) this.report('state-changing', i);
+        continue;
+      }
+
       if (ctx.isId(j, 'async')) j++;
       let method: string | null = null;
       let pagesHandler = false;
       if (ctx.isId(j, 'function')) {
         const named = ctx.isId(j + 1);
         const params = named ? j + 2 : j + 1;
-        if (!isDefault && named && NEXT_METHODS.has(text[j + 1])) {
-          method = text[j + 1];
-        } else if (isDefault && ctx.isPunct(params, '(') && ctx.isId(params + 1) && PAGES_REQUEST_NAMES.has(text[params + 1])) {
-          const closing = close[params] >= 0 ? Math.min(close[params], params + MAX_DECORATORS * 2) : params + 1;
-          for (let k = params + 2; k < closing; k++) {
-            if (ctx.isId(k) && PAGES_RESPONSE_NAMES.has(text[k])) pagesHandler = true;
-          }
-        }
+        if (!isDefault && named && NEXT_METHODS.has(text[j + 1])) method = text[j + 1];
+        else if (isDefault) pagesHandler = this.isPagesSignature(params);
+      } else if (isDefault && ctx.isPunct(j, '(')) {
+        // `export default async (req, res) => {...}`
+        pagesHandler = close[j] >= 0 && ctx.isPunct(close[j] + 1, '=') && ctx.isPunct(close[j] + 2, '>') && this.isPagesSignature(j);
       } else if (!isDefault && (ctx.isId(j, 'const') || ctx.isId(j, 'let')) && ctx.isId(j + 1) && NEXT_METHODS.has(text[j + 1]) && ctx.isPunct(j + 2, '=')) {
         method = text[j + 1];
       }
       if (method === null && !pagesHandler) continue;
       if (this.guarded(i, end)) continue;
-      if (pagesHandler) {
-        // Yöntem bilinmiyor: yalnızca GET'e izin verdiği görülmüyorsa durum değiştiren işleyici sayılır.
-        let changesState = false;
-        let readsOnly = false;
-        for (let k = i; k < Math.min(end, i + MAX_HANDLER_TOKENS); k++) {
-          if (!ctx.isString(k)) continue;
-          if (text[k] === 'GET') readsOnly = true;
-          else if (text[k] === 'POST' || text[k] === 'PUT' || text[k] === 'PATCH' || text[k] === 'DELETE') changesState = true;
-        }
-        if (changesState || !readsOnly) this.report('state-changing', i);
-      } else if (method !== 'GET') {
-        this.report('state-changing', i);
-      }
+      if (pagesHandler ? this.pagesHandlerChangesState(i, end) : method !== 'GET') this.report('state-changing', i);
     }
   }
 
@@ -344,6 +449,7 @@ class RouteScanner {
       if (names.length < 2) continue;
       const method = names[names.length - 1];
       const receiver = names[names.length - 2];
+      if (!this.isRouter(receiver)) continue;
       if (method === 'before_request') {
         // Flask: `@bp.before_request` işlevi kimlik denetimi yapıyorsa o blueprint korunur.
         const [from, to] = extentOf(statement);
@@ -368,12 +474,15 @@ class RouteScanner {
       sites.push({ token: i, statement, methods, path: text[j + 1], receiver });
     }
 
+    // Dosyada kimlik doğrulamaya dair hiçbir iz yoksa salt okunur yollar da bildirilir.
+    const fileShowsNoGuard = this.evidence[count] === 0;
     for (const site of sites) {
       let check: RouteCheck | null = null;
       for (const method of site.methods) {
         const candidate = classifyRoute(method, site.path, site.receiver);
         if (candidate !== null && (check === null || CHECK_RANK[candidate] > CHECK_RANK[check])) check = candidate;
       }
+      if (check === null && fileShowsNoGuard && !isPublicPath(site.path)) check = 'unguarded';
       if (check === null || guardedReceivers.has(site.receiver)) continue;
       const [from, to] = extentOf(site.statement);
       if (this.guarded(from, to)) continue;
@@ -385,8 +494,9 @@ class RouteScanner {
     if (this.ctx.language === 'python') {
       this.scanDecorators();
     } else {
-      this.scanExpress();
-      this.scanNextHandlers();
+      const bodies = this.functionBodies();
+      this.scanExpress(bodies);
+      this.scanNextHandlers(bodies);
     }
   }
 }

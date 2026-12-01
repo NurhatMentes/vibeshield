@@ -35,18 +35,26 @@ def get_user_profile(user_id):
 def run_calculator(expr):
     return eval("2 + " + expr)
 """, ["py-eval"], "python"),
-    ("eval() of a literal is not reported", """
+    ("eval() of a constant is still reported, as high instead of critical", """
 def test_static():
     return eval("1 + 1")
-""", [], "python"),
+""", ["py-code-literal"], "python"),
     ("subprocess with shell=True and assembled text (critical)", """
 def ping_host(host):
     subprocess.run("ping -c 1 " + host, shell=True)
 """, ["py-subprocess-shell"], "python"),
-    ("subprocess with shell=True and a literal command is not reported", """
+    ("subprocess with shell=True and a constant command (high)", """
 def list_files():
     subprocess.run("ls -la", shell=True)
+""", ["py-subprocess-shell-literal"], "python"),
+    ("subprocess with a constant argument list is not reported", """
+def status():
+    subprocess.run(["git", "status"], check=True)
 """, [], "python"),
+    ("A string that is never closed: the result says it is incomplete", '''
+doc = """this docstring never ends
+os.system(command)
+''', ["scan-incomplete", "py-shell-command"], "python"),
     ("subprocess with a non-literal argument list (warning)", """
 def run_command(arg):
     subprocess.run(["ls", arg])
@@ -79,6 +87,8 @@ for title, code, expected, language in scenarios:
     print(f"--- Scenario: {title} ---")
     result = detect_rce_patterns(code.strip(), language=language)
     print(f"Findings: {len(result['findings'])} (expected: {', '.join(expected) if expected else 'none'})")
+    if not result["complete"]:
+        print("  complete: False (part of the source could not be classified)")
     for finding in result["findings"]:
         print(f"  Line {finding['line']}: [{finding['severity'].upper()}] {finding['rule']}: {finding['pattern']}")
         print(f"    Excerpt: {finding['excerpt']}")

@@ -1,29 +1,35 @@
 /**
  * Lexer-level pre-pass shared by every static detector.
  *
- * `lexSource` classifies comments and string literals of JavaScript/TypeScript or Python source in one
- * left-to-right pass and returns a view of the code in which comments and string contents are blank.
- * `tokenize` turns that view into identifier / number / punctuation / string tokens with line numbers
- * and matched brackets. Both run in time linear in the input.
+ * `lexSource` classifies comments and string literals of JavaScript/TypeScript or Python source in
+ * left-to-right passes and returns a view of the code in which comments and literal contents are blank.
+ * `tokenize` turns that view into identifier / number / punctuation / string tokens with line numbers,
+ * columns and matched brackets. Both run in time linear in the input.
+ *
+ * The lexer never calls a file clean because it lost its place. When a multi-line construct (template
+ * literal, block comment, JSX text, triple-quoted string) is still open at the end of the input, its
+ * opening offset is recorded in `unterminated` and lexing starts again, as code, on the line after
+ * that opening. At most `MAX_RECOVERIES` restarts are made; what is left after the last one is blank.
+ * The detectors turn every recorded offset into a `scan-incomplete` finding.
  *
  * Known limits (kept on purpose; this is not a parser):
- * - JavaScript regex literals are told apart from division by the previous token. After `)` or `]` a
- *   slash is read as division, so the body of `if (x) /'/.test(y)` is lexed as code and its quote blanks
- *   the rest of that line. A slash that has no closing slash on the same line is division, and so is
- *   every later slash on that line.
- * - JSX is not understood. Text between tags is code to the lexer: an apostrophe in it blanks the rest
- *   of that line, and the slash of a self-closing tag after `}` (`<A x={1} /> ... <B />`) can be read
- *   as the start of a regex literal that ends at the next slash on the line. `</` never starts one.
- * - A quote that is not closed on its line ends at the line break (a file is never blanked past it).
- *   An unterminated template literal or triple-quoted string blanks the rest of the file, as it would
- *   for the language itself.
+ * - JavaScript regex literals are told apart from division by the previous token. A slash after `)`
+ *   starts a regex only when the parenthesis closes an `if` / `while` / `for` / `with` head; after any
+ *   other `)` and after `]` it is division. A slash without a closing slash on its line is division,
+ *   and so is every later slash on that line.
+ * - JSX is recognised by shape, not parsed: `<Name` in expression position whose `</Name>` occurs later
+ *   in the file (or `<>` with a later `</>`). Its text is blank, `{...}` inside it is code. A tag that
+ *   is never closed is not treated as JSX; more than 64 distinct tag names are not tracked.
+ * - A quote that is not closed on its line ends at the line break.
  * - Unicode escapes in identifiers (`\u0065val`) are not decoded.
- * - Only `\n`, `\r\n` and `\r` count as line breaks (not U+2028 / U+2029).
- * - Python f-string replacement fields are code; nested quotes of the same kind inside a field
- *   (allowed since Python 3.12) end the string early.
+ * - Only `\n`, `\r\n` and `\r` count as line breaks for line numbers (U+2028 / U+2029 end a `//`
+ *   comment but do not start a new line number).
+ * - A construct that is closed by an unrelated later delimiter (a stray backtick in code that is not
+ *   JSX, closed by the next template literal) cannot be noticed; the text in between is blank.
  *
  * Python tarafı (`source_lexer.py`) bu dosyanın satır satır karşılığıdır; birini değiştiren diğerini de değiştirmeli.
  */
+import { countCodePoints } from './code-points.js';
 
 export type LexLanguage = 'javascript' | 'python';
 
@@ -38,27 +44,51 @@ interface StringSpan {
 
 export interface LexedSource {
   readonly source: string;
-  /** Same length as `source`; comments, string contents and string prefixes are spaces, line breaks are kept. */
+  readonly language: LexLanguage;
+  /** Same length as `source`; comments, literal contents and string prefixes are spaces, line breaks are kept. */
   readonly code: string;
   /** Complete string literals without interpolation, keyed by the offset of their opening delimiter. */
   readonly strings: Map<number, StringSpan>;
+  /** Offsets at which a multi-line construct opened that was still open at the end of the input. */
+  readonly unterminated: number[];
 }
 
+/** How often lexing restarts after a construct that ran to the end of the input. */
+export const MAX_RECOVERIES = 4;
+const MAX_JSX_TAG_NAMES = 64;
+
+const FRAME_CODE = 0; // code inside `${...}`, a JSX `{...}` or an f-string field
+const FRAME_TEMPLATE = 1; // template literal text
+const FRAME_JSX_TAG = 2; // `<Name ...` up to its `>`: code
+const FRAME_JSX_TEXT = 3; // text between JSX tags
+const FRAME_FSTRING = 4; // f-string text
+const FRAME_FORMAT_SPEC = 5; // f-string format spec after `:`
+
 interface Frame {
-  /** `true`: template literal / f-string text. `false`: code inside `${...}` / `{...}`. */
-  text: boolean;
+  kind: number;
   depth: number;
   open: number;
   plain: boolean;
   quote: string;
   triple: boolean;
+  raw: boolean;
+  name: string;
+}
+
+function frame(kind: number, open: number): Frame {
+  return { kind, depth: 0, open, plain: true, quote: '', triple: false, raw: false, name: '' };
 }
 
 const NOT_LINE_BREAK = /[^\r\n]/g;
 const LINE_BREAK = /[\r\n]/g;
-const JS_CODE_NEXT = /["'`/{}]/g;
+const JS_COMMENT_END = /[\r\n\u2028\u2029]/g;
+const JS_CODE_NEXT = /["'`/{}()<>]/g;
 const JS_TEMPLATE_NEXT = /[`\\$]/g;
+const JSX_TEXT_NEXT = /[<{]/g;
+const JSX_NAME = /[A-Za-z_$][A-Za-z0-9_$.:-]*/y;
 const PY_CODE_NEXT = /["'#{}]/g;
+const PY_FIELD_NEXT = /["'#{}()[\]:]/g;
+const PY_SPEC_NEXT = /[{}\r\n]/g;
 const DQ_NEXT = /["\\\r\n]/g;
 const SQ_NEXT = /['\\\r\n]/g;
 const DQ_TRIPLE_NEXT = /["\\]/g;
@@ -68,10 +98,12 @@ const SQ_FSTRING_NEXT = /['\\{}\r\n]/g;
 const REGEX_NEXT = /[/\\[\r\n]/g;
 const REGEX_CLASS_NEXT = /[\]\\\r\n]/g;
 
-/** Keywords after which a slash starts a regex literal. */
-const REGEX_KEYWORDS = new Set([
-  'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await'
+/** Keywords after which a slash starts a regex literal and `<` can start a JSX element. */
+const EXPRESSION_KEYWORDS = new Set([
+  'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await', 'default'
 ]);
+/** Keywords whose parenthesised head is followed by a statement, so a slash after it starts a regex literal. */
+const HEAD_KEYWORDS = new Set(['if', 'while', 'for', 'with']);
 
 function blank(text: string): string {
   return text.replace(NOT_LINE_BREAK, ' ');
@@ -98,11 +130,22 @@ function isWordCode(code: number): boolean {
   );
 }
 
+function isNameStartCode(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
+}
+
 /** Index of the last non-blank character in `[from, to)`, or `previous` when the range is blank. */
 function lastSignificant(text: string, from: number, to: number, previous: number): number {
   let k = to - 1;
   while (k >= from && isSpaceCode(text.charCodeAt(k))) k--;
   return k >= from ? k : previous;
+}
+
+/** The identifier that ends at `last` (at most 12 characters of it). */
+function wordEndingAt(text: string, last: number): string {
+  let start = last;
+  while (start > 0 && last - start < 12 && isWordCode(text.charCodeAt(start - 1))) start--;
+  return text.slice(start, last + 1);
 }
 
 /** Scans a one-line quoted string body. Returns the offset of the closing quote, or `-(end + 1)` when it is not closed. */
@@ -163,37 +206,73 @@ function scanRegex(text: string, from: number): number {
   }
 }
 
-function regexAllowed(text: string, lastSig: number, lastRegexEnd: number): boolean {
-  if (lastSig < 0) return true;
-  if (lastSig === lastRegexEnd) return false;
-  const code = text.charCodeAt(lastSig);
-  // ) ] ve tırnaklardan sonra gelen eğik çizgi bölmedir.
-  if (code === 41 || code === 93 || code === 34 || code === 39 || code === 96) return false;
-  if (!isWordCode(code)) return true;
-  let start = lastSig;
-  while (start > 0 && lastSig - start < 12 && isWordCode(text.charCodeAt(start - 1))) start--;
-  return REGEX_KEYWORDS.has(text.slice(start, lastSig + 1));
+/** Offset of the earliest multi-line text frame, or -1. */
+function openTextFrame(frames: Frame[]): number {
+  for (const item of frames) {
+    if (item.kind === FRAME_TEMPLATE || item.kind === FRAME_JSX_TEXT || (item.kind === FRAME_FSTRING && item.triple)) return item.open;
+  }
+  return -1;
 }
 
-function lexJavaScript(source: string): LexedSource {
+function earliest(a: number, b: number): number {
+  if (a < 0) return b;
+  if (b < 0) return a;
+  return Math.min(a, b);
+}
+
+type LexPass = (source: string, start: number, out: string[], strings: Map<number, StringSpan>) => number;
+
+/**
+ * One JavaScript pass over `source.slice(start)`. Returns the offset of the construct that was still
+ * open at the end of the input, or -1.
+ */
+function lexJavaScriptFrom(source: string, start: number, out: string[], strings: Map<number, StringSpan>): number {
   const n = source.length;
-  const out: string[] = [];
-  const strings = new Map<number, StringSpan>();
   const frames: Frame[] = [];
-  let i = 0;
+  // Açık her parantez için: bir if/while/for/with başlığı mı?
+  const parens: boolean[] = [];
+  const closingTags = new Map<string, number>();
+  let i = start;
   let lastSig = -1;
   let lastRegexEnd = -2;
+  let headClose = -2;
   let noRegexBefore = 0;
+  let pendingOpen = -1;
 
-  if (source.startsWith('#!')) {
-    i = lineEnd(source, 0);
-    out.push(blank(source.slice(0, i)));
+  /** `true` when an expression can start after the last significant character. */
+  const expressionStart = (): boolean => {
+    if (lastSig < 0) return true;
+    if (lastSig === lastRegexEnd) return false;
+    const code = source.charCodeAt(lastSig);
+    // ) ve ] ile tırnaklardan sonra gelen eğik çizgi bölmedir; if (...) gibi bir başlığı kapatan ) hariç.
+    if (code === 41) return lastSig === headClose;
+    if (code === 93 || code === 34 || code === 39 || code === 96) return false;
+    if (!isWordCode(code)) return true;
+    return EXPRESSION_KEYWORDS.has(wordEndingAt(source, lastSig));
+  };
+
+  /** `true` when `</name>` occurs after `from`. Each name is searched over disjoint ranges, so this stays linear. */
+  const closingTagAfter = (name: string, from: number): boolean => {
+    const cached = closingTags.get(name);
+    if (cached !== undefined && (cached < 0 || cached >= from)) return cached >= 0;
+    if (cached === undefined && closingTags.size >= MAX_JSX_TAG_NAMES) return false;
+    const found = source.indexOf('</' + name + '>', from);
+    closingTags.set(name, found);
+    return found >= 0;
+  };
+
+  if (start === 0) {
+    const first = source.charCodeAt(0) === 0xfeff ? 1 : 0;
+    if (source.startsWith('#!', first)) {
+      i = lineEnd(source, 0);
+      out.push(blank(source.slice(0, i)));
+    }
   }
 
   while (i < n) {
     const top = frames.length > 0 ? frames[frames.length - 1] : undefined;
 
-    if (top !== undefined && top.text) {
+    if (top !== undefined && top.kind === FRAME_TEMPLATE) {
       const j = nextIndex(JS_TEMPLATE_NEXT, source, i);
       if (j < 0) {
         out.push(blank(source.slice(i)));
@@ -215,9 +294,50 @@ function lexJavaScript(source: string): LexedSource {
       } else if (source[j + 1] === '{') {
         out.push('${');
         top.plain = false;
-        frames.push({ text: false, depth: 0, open: j, plain: false, quote: '', triple: false });
+        frames.push(frame(FRAME_CODE, j));
         lastSig = j + 1;
         i = j + 2;
+      } else {
+        out.push(' ');
+        i = j + 1;
+      }
+      continue;
+    }
+
+    if (top !== undefined && top.kind === FRAME_JSX_TEXT) {
+      const j = nextIndex(JSX_TEXT_NEXT, source, i);
+      if (j < 0) {
+        out.push(blank(source.slice(i)));
+        i = n;
+        continue;
+      }
+      out.push(blank(source.slice(i, j)));
+      if (source[j] === '{') {
+        out.push('{');
+        frames.push(frame(FRAME_CODE, j));
+        lastSig = j;
+        i = j + 1;
+        continue;
+      }
+      const next = source.charCodeAt(j + 1);
+      if (next === 47) {
+        // Kapanış etiketi: `</Name>`
+        const close = source.indexOf('>', j);
+        const e = close < 0 ? n : close + 1;
+        out.push(source.slice(j, e));
+        frames.pop();
+        lastSig = e - 1;
+        i = e;
+      } else if (isNameStartCode(next) || next === 62) {
+        JSX_NAME.lastIndex = j + 1;
+        const match = JSX_NAME.exec(source);
+        const name = match === null ? '' : match[0];
+        const tag = frame(FRAME_JSX_TAG, j);
+        tag.name = name;
+        frames.push(tag);
+        out.push('<', name);
+        i = j + 1 + name.length;
+        lastSig = i - 1;
       } else {
         out.push(' ');
         i = j + 1;
@@ -243,30 +363,72 @@ function lexJavaScript(source: string): LexedSource {
       i = j + 1;
     } else if (ch === '}') {
       if (top !== undefined) {
-        if (top.depth === 0) frames.pop();
-        else top.depth--;
+        if (top.depth > 0) top.depth--;
+        else if (top.kind === FRAME_CODE) frames.pop();
       }
       out.push('}');
       lastSig = j;
       i = j + 1;
+    } else if (ch === '(') {
+      parens.push(lastSig >= 0 && isWordCode(source.charCodeAt(lastSig)) && HEAD_KEYWORDS.has(wordEndingAt(source, lastSig)));
+      out.push('(');
+      lastSig = j;
+      i = j + 1;
+    } else if (ch === ')') {
+      if (parens.pop() === true) headClose = j;
+      out.push(')');
+      lastSig = j;
+      i = j + 1;
+    } else if (ch === '<') {
+      const next = source.charCodeAt(j + 1);
+      if ((isNameStartCode(next) || next === 62) && expressionStart()) {
+        JSX_NAME.lastIndex = j + 1;
+        const match = JSX_NAME.exec(source);
+        const name = match === null ? '' : match[0];
+        const tag = frame(FRAME_JSX_TAG, j);
+        tag.name = name;
+        frames.push(tag);
+        out.push('<', name);
+        i = j + 1 + name.length;
+        lastSig = i - 1;
+      } else {
+        out.push('<');
+        lastSig = j;
+        i = j + 1;
+      }
+    } else if (ch === '>') {
+      if (top !== undefined && top.kind === FRAME_JSX_TAG && top.depth === 0) {
+        frames.pop();
+        // Kendini kapatan etiketin (`<A />`) metni yoktur; kapanışı hiç görünmeyen bir ad JSX sayılmaz.
+        if (source[j - 1] !== '/' && closingTagAfter(top.name, j + 1)) frames.push(frame(FRAME_JSX_TEXT, top.open));
+      }
+      out.push('>');
+      lastSig = j;
+      i = j + 1;
     } else if (ch === '`') {
-      frames.push({ text: true, depth: 0, open: j, plain: true, quote: '`', triple: false });
+      frames.push(frame(FRAME_TEMPLATE, j));
       out.push('`');
       i = j + 1;
     } else if (ch === '/') {
       const next = source[j + 1];
       if (next === '/') {
-        const e = lineEnd(source, j);
+        const found2 = nextIndex(JS_COMMENT_END, source, j);
+        const e = found2 < 0 ? n : found2;
         out.push(blank(source.slice(j, e)));
         i = e;
       } else if (next === '*') {
         const k = source.indexOf('*/', j + 2);
         const e = k < 0 ? n : k + 2;
+        if (k < 0) pendingOpen = earliest(pendingOpen, j);
         out.push(blank(source.slice(j, e)));
         i = e;
+      } else if (next === '>' && top !== undefined && top.kind === FRAME_JSX_TAG && top.depth === 0) {
+        out.push('/');
+        lastSig = j;
+        i = j + 1;
       } else {
         let e = -1;
-        if (j >= noRegexBefore && source[j - 1] !== '<' && regexAllowed(source, lastSig, lastRegexEnd)) {
+        if (j >= noRegexBefore && source[j - 1] !== '<' && expressionStart()) {
           e = scanRegex(source, j + 1);
           // Kapanmayan aday satır sonuna kadar tarandı; aynı satırdaki sonraki adaylar yeniden taranmaz.
           if (e < 0) noRegexBefore = lineEnd(source, j);
@@ -297,24 +459,24 @@ function lexJavaScript(source: string): LexedSource {
       }
     }
   }
-  return { source, code: out.join(''), strings };
+  return earliest(openTextFrame(frames), pendingOpen);
 }
 
 function isPrefixLetter(ch: string): boolean {
   return 'rRbBuUfFtT'.includes(ch);
 }
 
-function lexPython(source: string): LexedSource {
+/** One Python pass over `source.slice(start)`; see `lexJavaScriptFrom`. */
+function lexPythonFrom(source: string, start: number, out: string[], strings: Map<number, StringSpan>): number {
   const n = source.length;
-  const out: string[] = [];
-  const strings = new Map<number, StringSpan>();
   const frames: Frame[] = [];
-  let i = 0;
+  let i = start;
+  let pendingOpen = -1;
 
   while (i < n) {
     const top = frames.length > 0 ? frames[frames.length - 1] : undefined;
 
-    if (top !== undefined && top.text) {
+    if (top !== undefined && top.kind === FRAME_FSTRING) {
       const quote = top.quote;
       const j = nextIndex(quote === '"' ? DQ_FSTRING_NEXT : SQ_FSTRING_NEXT, source, i);
       if (j < 0) {
@@ -325,7 +487,17 @@ function lexPython(source: string): LexedSource {
       out.push(blank(source.slice(i, j)));
       const ch = source[j];
       if (ch === '\\') {
-        const e = Math.min(n, j + 2);
+        let e = j + 2;
+        if (top.raw) {
+          // Ham dizede ters bölü yalnızca kendisinden sonraki tırnağın dizeyi bitirmesini önler.
+          if (source[j + 1] !== quote) e = j + 1;
+        } else if (source[j + 1] === 'N' && source[j + 2] === '{') {
+          // \N{KARAKTER ADI} bir alan değildir.
+          const close = source.indexOf('}', j + 3);
+          const stop = lineEnd(source, j);
+          e = close < 0 || (!top.triple && close > stop) ? j + 2 : close + 1;
+        }
+        e = Math.min(n, e);
         out.push(blank(source.slice(j, e)));
         i = e;
       } else if (ch === '{') {
@@ -335,7 +507,7 @@ function lexPython(source: string): LexedSource {
         } else {
           out.push('{');
           top.plain = false;
-          frames.push({ text: false, depth: 0, open: j, plain: false, quote: '', triple: false });
+          frames.push(frame(FRAME_CODE, j));
           i = j + 1;
         }
       } else if (ch === '}') {
@@ -367,13 +539,41 @@ function lexPython(source: string): LexedSource {
       continue;
     }
 
-    const found = nextIndex(PY_CODE_NEXT, source, i);
-    const j = found < 0 ? n : found;
+    if (top !== undefined && top.kind === FRAME_FORMAT_SPEC) {
+      const j = nextIndex(PY_SPEC_NEXT, source, i);
+      if (j < 0) {
+        out.push(blank(source.slice(i)));
+        i = n;
+        continue;
+      }
+      out.push(blank(source.slice(i, j)));
+      const ch = source[j];
+      if (ch === '{') {
+        out.push('{');
+        frames.push(frame(FRAME_CODE, j));
+        i = j + 1;
+      } else if (ch === '}') {
+        out.push('}');
+        frames.pop();
+        i = j + 1;
+      } else if (frames.length >= 2 && frames[frames.length - 2].triple) {
+        out.push(ch);
+        i = j + 1;
+      } else {
+        frames.pop();
+        i = j;
+      }
+      continue;
+    }
+
+    // Alan içinde (f"{...}") ayraç derinliği ve biçim belirtimini başlatan `:` de izlenir.
+    const found = nextIndex(top === undefined ? PY_CODE_NEXT : PY_FIELD_NEXT, source, i);
     if (found < 0) {
       out.push(source.slice(i));
       i = n;
       continue;
     }
+    const j = found;
     const ch = source[j];
     if (ch !== '"' && ch !== "'") {
       out.push(source.slice(i, j));
@@ -381,15 +581,25 @@ function lexPython(source: string): LexedSource {
         const e = lineEnd(source, j);
         out.push(blank(source.slice(j, e)));
         i = e;
-      } else {
-        if (top !== undefined) {
-          if (ch === '{') top.depth++;
-          else if (top.depth === 0) frames.pop();
-          else top.depth--;
-        }
-        out.push(ch);
-        i = j + 1;
+        continue;
       }
+      if (top !== undefined) {
+        if (ch === '{' || ch === '(' || ch === '[') {
+          top.depth++;
+        } else if (ch === ':') {
+          if (top.depth === 0) {
+            frames.pop();
+            const spec = frame(FRAME_FORMAT_SPEC, j);
+            frames.push(spec);
+          }
+        } else if (top.depth > 0) {
+          top.depth--;
+        } else if (ch === '}') {
+          frames.pop();
+        }
+      }
+      out.push(ch);
+      i = j + 1;
       continue;
     }
 
@@ -404,7 +614,11 @@ function lexPython(source: string): LexedSource {
     const delimiter = triple ? ch + ch + ch : ch;
 
     if (interpolated) {
-      frames.push({ text: true, depth: 0, open: j, plain: true, quote: ch, triple });
+      const text = frame(FRAME_FSTRING, j);
+      text.quote = ch;
+      text.triple = triple;
+      text.raw = /[rR]/.test(prefix);
+      frames.push(text);
       out.push(delimiter);
       i = j + delimiter.length;
     } else if (triple) {
@@ -414,6 +628,7 @@ function lexPython(source: string): LexedSource {
         strings.set(j, { start: j + 3, end: e, after: e + 3 });
         i = e + 3;
       } else {
+        pendingOpen = earliest(pendingOpen, j);
         out.push(delimiter, blank(source.slice(j + 3)));
         i = n;
       }
@@ -430,12 +645,39 @@ function lexPython(source: string): LexedSource {
       }
     }
   }
-  return { source, code: out.join(''), strings };
+  return earliest(openTextFrame(frames), pendingOpen);
 }
 
 /** Classifies comments and string literals of `source`. Linear time. */
 export function lexSource(source: string, language: LexLanguage): LexedSource {
-  return language === 'python' ? lexPython(source) : lexJavaScript(source);
+  const pass: LexPass = language === 'python' ? lexPythonFrom : lexJavaScriptFrom;
+  const n = source.length;
+  const strings = new Map<number, StringSpan>();
+  const pieces: string[] = [];
+  const unterminated: number[] = [];
+  let start = 0;
+  for (;;) {
+    const out: string[] = [];
+    const opener = pass(source, start, out, strings);
+    const text = out.join('');
+    if (opener < 0) {
+      pieces.push(text);
+      break;
+    }
+    unterminated.push(opener);
+    // Açılışın bulunduğu satır olduğu gibi kalır; taramaya bir sonraki satırdan, kod olarak devam edilir.
+    const resume = lineEnd(source, opener);
+    pieces.push(text.slice(0, resume - start));
+    for (const key of Array.from(strings.keys())) {
+      if (key >= resume) strings.delete(key);
+    }
+    if (unterminated.length > MAX_RECOVERIES || resume >= n) {
+      pieces.push(blank(source.slice(resume)));
+      break;
+    }
+    start = resume;
+  }
+  return { source, language, code: pieces.join(''), strings, unterminated };
 }
 
 export const TOKEN_IDENTIFIER = 0;
@@ -464,8 +706,13 @@ export interface TokenStream {
   readonly end: number[];
   /** 1-based line of each token. */
   readonly line: number[];
-  /** Offset of each token from the start of its line. */
+  /** Number of code points between the start of the line and the token. */
   readonly column: number[];
+  /**
+   * `true` for the first token of its line, unless the line continues the previous one with a backslash
+   * (Python) or starts inside a string literal that began on an earlier line.
+   */
+  readonly first: boolean[];
   /** Index of the matching closing bracket for `(`, `[`, `{`, or -1. */
   readonly close: number[];
   /** Index of the matching opening bracket for `)`, `]`, `}`, or -1. */
@@ -474,33 +721,19 @@ export interface TokenStream {
   readonly depth: number[];
 }
 
-/** `true` when `text.slice(start, end)` has at most `max` code points. */
-function withinCodePoints(text: string, start: number, end: number, max: number): boolean {
-  const units = end - start;
-  if (units <= max) return true;
-  if (units > max * 2) return false;
-  let count = 0;
-  for (let i = start; i < end; i++) {
-    const code = text.charCodeAt(i);
-    if (code >= 0xd800 && code <= 0xdbff && i + 1 < end) {
-      const low = text.charCodeAt(i + 1);
-      if (low >= 0xdc00 && low <= 0xdfff) i++;
-    }
-    count++;
-  }
-  return count <= max;
-}
-
 const OPENERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 const CLOSERS = new Set([')', ']', '}']);
 
 /** Splits the code view into tokens. Linear time. */
 export function tokenize(lexed: LexedSource): TokenStream {
   const { code, source, strings } = lexed;
+  const python = lexed.language === 'python';
   const kind: number[] = [];
   const text: string[] = [];
   const pos: number[] = [];
   const end: number[] = [];
+  const joined: boolean[] = [];
+  let joinNext = false;
 
   TOKEN_PATTERN.lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -512,9 +745,12 @@ export function tokenize(lexed: LexedSource): TokenStream {
       const span = strings.get(at);
       if (span !== undefined) {
         kind.push(TOKEN_STRING);
-        text.push(withinCodePoints(source, span.start, span.end, MAX_STRING_TOKEN_LENGTH) ? source.slice(span.start, span.end) : '');
+        const short = countCodePoints(source, span.start, span.end, MAX_STRING_TOKEN_LENGTH) <= MAX_STRING_TOKEN_LENGTH;
+        text.push(short ? source.slice(span.start, span.end) : '');
         pos.push(at);
         end.push(span.after);
+        joined.push(joinNext);
+        joinNext = false;
         TOKEN_PATTERN.lastIndex = span.after;
         continue;
       }
@@ -522,6 +758,14 @@ export function tokenize(lexed: LexedSource): TokenStream {
     } else if (first >= 48 && first <= 57) {
       kind.push(TOKEN_NUMBER);
     } else if (value.length === 1 && first < 128 && !isWordCode(first)) {
+      if (python && first === 92) {
+        // Satır sonundaki ters bölü satırı sürdürür: belirteç üretmez, sonraki satır yeni ifade sayılmaz.
+        const after = code.charCodeAt(at + 1);
+        if (after === 10 || after === 13) {
+          joinNext = true;
+          continue;
+        }
+      }
       kind.push(TOKEN_PUNCTUATION);
     } else {
       kind.push(TOKEN_IDENTIFIER);
@@ -529,23 +773,37 @@ export function tokenize(lexed: LexedSource): TokenStream {
     text.push(value);
     pos.push(at);
     end.push(at + value.length);
+    joined.push(joinNext);
+    joinNext = false;
   }
 
   const count = kind.length;
   const line: number[] = new Array(count);
   const column: number[] = new Array(count);
+  const first: boolean[] = new Array(count);
   const breaks = /\r\n|\r|\n/g;
   let current = 1;
-  let lineStart = 0;
+  let scanned = 0;
+  let columnAtScanned = 0;
   let nextBreak = breaks.exec(source);
+  // Önceki belirtecin bittiği satır: birden çok satıra yayılan bir dizeden sonra gelen belirteç satır başı değildir.
+  let previousEndLine = 0;
   for (let t = 0; t < count; t++) {
+    const previousEnd = t === 0 ? 0 : end[t - 1];
     while (nextBreak !== null && nextBreak.index < pos[t]) {
+      if (nextBreak.index < previousEnd) previousEndLine++;
       current++;
-      lineStart = nextBreak.index + nextBreak[0].length;
+      scanned = nextBreak.index + nextBreak[0].length;
+      columnAtScanned = 0;
       nextBreak = breaks.exec(source);
     }
     line[t] = current;
-    column[t] = pos[t] - lineStart;
+    // Sütun kod noktası olarak sayılır (Python ile aynı); satır boyunca kaldığı yerden devam eder.
+    columnAtScanned += countCodePoints(source, scanned, pos[t], Infinity);
+    scanned = pos[t];
+    column[t] = columnAtScanned;
+    first[t] = (t === 0 || current > previousEndLine) && !joined[t];
+    previousEndLine = current;
   }
 
   const close: number[] = new Array(count).fill(-1);
@@ -565,5 +823,5 @@ export function tokenize(lexed: LexedSource): TokenStream {
       depth[t] = stack.length;
     }
   }
-  return { count, kind, text, pos, end, line, column, close, open, depth };
+  return { count, kind, text, pos, end, line, column, first, close, open, depth };
 }

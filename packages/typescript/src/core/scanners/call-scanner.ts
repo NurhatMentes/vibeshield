@@ -1,15 +1,16 @@
 /**
- * Rule engine for the `call`, `access`, `import` and `tokens` rule kinds (RCE and deserialization detectors).
+ * Rule engine for the `call`, `reference`, `access`, `import` and `tokens` rule kinds (RCE and
+ * deserialization detectors).
  *
  * It walks the token stream once. Along the way it keeps a table of names bound by imports, `require`,
  * destructuring and plain aliases (`const run = cp.exec`), so that a call is matched by what the name
- * refers to and not by how it is spelled. Scopes are not modelled: a binding holds from where it is
- * written to the end of the file, or until the name is bound again.
+ * refers to and not by how it is spelled. A binding made inside a block (JavaScript `{...}`) or a
+ * function body (Python `def`) ends with it; nothing else about scopes is modelled.
  *
  * Python tarafı (`call_scanner.py`) bu dosyanın karşılığıdır; ikisi aynı kararları vermek zorundadır.
  */
 import { STATIC_DETECTOR_DATA } from './rules.js';
-import { TOKEN_IDENTIFIER, TOKEN_NUMBER, TOKEN_STRING, type LexLanguage } from './source-lexer.js';
+import { TOKEN_IDENTIFIER, TOKEN_NUMBER, TOKEN_PUNCTUATION, TOKEN_STRING, type LexLanguage } from './source-lexer.js';
 import { TOKEN_WINDOW, type ScanContext } from './scan-context.js';
 import type { CallPattern, DetectorName, FindingSeverity, StaticDetectorRule } from './types.js';
 
@@ -17,10 +18,20 @@ const SEVERITY_RANK: Record<FindingSeverity, number> = { warning: 1, high: 2, cr
 const MAX_CHAIN_SEGMENTS = 8;
 const MAX_LITERAL_TOKENS = 64;
 const MAX_STAR_MODULES = 8;
+const MAX_DECLARATORS = 16;
+const MAX_GROUP_TOKENS = 16;
+const UNCLOSED_CALL_WINDOW = 32;
 const JS_GLOBAL_OBJECTS = new Set(['globalThis', 'window', 'global', 'self']);
-const PY_BUILTIN_MODULES = new Set(['builtins', '__builtins__']);
+const PY_GLOBAL_OBJECTS = new Set(['builtins', '__builtins__']);
 const JS_INDIRECT_CALLS = new Set(['call', 'apply']);
-const STATEMENT_ENDS = new Set([';', ',', ')', '}']);
+const STATEMENT_ENDS = new Set([';', ',', ')', '}', ']']);
+const LITERAL_PUNCTUATION = new Set([',', '+', '[', ']', '(', ')']);
+const JS_FALSE_VALUES = new Set(['false', 'null', 'undefined', '0']);
+const PY_FALSE_VALUES = new Set(['False', 'None', '0']);
+const NOT_A_FUNCTION_VALUE = new Set(['undefined', 'null', 'true', 'false']);
+/** Keywords after which `(` starts a parenthesised expression, not a call. */
+const JS_KEYWORDS_BEFORE_GROUP = new Set(['await', 'return', 'new', 'typeof', 'void', 'delete', 'throw', 'yield', 'case', 'in', 'of', 'else', 'do']);
+const PY_KEYWORDS_BEFORE_GROUP = new Set(['return', 'await', 'yield', 'in', 'not', 'and', 'or', 'if', 'else', 'elif', 'while', 'assert', 'del', 'raise', 'lambda']);
 /** Bound to a name that was redefined locally, so it no longer refers to a watched function. */
 const LOCAL_BINDING: string[] = ['<local>'];
 
@@ -32,6 +43,7 @@ interface CallRule {
 
 interface CompiledRules {
   calls: Map<string, CallRule[]>;
+  references: Map<string, StaticDetectorRule>;
   access: Map<string, StaticDetectorRule>;
   imports: Map<string, StaticDetectorRule>;
   tokens: Array<{ rule: StaticDetectorRule; sequences: string[][] }>;
@@ -39,6 +51,8 @@ interface CompiledRules {
   interesting: Set<string>;
   /** First segments of all targets. */
   roots: Set<string>;
+  /** `true` when a rule needs to know which names are functions defined in the file. */
+  needsFunctions: boolean;
 }
 
 const compiledCache = new Map<string, CompiledRules>();
@@ -49,11 +63,13 @@ function compileRules(detector: DetectorName, language: LexLanguage): CompiledRu
   if (cached !== undefined) return cached;
   const compiled: CompiledRules = {
     calls: new Map(),
+    references: new Map(),
     access: new Map(),
     imports: new Map(),
     tokens: [],
-    interesting: new Set(),
-    roots: new Set()
+    interesting: new Set(language === 'python' ? PY_GLOBAL_OBJECTS : JS_GLOBAL_OBJECTS),
+    roots: new Set(),
+    needsFunctions: false
   };
   const addTarget = (target: string): void => {
     const segments = target.split('.');
@@ -69,11 +85,17 @@ function compileRules(detector: DetectorName, language: LexLanguage): CompiledRu
         pattern,
         firstArgString: pattern.firstArgString === undefined ? null : new RegExp(pattern.firstArgString, 'u')
       };
+      if (pattern.args === 'identifier') compiled.needsFunctions = true;
       for (const target of pattern.targets) {
         addTarget(target);
         const list = compiled.calls.get(target);
         if (list === undefined) compiled.calls.set(target, [entry]);
         else list.push(entry);
+      }
+    } else if (pattern.kind === 'reference') {
+      for (const target of pattern.targets) {
+        addTarget(target);
+        compiled.references.set(target, rule);
       }
     } else if (pattern.kind === 'access') {
       for (const target of pattern.targets) {
@@ -94,34 +116,60 @@ interface Chain {
   path: string[];
   /** Token index just after the chain. */
   end: number;
-  /** `true` when the chain starts with `require('x')` / `__import__('x')`: the first segment is a module name, not a local name. */
-  module: boolean;
+  /** `true` when `path` is already resolved (it started with `require('x')`, `__import__('x')` or a parenthesised expression). */
+  resolved: boolean;
+  /** Number of segments as written; 1 for a bare name. */
+  written: number;
 }
+
+interface Scope {
+  /** JavaScript: index of the closing brace. Python: column of the `def` statement. */
+  limit: number;
+  saved: Map<string, string[] | undefined>;
+}
+
+type BindingNames = Array<[string, string | null]>;
 
 class CallScanner {
   private readonly bindings = new Map<string, string[]>();
+  private readonly scopes: Scope[] = [];
   private readonly starModules: string[][] = [];
+  private readonly optionCache = new Map<string, boolean>();
+  private readonly functions = new Set<string>();
   private readonly js: boolean;
+  private readonly globals: Set<string>;
 
   constructor(
     private readonly ctx: ScanContext,
     private readonly rules: CompiledRules
   ) {
     this.js = ctx.language === 'javascript';
+    this.globals = this.js ? JS_GLOBAL_OBJECTS : PY_GLOBAL_OBJECTS;
     for (const [name, target] of Object.entries(STATIC_DETECTOR_DATA.defaultBindings[ctx.language])) {
       if (rules.interesting.has(target)) this.bindings.set(name, target.split('.'));
     }
+    if (this.js && rules.needsFunctions) this.collectFunctions();
   }
 
   run(): void {
     const ctx = this.ctx;
-    const { count, kind, text } = ctx.tokens;
+    const { count, kind, text, close, column, depth } = ctx.tokens;
+    let statementColumn = 0;
     for (let i = 0; i < count; i++) {
+      if (this.js) {
+        while (this.scopes.length > 0 && i > this.scopes[this.scopes.length - 1].limit) this.leaveScope();
+      } else if (ctx.startsLine(i) && depth[i] === 0) {
+        statementColumn = column[i];
+        while (this.scopes.length > 0 && statementColumn <= this.scopes[this.scopes.length - 1].limit) this.leaveScope();
+      }
       if (kind[i] !== TOKEN_IDENTIFIER) {
-        if (this.js && ctx.isPunct(i, '(') && ctx.isNumber(i + 1) && ctx.isPunct(i + 2, ',') && ctx.isId(i + 3)) this.commaCall(i + 3);
+        if (kind[i] !== TOKEN_PUNCTUATION) continue;
+        if (text[i] === '{' && this.js && close[i] >= 0) this.scopes.push({ limit: close[i], saved: new Map() });
+        else if (text[i] === '(' && this.isGrouping(i)) this.reference(i);
         continue;
       }
-      if (ctx.isPunct(i - 1, '.')) continue;
+      // `a.b` üye erişimidir; `...b` (yayma) değildir.
+      if (ctx.isPunct(i - 1, '.') && !ctx.isPunct(i - 2, '.')) continue;
       const word = text[i];
       if (this.js) {
         if (word === 'import' && !ctx.isPunct(i + 1, '(') && !ctx.isPunct(i + 1, '.')) {
@@ -152,10 +200,12 @@ class CallScanner {
         }
         if ((word === 'def' || word === 'class') && ctx.isId(i + 1)) {
           this.shadow(text[i + 1]);
+          // İşlev gövdesindeki atamalar yalnızca o gövdede geçerlidir.
+          if (word === 'def') this.scopes.push({ limit: statementColumn, saved: new Map() });
           continue;
         }
         if (ctx.isId(i - 1, 'def') || ctx.isId(i - 1, 'class')) continue;
-        if (this.startsStatement(i) && ctx.tokens.depth[i] === 0 && ctx.isPunct(i + 1, '=') && !ctx.isPunct(i + 2, '=')) {
+        if (this.startsStatement(i) && depth[i] === 0 && ctx.isPunct(i + 1, '=') && !ctx.isPunct(i + 2, '=')) {
           this.bindFrom([[word, null]], i + 2);
           continue;
         }
@@ -169,6 +219,25 @@ class CallScanner {
     }
   }
 
+  // ---- scopes and bindings ---------------------------------------------------------------------
+
+  private leaveScope(): void {
+    const scope = this.scopes.pop() as Scope;
+    for (const [name, previous] of scope.saved) {
+      if (previous === undefined) this.bindings.delete(name);
+      else this.bindings.set(name, previous);
+    }
+  }
+
+  private setBinding(name: string, path: string[] | undefined): void {
+    if (this.scopes.length > 0) {
+      const saved = this.scopes[this.scopes.length - 1].saved;
+      if (!saved.has(name)) saved.set(name, this.bindings.get(name));
+    }
+    if (path === undefined) this.bindings.delete(name);
+    else this.bindings.set(name, path);
+  }
+
   private startsStatement(i: number): boolean {
     const ctx = this.ctx;
     if (ctx.startsLine(i)) return true;
@@ -176,23 +245,34 @@ class CallScanner {
   }
 
   private endsStatement(i: number): boolean {
-    const { count, line, kind, text } = this.ctx.tokens;
-    if (i >= count || line[i] > line[i - 1]) return true;
-    return kind[i] !== TOKEN_IDENTIFIER && kind[i] !== TOKEN_STRING && STATEMENT_ENDS.has(text[i]);
+    const ctx = this.ctx;
+    const { count, kind, text } = ctx.tokens;
+    if (i >= count || ctx.startsLine(i)) return true;
+    if (kind[i] === TOKEN_PUNCTUATION) return STATEMENT_ENDS.has(text[i]);
+    // TypeScript: `require('x') as typeof import('x')`
+    return this.js && kind[i] === TOKEN_IDENTIFIER && text[i] === 'as';
   }
 
   /** Marks `name` as locally redefined when it would otherwise resolve to a watched function. */
   private shadow(name: string): void {
-    if (this.bindings.has(name) || this.rules.roots.has(name)) this.bindings.set(name, LOCAL_BINDING);
+    if (this.bindings.has(name) || this.rules.roots.has(name)) this.setBinding(name, LOCAL_BINDING);
+  }
+
+  /** Drops leading global objects: `globalThis.eval` and `builtins.eval` are `eval`. */
+  private normalize(path: string[]): string[] {
+    let start = 0;
+    while (start < path.length - 1 && this.globals.has(path[start])) start++;
+    return start === 0 ? path : path.slice(start);
   }
 
   private bind(name: string, path: string[], at: number): void {
-    const joined = path.join('.');
+    const normal = this.normalize(path);
+    const joined = normal.join('.');
     if (!this.rules.interesting.has(joined)) {
       this.shadow(name);
       return;
     }
-    this.bindings.set(name, path);
+    this.setBinding(name, normal);
     const accessRule = this.rules.access.get(joined);
     if (accessRule !== undefined) this.ctx.report(accessRule, at);
   }
@@ -202,87 +282,128 @@ class CallScanner {
     if (rule !== undefined) this.ctx.report(rule, at);
   }
 
-  private parseChain(i: number): Chain {
+  private moduleName(literal: string): string {
+    return literal.startsWith('node:') ? literal.slice(5) : literal;
+  }
+
+  // ---- expressions -----------------------------------------------------------------------------
+
+  /** `true` when the `(` at `i` groups an expression instead of opening a call. */
+  private isGrouping(i: number): boolean {
     const ctx = this.ctx;
-    const { text } = ctx.tokens;
-    const word = text[i];
-    let path: string[] = [word];
-    let j = i + 1;
-    let module = false;
-    if (this.js) {
-      if ((word === 'require' || word === 'import') && ctx.isPunct(i + 1, '(') && ctx.isString(i + 2) && ctx.isPunct(i + 3, ')')) {
-        const name = text[i + 2].startsWith('node:') ? text[i + 2].slice(5) : text[i + 2];
-        this.importHit(name, i);
-        path = [name];
-        j = i + 4;
-        module = true;
+    const { kind, text, close } = ctx.tokens;
+    if (close[i] < 0 || close[i] - i > MAX_GROUP_TOKENS) return false;
+    // Python'da satır başındaki `(` her zaman bir ifadedir; JavaScript'te önceki satırın çağrısı olabilir.
+    if (i === 0 || (!this.js && ctx.startsLine(i))) return true;
+    const before = kind[i - 1];
+    if (before === TOKEN_STRING || before === TOKEN_NUMBER) return false;
+    if (before === TOKEN_IDENTIFIER) return (this.js ? JS_KEYWORDS_BEFORE_GROUP : PY_KEYWORDS_BEFORE_GROUP).has(text[i - 1]);
+    return text[i - 1] !== ')' && text[i - 1] !== ']';
+  }
+
+  /**
+   * Reads a chain that starts at token `i`: a name, `require('x')`, `__import__('x')` or a parenthesised
+   * expression whose last comma element is a chain (`(eval)`, `(0, eval)`, `(await import('x'))`),
+   * followed by member accesses. Returns null when `i` does not start one.
+   */
+  private parseChain(i: number): Chain | null {
+    const ctx = this.ctx;
+    const { text, close } = ctx.tokens;
+    let path: string[];
+    let j: number;
+    let resolved = false;
+    if (ctx.isPunct(i, '(')) {
+      const closing = close[i];
+      if (closing < 0 || closing - i > MAX_GROUP_TOKENS) return null;
+      let start = i + 1;
+      for (let k = i + 1; k < closing; k++) {
+        if (ctx.isPunct(k, ',') && ctx.tokens.depth[k] === ctx.tokens.depth[i] + 1) start = k + 1;
+      }
+      if (this.js && ctx.isId(start, 'await')) start++;
+      if (!ctx.isId(start)) return null;
+      const inner = this.parseChain(start);
+      if (inner === null || inner.end !== closing) return null;
+      path = this.resolve(inner);
+      j = closing + 1;
+      resolved = true;
+    } else if (ctx.isId(i)) {
+      const word = text[i];
+      path = [word];
+      j = i + 1;
+      if (this.js) {
+        if ((word === 'require' || word === 'import') && ctx.isPunct(i + 1, '(') && ctx.isString(i + 2) && ctx.isPunct(i + 3, ')')) {
+          const name = this.moduleName(text[i + 2]);
+          this.importHit(name, i);
+          path = [name];
+          j = i + 4;
+          resolved = true;
+        }
+      } else {
+        let nameAt = -1;
+        if (word === '__import__' && ctx.isPunct(i + 1, '(') && ctx.isString(i + 2) && ctx.isPunct(i + 3, ')')) nameAt = i + 2;
+        else if (
+          word === 'importlib' && ctx.isPunct(i + 1, '.') && ctx.isId(i + 2, 'import_module') &&
+          ctx.isPunct(i + 3, '(') && ctx.isString(i + 4) && ctx.isPunct(i + 5, ')')
+        ) nameAt = i + 4;
+        if (nameAt >= 0) {
+          const segments = text[nameAt].split('.');
+          path = segments.length <= MAX_CHAIN_SEGMENTS ? segments : [text[nameAt]];
+          this.importHit(text[nameAt], i);
+          // Sabit adla yapılan `__import__('os')` çağrısı da (düşük önem derecesiyle) bildirilir.
+          if (word === '__import__') this.call(['__import__'], i, i + 1, false);
+          j = nameAt + 2;
+          resolved = true;
+        }
       }
     } else {
-      let nameAt = -1;
-      if (word === '__import__' && ctx.isPunct(i + 1, '(') && ctx.isString(i + 2) && ctx.isPunct(i + 3, ')')) nameAt = i + 2;
-      else if (
-        word === 'importlib' && ctx.isPunct(i + 1, '.') && ctx.isId(i + 2, 'import_module') &&
-        ctx.isPunct(i + 3, '(') && ctx.isString(i + 4) && ctx.isPunct(i + 5, ')')
-      ) nameAt = i + 4;
-      if (nameAt >= 0) {
-        const segments = text[nameAt].split('.');
-        path = segments.length <= MAX_CHAIN_SEGMENTS ? segments : [text[nameAt]];
-        this.importHit(text[nameAt], i);
-        j = nameAt + 2;
-        module = true;
-      }
+      return null;
     }
+    const written = path.length;
+    let extra = 0;
     while (path.length < MAX_CHAIN_SEGMENTS) {
+      // TypeScript'in `!` (non-null) işareti zinciri bölmez.
+      if (this.js && ctx.isPunct(j, '!') && !ctx.isPunct(j + 1, '=')) j++;
       if (ctx.isPunct(j, '.') && ctx.isId(j + 1)) {
-        path.push(text[j + 1]);
+        path = path.concat([text[j + 1]]);
         j += 2;
       } else if (this.js && ctx.isPunct(j, '?') && ctx.isPunct(j + 1, '.') && ctx.isId(j + 2)) {
-        path.push(text[j + 2]);
+        path = path.concat([text[j + 2]]);
         j += 3;
       } else if (this.js && ctx.isPunct(j, '[') && ctx.isString(j + 1) && ctx.isPunct(j + 2, ']')) {
-        path.push(text[j + 1]);
+        path = path.concat([text[j + 1]]);
         j += 3;
       } else if (this.js && ctx.isPunct(j, '?') && ctx.isPunct(j + 1, '.') && ctx.isPunct(j + 2, '[') && ctx.isString(j + 3) && ctx.isPunct(j + 4, ']')) {
-        path.push(text[j + 3]);
+        path = path.concat([text[j + 3]]);
         j += 5;
       } else {
         break;
       }
+      extra++;
     }
-    return { path, end: j, module };
+    return { path, end: j, resolved, written: resolved ? 2 : written + extra };
   }
 
   private resolve(chain: Chain): string[] {
-    let path = chain.path;
-    if (chain.module) return path;
-    if (this.js) {
-      while (path.length > 1 && JS_GLOBAL_OBJECTS.has(path[0])) path = path.slice(1);
-    } else if (path.length > 1 && PY_BUILTIN_MODULES.has(path[0])) {
-      path = path.slice(1);
-    }
-    const bound = this.bindings.get(path[0]);
-    if (bound !== undefined) return bound.concat(path.slice(1));
-    if (path.length === 1) {
+    const path = chain.path;
+    if (chain.resolved) return this.normalize(path);
+    let start = 0;
+    while (start < path.length - 1 && this.globals.has(path[start]) && !this.bindings.has(path[start])) start++;
+    const bound = this.bindings.get(path[start]);
+    if (bound !== undefined) return this.normalize(bound.concat(path.slice(start + 1)));
+    if (path.length - start === 1) {
       for (const moduleSegments of this.starModules) {
-        const candidate = moduleSegments.concat(path);
+        const candidate = moduleSegments.concat([path[start]]);
         if (this.rules.calls.has(candidate.join('.'))) return candidate;
       }
     }
-    return path;
+    return start === 0 ? path : path.slice(start);
   }
 
-  /** `(0, eval)(x)` */
-  private commaCall(i: number): void {
-    const chain = this.parseChain(i);
-    if (this.ctx.isPunct(chain.end, ')') && this.ctx.isPunct(chain.end + 1, '(')) {
-      this.call(this.resolve(chain), i, chain.end + 1, false);
-    }
-  }
-
-  /** A name used in an expression: reports access rules and, when it is called, call rules. */
+  /** A name (or parenthesised expression) used in an expression: reports access, call and reference rules. */
   private reference(i: number): void {
     const ctx = this.ctx;
     const chain = this.parseChain(i);
+    if (chain === null) return;
     let path = this.resolve(chain);
     const end = chain.end;
     let indirect = false;
@@ -290,17 +411,21 @@ class CallScanner {
       path = path.slice(0, -1);
       indirect = true;
     }
-    this.access(path, i);
+    const at = ctx.isPunct(i, '(') ? i + 1 : i;
+    this.access(path, at);
     let open = -1;
     if (ctx.isPunct(end, '(')) open = end;
     else if (this.js && ctx.isPunct(end, '?') && ctx.isPunct(end + 1, '.') && ctx.isPunct(end + 2, '(')) open = end + 2;
-    if (open < 0) return;
-    if (this.js && chain.path.length === 1 && !chain.module) {
-      // `exec(args) { ... }` bir yöntem tanımıdır, çağrı değil.
-      const close = ctx.tokens.close[open];
-      if (close >= 0 && ctx.isPunct(close + 1, '{')) return;
+    if (open < 0) {
+      this.valueReference(path, i, end);
+      return;
     }
-    this.call(path, i, open, indirect);
+    if (this.js && chain.written === 1) {
+      // `exec(args) {` bir yöntem tanımıdır, çağrı değil; ayraç aynı satırda açılır.
+      const closing = ctx.tokens.close[open];
+      if (closing >= 0 && ctx.isPunct(closing + 1, '{') && ctx.tokens.line[closing + 1] === ctx.tokens.line[closing]) return;
+    }
+    this.call(path, at, open, indirect);
   }
 
   private access(path: string[], at: number): void {
@@ -316,6 +441,35 @@ class CallScanner {
     }
   }
 
+  /** `xs.map(eval)`, `map(os.system, cmds)`, `Thread(target=os.system)`: the function itself is handed over. */
+  private valueReference(path: string[], i: number, end: number): void {
+    if (this.rules.references.size === 0) return;
+    const rule = this.rules.references.get(path.join('.'));
+    if (rule === undefined) return;
+    const ctx = this.ctx;
+    const { text, close, open: openOf } = ctx.tokens;
+    if (!ctx.isPunct(end, ',') && !ctx.isPunct(end, ')') && !ctx.isPunct(end, ']')) return;
+    let before = i - 1;
+    if (!this.js && ctx.isPunct(before, '=') && ctx.isId(before - 1) && ctx.tokens.depth[i] > 0) before -= 2;
+    if (!ctx.isPunct(before, '(') && !ctx.isPunct(before, ',') && !ctx.isPunct(before, '[')) return;
+    // Çevreleyen ayracı bul: parametre listesi (işlev tanımı) ve promisify(...) değer aktarımı sayılmaz.
+    let opener = before;
+    for (let steps = 0; steps < MAX_LITERAL_TOKENS && opener >= 0 && !ctx.isPunct(opener, '(') && !ctx.isPunct(opener, '[') && !ctx.isPunct(opener, '{'); steps++) {
+      opener = openOf[opener] >= 0 ? openOf[opener] - 1 : opener - 1;
+    }
+    // Yalnızca çağrı bağımsız değişkenleri ve dizi öğeleri: `{ exec, spawn }` bir yapı çözme ya da içe aktarma listesidir.
+    if (opener < 0 || ctx.isPunct(opener, '{')) return;
+    if (ctx.isPunct(opener, '(')) {
+      if (ctx.isId(opener - 1, 'promisify') || ctx.isId(opener - 1, 'function') || ctx.isId(opener - 2, 'function') || ctx.isId(opener - 2, 'def')) return;
+      if (ctx.isId(opener - 1, 'import')) return;
+      const closing = close[opener];
+      if (this.js && closing >= 0 && (ctx.isPunct(closing + 1, '{') || (ctx.isPunct(closing + 1, '=') && ctx.isPunct(closing + 2, '>')))) return;
+      // `(0, eval)(x)`: çağrı, parantezli ifadenin kendisi üzerinden bildirilir.
+      if (closing >= 0 && ctx.isPunct(closing + 1, '(') && this.isGrouping(opener)) return;
+    }
+    this.ctx.report(rule, text[i] === '(' ? i + 1 : i);
+  }
+
   private call(path: string[], at: number, open: number, indirect: boolean): void {
     const candidates = this.rules.calls.get(path.join('.'));
     if (candidates === undefined) return;
@@ -327,20 +481,57 @@ class CallScanner {
     if (best !== null) this.ctx.report(best.rule, at);
   }
 
+  // ---- arguments -------------------------------------------------------------------------------
+
+  /** End (exclusive) of the argument list that opens at token `open`. */
+  private argumentsEnd(open: number): number {
+    const closing = this.ctx.tokens.close[open];
+    // Kapanmayan bir çağrının yalnızca ilk birkaç belirtecine bakılır; yoksa her açık ayraç uzun bir tarama başlatır.
+    return closing >= 0 ? closing : Math.min(this.ctx.tokens.count, open + 1 + UNCLOSED_CALL_WINDOW);
+  }
+
+  /** Index of the next `,` at the nesting level of `from`, or `limit`. Brackets are skipped as a whole. */
+  private nextComma(from: number, limit: number): number {
+    const ctx = this.ctx;
+    const { close } = ctx.tokens;
+    let k = from;
+    while (k < limit) {
+      if (ctx.isPunct(k, ',')) return k;
+      k = close[k] > k ? close[k] + 1 : k + 1;
+    }
+    return limit;
+  }
+
+  /** First token of the argument at position `index`, or -1. */
+  private argumentStart(open: number, index: number, limit: number): number {
+    let start = open + 1;
+    for (let n = 0; n < index; n++) {
+      const comma = this.nextComma(start, limit);
+      if (comma >= limit) return -1;
+      start = comma + 1;
+    }
+    return start < limit ? start : -1;
+  }
+
   private argumentsMatch(candidate: CallRule, open: number, indirect: boolean): boolean {
     const ctx = this.ctx;
-    const { count, close, kind, text } = ctx.tokens;
+    const { kind, text } = ctx.tokens;
     const first = open + 1;
-    const closing = close[open];
-    const limit = closing >= 0 ? closing : Math.min(count, first + TOKEN_WINDOW);
+    const limit = this.argumentsEnd(open);
     const pattern = candidate.pattern;
-    if (pattern.args === 'dynamic') {
-      if (first >= limit) return false;
-      if (!indirect && this.firstArgumentIsLiteral(first, limit)) return false;
-    } else if (pattern.args === 'dynamic-any') {
-      if (first >= limit) return false;
-      if (!indirect && this.allArgumentsAreLiteral(first, limit)) return false;
-    } else if (pattern.args === 'string') {
+    const mode = pattern.args;
+    if (mode === 'dynamic' || mode === 'static') {
+      const start = pattern.argIndex === undefined ? (first < limit ? first : -1) : this.argumentStart(open, pattern.argIndex, limit);
+      const dynamic = start >= 0 && (indirect || !this.argumentIsLiteral(start, limit));
+      if (dynamic !== (mode === 'dynamic')) return false;
+    } else if (mode === 'dynamic-any' || mode === 'static-all') {
+      const dynamic = first < limit && (indirect || !this.allArgumentsAreLiteral(first, limit));
+      if (dynamic !== (mode === 'dynamic-any')) return false;
+    } else if (mode === 'identifier') {
+      if (!ctx.isId(first) || !(first + 1 >= limit || ctx.isPunct(first + 1, ','))) return false;
+      if (NOT_A_FUNCTION_VALUE.has(text[first]) || this.functions.has(text[first])) return false;
+    }
+    if (pattern.firstArg === 'string') {
       if (!(ctx.isString(first) || ctx.isPunct(first, '`') || ctx.isPunct(first, '"') || ctx.isPunct(first, "'"))) return false;
     }
     if (candidate.firstArgString !== null) {
@@ -348,27 +539,29 @@ class CallScanner {
       if (first >= limit || kind[first] !== TOKEN_STRING || text[first].includes('\n')) return false;
       if (!candidate.firstArgString.test(text[first])) return false;
     }
+    if (pattern.option !== undefined && !this.optionEnabled(pattern.option, open, limit)) return false;
     if (pattern.argTokens !== undefined && !ctx.anySequenceIn(pattern.argTokens, first, limit)) return false;
-    if (pattern.notArgTokens !== undefined && ctx.anySequenceIn(pattern.notArgTokens, first, limit)) return false;
+    if (pattern.notArgTokens !== undefined && ctx.anySequenceIn(pattern.notArgTokens, first, limit)) {
+      if (pattern.notArgTokensUnless === undefined || !ctx.anySequenceIn(pattern.notArgTokensUnless, first, limit)) return false;
+    }
     return true;
   }
 
-  /** `true` when the argument list holds nothing but string and number literals, `,` and `+`. */
+  /** `true` when the argument list holds nothing but string and number literals, `,`, `+` and list brackets. */
   private allArgumentsAreLiteral(first: number, limit: number): boolean {
-    const ctx = this.ctx;
-    const { kind } = ctx.tokens;
+    const { kind, text } = this.ctx.tokens;
     if (limit - first > MAX_LITERAL_TOKENS) return false;
     for (let k = first; k < limit; k++) {
-      if (kind[k] !== TOKEN_STRING && kind[k] !== TOKEN_NUMBER && !ctx.isPunct(k, ',') && !ctx.isPunct(k, '+')) return false;
+      if (kind[k] !== TOKEN_STRING && kind[k] !== TOKEN_NUMBER && (kind[k] !== TOKEN_PUNCTUATION || !LITERAL_PUNCTUATION.has(text[k]))) return false;
     }
     return true;
   }
 
   /**
-   * `true` when the first argument consists of literals only: strings and numbers, joined by `+`,
-   * or a bracketed list of them (`['git', 'status']`).
+   * `true` when the argument that starts at `first` consists of literals only: strings and numbers,
+   * joined by `+`, or a bracketed list of them (`['git', 'status']`).
    */
-  private firstArgumentIsLiteral(first: number, limit: number): boolean {
+  private argumentIsLiteral(first: number, limit: number): boolean {
     const ctx = this.ctx;
     const { kind, close } = ctx.tokens;
     let j = first;
@@ -394,60 +587,197 @@ class CallScanner {
     return false;
   }
 
-  /** Binds `names` (local name, member or null) to what the expression starting at token `r` refers to. */
-  private bindFrom(names: Array<[string, string | null]>, r: number): void {
+  /** `true` when the value in `[from, to)` is one of the literals that switch an option off. */
+  private isFalseValue(from: number, to: number): boolean {
+    const { kind, text } = this.ctx.tokens;
+    if (to - from !== 1 || (kind[from] !== TOKEN_IDENTIFIER && kind[from] !== TOKEN_NUMBER)) return false;
+    return (this.js ? JS_FALSE_VALUES : PY_FALSE_VALUES).has(text[from]);
+  }
+
+  /**
+   * `true` when the call passes option `name` with a value that is not a "false" literal: a property of
+   * an object literal argument (JavaScript) or a keyword argument (Python). Only the top level counts.
+   */
+  private optionEnabled(name: string, open: number, limit: number): boolean {
+    const key = `${name}\u0000${open}`;
+    const cached = this.optionCache.get(key);
+    if (cached !== undefined) return cached;
+    const ctx = this.ctx;
+    const { text, close } = ctx.tokens;
+    let enabled = false;
+    let start = open + 1;
+    while (start < limit && !enabled) {
+      const end = this.nextComma(start, limit);
+      if (this.js) {
+        const closing = ctx.isPunct(start, '{') ? close[start] : -1;
+        if (closing > start && closing < limit) {
+          let entry = start + 1;
+          while (entry < closing && !enabled) {
+            const entryEnd = this.nextComma(entry, closing);
+            const named = (ctx.isId(entry, name) || (ctx.isString(entry) && text[entry] === name));
+            if (named && ctx.isPunct(entry + 1, ':')) enabled = !this.isFalseValue(entry + 2, entryEnd);
+            else if (ctx.isId(entry, name) && entry + 1 === entryEnd) enabled = true;
+            entry = entryEnd + 1;
+          }
+        }
+      } else if (ctx.isId(start, name) && ctx.isPunct(start + 1, '=') && !ctx.isPunct(start + 2, '=')) {
+        enabled = !this.isFalseValue(start + 2, end);
+      }
+      start = end + 1;
+    }
+    this.optionCache.set(key, enabled);
+    return enabled;
+  }
+
+  /** Names that are functions in this file: declarations, function-valued constants and Promise executor parameters. */
+  private collectFunctions(): void {
+    const ctx = this.ctx;
+    const { count, text, close } = ctx.tokens;
+    const isFunctionAt = (j: number): boolean => {
+      let k = j;
+      if (ctx.isId(k, 'async')) k++;
+      if (ctx.isId(k, 'function')) return true;
+      if (ctx.isId(k) && ctx.isPunct(k + 1, '=') && ctx.isPunct(k + 2, '>')) return true;
+      return ctx.isPunct(k, '(') && close[k] >= 0 && ctx.isPunct(close[k] + 1, '=') && ctx.isPunct(close[k] + 2, '>');
+    };
+    for (let i = 0; i < count; i++) {
+      if (!ctx.isId(i)) continue;
+      const word = text[i];
+      if (word === 'function' && ctx.isId(i + 1)) {
+        this.functions.add(text[i + 1]);
+      } else if ((word === 'const' || word === 'let' || word === 'var') && ctx.isId(i + 1) && ctx.isPunct(i + 2, '=') && isFunctionAt(i + 3)) {
+        this.functions.add(text[i + 1]);
+      } else if (word === 'Promise' && ctx.isPunct(i + 1, '(')) {
+        // `new Promise((resolve, reject) => ...)`: yürütücünün parametreleri işlevdir.
+        let k = i + 2;
+        if (ctx.isId(k, 'async')) k++;
+        if (ctx.isId(k, 'function')) k += ctx.isId(k + 1) ? 2 : 1;
+        if (ctx.isId(k) && ctx.isPunct(k + 1, '=')) {
+          this.functions.add(text[k]);
+        } else if (ctx.isPunct(k, '(')) {
+          if (ctx.isId(k + 1)) this.functions.add(text[k + 1]);
+          if (ctx.isPunct(k + 2, ',') && ctx.isId(k + 3)) this.functions.add(text[k + 3]);
+        }
+      }
+    }
+  }
+
+  // ---- binding statements ----------------------------------------------------------------------
+
+  /**
+   * Binds `names` (local name, member or null) to what the expression starting at token `r` refers to.
+   * Returns the token index after that expression, or -1 when it is not a plain chain.
+   */
+  private bindFrom(names: BindingNames, r: number): number {
     const ctx = this.ctx;
     let start = r;
-    if (ctx.isId(start, 'await')) start++;
-    if (!ctx.isId(start)) {
-      for (const [name] of names) this.shadow(name);
-      return;
+    if (this.js && ctx.isPunct(start, '<')) {
+      // TypeScript tip dönüşümü: `<any>require('x')`
+      for (let k = start + 1; k < start + 8; k++) {
+        if (ctx.isPunct(k, '>')) {
+          start = k + 1;
+          break;
+        }
+      }
     }
-    let chain = this.parseChain(start);
+    if (this.js && ctx.isId(start, 'await')) start++;
+    let chain = ctx.isId(start) || ctx.isPunct(start, '(') ? this.parseChain(start) : null;
+    if (chain === null) {
+      for (const [name] of names) this.shadow(name);
+      return -1;
+    }
     let path = this.resolve(chain);
     let end = chain.end;
     if (this.js && path[path.length - 1] === 'promisify' && ctx.isPunct(end, '(') && ctx.isId(end + 1)) {
       // `const run = promisify(exec)` sarmalanan işlevle aynı şeyi çalıştırır.
       chain = this.parseChain(end + 1);
-      if (ctx.isPunct(chain.end, ')')) {
+      if (chain !== null && ctx.isPunct(chain.end, ')')) {
         path = this.resolve(chain);
         end = chain.end + 1;
       }
     }
     if (!this.endsStatement(end)) {
       for (const [name] of names) this.shadow(name);
-      return;
+      return -1;
     }
     for (const [name, member] of names) this.bind(name, member === null ? path : path.concat([member]), start);
+    return end;
   }
 
-  /** `const x = ...` or `const { a, b: c } = ...`; `j` is the token after the keyword. */
+  /** Reads the names of `{ a, b: c, d = 1, ...rest }` between `open` and its closing brace; null when it is not a pattern. */
+  private destructuredNames(open: number, closing: number): BindingNames | null {
+    const ctx = this.ctx;
+    const { text } = ctx.tokens;
+    const names: BindingNames = [];
+    let k = open + 1;
+    while (k < closing) {
+      const entryEnd = this.nextComma(k, closing);
+      if (ctx.isPunct(k, '.')) {
+        // `...rest` hiçbir adı bağlamaz.
+      } else if (ctx.isId(k)) {
+        const member = text[k];
+        let local: string | null = member;
+        if (ctx.isPunct(k + 1, ':')) local = ctx.isId(k + 2) ? text[k + 2] : null;
+        if (local !== null) names.push([local, member]);
+      } else {
+        return null;
+      }
+      k = entryEnd + 1;
+    }
+    return names;
+  }
+
+  /** `const x = ..., { a, b: c } = ...`; `j` is the token after the keyword. */
   private declaration(j: number): void {
     const ctx = this.ctx;
-    const { text, close } = ctx.tokens;
-    if (ctx.isId(j) && ctx.isPunct(j + 1, '=') && !ctx.isPunct(j + 2, '=')) {
-      this.bindFrom([[text[j], null]], j + 2);
-      return;
-    }
-    if (!ctx.isPunct(j, '{')) return;
-    const closing = close[j];
-    if (closing < 0 || closing - j > MAX_LITERAL_TOKENS || !ctx.isPunct(closing + 1, '=')) return;
-    const names: Array<[string, string | null]> = [];
-    let k = j + 1;
-    while (k < closing) {
-      if (!ctx.isId(k)) return;
-      const member = text[k];
-      let local = member;
-      k++;
-      if (ctx.isPunct(k, ':') && ctx.isId(k + 1)) {
-        local = text[k + 1];
-        k += 2;
+    const { count, kind, text, close } = ctx.tokens;
+    let at = j;
+    for (let n = 0; n < MAX_DECLARATORS; n++) {
+      let names: BindingNames | null = null;
+      let after = at;
+      if (ctx.isId(at)) {
+        names = [[text[at], null]];
+        after = at + 1;
+      } else if (ctx.isPunct(at, '{') && close[at] >= 0 && close[at] - at <= MAX_LITERAL_TOKENS) {
+        names = this.destructuredNames(at, close[at]);
+        after = close[at] + 1;
       }
-      names.push([local, member]);
-      if (ctx.isPunct(k, ',')) k++;
-      else if (k < closing) return;
+      if (names === null) return;
+      if (ctx.isPunct(after, ':')) {
+        // TypeScript tip bildirimi: atamadaki `=` işaretine kadar atlanır.
+        const stop = Math.min(count, after + MAX_LITERAL_TOKENS);
+        let k = after + 1;
+        while (k < stop && !(ctx.isPunct(k, '=') && !ctx.isPunct(k + 1, '>')) && !ctx.isPunct(k, ';') && !ctx.isPunct(k, ',')) {
+          k = close[k] > k ? close[k] + 1 : k + 1;
+        }
+        after = k;
+      }
+      if (!ctx.isPunct(after, '=') || ctx.isPunct(after + 1, '=')) {
+        for (const [name] of names) this.shadow(name);
+        if (!ctx.isPunct(after, ',')) return;
+        at = after + 1;
+        continue;
+      }
+      let end = this.bindFrom(names, after + 1);
+      if (end < 0) {
+        // Düz bir zincir değil: aynı bildirimin sonraki değişkenine kadar ifadeyi atla.
+        end = after + 1;
+        const stop = Math.min(count, end + MAX_LITERAL_TOKENS);
+        while (end < stop && !ctx.isPunct(end, ',') && !ctx.isPunct(end, ';') && !ctx.isPunct(end, ')') && !ctx.isPunct(end, '}') && !ctx.isPunct(end, ']')) {
+          // Yeni satırda bir işleçle sürmeyen ifade bitmiştir.
+          if (end > after + 1 && ctx.startsLine(end) && kind[end] !== TOKEN_PUNCTUATION && kind[end - 1] !== TOKEN_PUNCTUATION) return;
+          // Kapanmayan bir ayraçtan sonra ifadenin nerede bittiği bilinemez.
+          if (close[end] < 0 && (ctx.isPunct(end, '(') || ctx.isPunct(end, '[') || ctx.isPunct(end, '{'))) return;
+          end = close[end] > end ? close[end] + 1 : end + 1;
+        }
+      } else if (this.js && ctx.isId(end, 'as')) {
+        // `= require('x') as T, next = ...`
+        const stop = Math.min(count, end + MAX_LITERAL_TOKENS);
+        while (end < stop && !ctx.isPunct(end, ',') && !ctx.isPunct(end, ';') && !ctx.startsLine(end)) end = close[end] > end ? close[end] + 1 : end + 1;
+      }
+      if (!ctx.isPunct(end, ',')) return;
+      at = end + 1;
     }
-    this.bindFrom(names, closing + 2);
   }
 
   private esImport(i: number): void {
@@ -458,8 +788,13 @@ class CallScanner {
       this.importHit(this.moduleName(text[j]), i);
       return;
     }
+    if (ctx.isId(j) && ctx.isPunct(j + 1, '=') && ctx.isId(j + 2, 'require')) {
+      // TypeScript: `import cp = require('child_process')`
+      this.bindFrom([[text[j], null]], j + 2);
+      return;
+    }
     if (ctx.isId(j, 'type') && !ctx.isId(j + 1, 'from') && !ctx.isPunct(j + 1, ',')) j++;
-    const names: Array<[string, string | null]> = [];
+    const names: BindingNames = [];
     if (ctx.isId(j) && !ctx.isId(j, 'from')) {
       names.push([text[j], null]);
       j++;
@@ -473,6 +808,9 @@ class CallScanner {
       if (closing < 0 || closing - j > TOKEN_WINDOW) return;
       let k = j + 1;
       while (k < closing) {
+        // `{ exec, type ExecOptions }`: tip içe aktarımı ad bağlamaz ama listeyi de bozmaz.
+        const typeOnly = ctx.isId(k, 'type') && ctx.isId(k + 1) && !ctx.isId(k + 1, 'as');
+        if (typeOnly) k++;
         if (!ctx.isId(k)) return;
         const member = text[k];
         let local = member;
@@ -481,7 +819,8 @@ class CallScanner {
           local = text[k + 1];
           k += 2;
         }
-        names.push([local, member]);
+        // `{ default as cp }` modülün kendisidir.
+        if (!typeOnly) names.push([local, member === 'default' ? null : member]);
         if (ctx.isPunct(k, ',')) k++;
         else if (k < closing) return;
       }
@@ -491,10 +830,6 @@ class CallScanner {
     const name = this.moduleName(text[j + 1]);
     this.importHit(name, i);
     for (const [local, member] of names) this.bind(local, member === null ? [name] : [name, member], i);
-  }
-
-  private moduleName(literal: string): string {
-    return literal.startsWith('node:') ? literal.slice(5) : literal;
   }
 
   /** Reads `a.b.c` starting at token `j`; returns the segments and the next token index, or null. */
@@ -526,7 +861,7 @@ class CallScanner {
         j += 2;
       } else {
         // `import pickle` adı kendisine bağlar; önceki yerel tanım geçersiz kalır.
-        this.bindings.delete(name.segments[0]);
+        this.setBinding(name.segments[0], undefined);
       }
       if (!ctx.isPunct(j, ',')) return;
       j++;
@@ -546,7 +881,6 @@ class CallScanner {
       return;
     }
     for (let entries = 0; entries < TOKEN_WINDOW; entries++) {
-      while (ctx.isPunct(j, '\\')) j++;
       if (!ctx.isId(j)) return;
       const member = text[j];
       let local = member;
@@ -562,7 +896,7 @@ class CallScanner {
   }
 }
 
-/** Runs every `call` / `access` / `import` / `tokens` rule of `detector` for the language of `ctx`. */
+/** Runs every `call` / `reference` / `access` / `import` / `tokens` rule of `detector` for the language of `ctx`. */
 export function scanCalls(ctx: ScanContext, detector: DetectorName): void {
   new CallScanner(ctx, compileRules(detector, ctx.language)).run();
 }

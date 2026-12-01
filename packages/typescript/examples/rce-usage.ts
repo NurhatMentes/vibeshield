@@ -24,6 +24,7 @@ function runAnalysis(caseName: string, code: string, expectedRules: string[], la
   const result = detectRcePatterns(code.trim(), { language });
 
   console.log(`Findings: ${result.findings.length} (expected: ${expectedRules.length === 0 ? 'none' : expectedRules.join(', ')})`);
+  if (!result.complete) console.log('  complete: false (part of the source could not be classified)');
   for (const finding of result.findings) {
     console.log(`  Line ${finding.line} [${finding.severity.toUpperCase()}] ${finding.rule}: ${finding.pattern}`);
     console.log(`      Excerpt:    ${finding.excerpt}`);
@@ -49,12 +50,12 @@ const match = /(\\d+)/.exec(line);
 );
 
 runAnalysis(
-  'CASE 2: eval of a literal is not reported, eval of assembled text is',
+  'CASE 2: eval of a constant is high, eval of assembled text is critical',
   `
 eval("const a = 1;");
 eval("run(" + userInput + ")");
   `,
-  ['js-eval']
+  ['js-eval-literal', 'js-eval']
 );
 
 runAnalysis(
@@ -66,7 +67,7 @@ exec("rm -rf " + targetDirectory);
 spawn("git", ["clone", repo], { shell: true });
 spawn("sh", ["-c", command]);
   `,
-  ['js-child-process-exec', 'js-child-process-shell-option', 'js-child-process-shell-binary']
+  ['js-child-process-literal', 'js-child-process-exec', 'js-child-process-shell-option', 'js-child-process-shell-binary']
 );
 
 runAnalysis(
@@ -97,14 +98,23 @@ system(f"convert {upload} out.png")
 );
 
 runAnalysis(
-  'CASE 6: Known blind spots (reported as clean although they are not)',
+  'CASE 6: Known blind spots (the first is not reported at all, the second only as a constant command)',
   `
 const run = getRunner();            // returns child_process.exec
 run(userInput);                     // data flow is not followed
 const opts = { shell: true };
 require("child_process").spawn("ls", [dir], opts);   // options held in a variable
   `,
-  []
+  ['js-child-process-literal']
+);
+
+runAnalysis(
+  'CASE 7: A template literal that is never closed: the result says it is incomplete',
+  `
+const banner = \`unterminated
+eval(userInput);
+  `,
+  ['scan-incomplete', 'js-eval']
 );
 
 console.log(`The detector knows ${STATIC_DETECTOR_RULES.filter((rule) => rule.detectors.includes('rce')).length} RCE rules; see STATIC_DETECTOR_RULES.`);

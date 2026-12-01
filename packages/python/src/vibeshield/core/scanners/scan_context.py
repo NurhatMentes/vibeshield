@@ -1,4 +1,5 @@
 """Token view of one source text plus the helpers every rule kind needs (counterpart of ``scan-context.ts``)."""
+import re
 from bisect import bisect_left
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -25,6 +26,24 @@ _EXCERPT_TOKENS_AFTER = 24
 _EXCERPT_TOKEN_LENGTH = 40
 _STRING_PLACEHOLDER = "'…'"
 _MAX_SAFE_INTEGER = 2 ** 53 - 1
+_LINE_BREAKS = re.compile(r"\r\n|\r|\n")
+
+#: Pseudo-rules without a row in the rule table.
+_SCAN_LIMIT_RULE = {
+    "id": "scan-limit",
+    "severity": "high",
+    "description": "Input larger than the scan limit",
+    "suggestion": "The source was not scanned. Split it, or raise the limit if the input is trusted.",
+}
+_SCAN_INCOMPLETE_RULE = {
+    "id": "scan-incomplete",
+    "severity": "high",
+    "description": "Template literal, block comment, JSX text or multi-line string that is never closed",
+    "suggestion": (
+        "The construct that opens on this line is still open at the end of the input, so the code after it could not be "
+        "classified reliably. The scan restarted on the next line; review the rest of the file by hand."
+    ),
+}
 
 
 def _scan_limit_result() -> Dict[str, Any]:
@@ -33,14 +52,24 @@ def _scan_limit_result() -> Dict[str, Any]:
         "heuristic": True,
         "complete": False,
         "findings": [{
-            "rule": "scan-limit",
+            "rule": _SCAN_LIMIT_RULE["id"],
             "line": 1,
-            "severity": "high",
-            "pattern": "Input larger than the scan limit",
-            "suggestion": "The source was not scanned. Split it, or raise the limit if the input is trusted.",
+            "severity": _SCAN_LIMIT_RULE["severity"],
+            "pattern": _SCAN_LIMIT_RULE["description"],
+            "suggestion": _SCAN_LIMIT_RULE["suggestion"],
             "excerpt": "",
         }],
     }
+
+
+def _line_at(source: str, offset: int) -> int:
+    """1-based line of ``offset``."""
+    line = 1
+    for match in _LINE_BREAKS.finditer(source):
+        if match.start() >= offset:
+            break
+        line += 1
+    return line
 
 
 def resolve_scan_options(code: Any, language: Any, max_length: Any, default_language: str = "python") -> Tuple[str, int]:
@@ -71,10 +100,16 @@ class ScanContext:
 
     def __init__(self, code: str, language: str) -> None:
         self.language = language
-        self.tokens = tokenize(lex_source(code, language))
-        self._hits: List[Tuple[int, Dict[str, Any]]] = []
+        lexed = lex_source(code, language)
+        self.tokens = tokenize(lexed)
+        #: (source offset, token or -1, line, rule)
+        self._hits: List[Tuple[int, int, int, Dict[str, Any]]] = []
         self._seen: Set[Tuple[str, int]] = set()
         self._sequence_cache: Dict[Tuple[str, ...], List[int]] = {}
+        self._incomplete = False
+        for offset in lexed.unterminated:
+            self._incomplete = True
+            self._hits.append((offset, -1, _line_at(code, offset), _SCAN_INCOMPLETE_RULE))
 
     def is_id(self, i: int, value: Optional[str] = None) -> bool:
         t = self.tokens
@@ -93,8 +128,8 @@ class ScanContext:
         return 0 <= i < t.count and t.kind[i] == TOKEN_NUMBER
 
     def starts_line(self, i: int) -> bool:
-        """True when token ``i`` is the first token of its line."""
-        return i == 0 or self.tokens.line[i - 1] < self.tokens.line[i]
+        """True when token ``i`` is the first token of its line (a line joined by a backslash does not count)."""
+        return 0 <= i < self.tokens.count and self.tokens.first[i]
 
     def occurrences(self, sequence: Sequence[str]) -> List[int]:
         """Sorted token indices at which ``sequence`` occurs. ``<str>`` matches any string literal."""
@@ -141,9 +176,11 @@ class ScanContext:
         if key in self._seen:
             return
         self._seen.add(key)
-        self._hits.append((token, rule))
+        self._hits.append((self.tokens.pos[token], token, self.tokens.line[token], rule))
 
     def _excerpt(self, token: int) -> str:
+        if token < 0:
+            return ""
         t = self.tokens
         line = t.line[token]
         first = token
@@ -167,30 +204,29 @@ class ScanContext:
     def result(self) -> Dict[str, Any]:
         hits = sorted(self._hits, key=lambda hit: hit[0])
         # Aynı kural aynı satırda bir kez bildirilir.
-        distinct: List[Tuple[int, Dict[str, Any]]] = []
+        distinct: List[Tuple[int, int, int, Dict[str, Any]]] = []
         reported: Set[Tuple[str, int]] = set()
-        lines = self.tokens.line
-        for token, rule in hits:
-            key = (rule["id"], lines[token])
+        for hit in hits:
+            key = (hit[3]["id"], hit[2])
             if key in reported:
                 continue
             reported.add(key)
-            distinct.append((token, rule))
+            distinct.append(hit)
         findings = [
             {
                 "rule": rule["id"],
-                "line": lines[token],
+                "line": line,
                 "severity": rule["severity"],
                 "pattern": rule["description"],
                 "suggestion": rule["suggestion"],
                 "excerpt": self._excerpt(token),
             }
-            for token, rule in distinct[:MAX_SCAN_FINDINGS]
+            for _offset, token, line, rule in distinct[:MAX_SCAN_FINDINGS]
         ]
         return {
             "safe": len(findings) == 0,
             "heuristic": True,
-            "complete": len(distinct) <= MAX_SCAN_FINDINGS,
+            "complete": len(distinct) <= MAX_SCAN_FINDINGS and not self._incomplete,
             "findings": findings,
         }
 
