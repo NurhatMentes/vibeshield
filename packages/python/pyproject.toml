@@ -60,6 +60,9 @@ vibeshield = ["py.typed"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "timing: measures wall-clock time (set automatically in tests/conftest.py); deselected in the coverage run",
+]
 
 [tool.importlinter]
 root_package = "vibeshield"
