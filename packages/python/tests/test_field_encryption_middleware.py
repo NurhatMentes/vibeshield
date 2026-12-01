@@ -137,7 +137,7 @@ def stored(value, field="ssn", secret=SECRET):
 
 def assert_masked_500(result, forbidden=()):
     assert result.status == 500
-    assert result.json()["message"] == "Internal Server Error"
+    assert result.json()["error"] == "Internal Server Error"
     for value in ("DECRYPTION_FAILED", "vs2:", "gcm:", *forbidden):
         assert value not in result.text
     assert int(result.header("content-length")) == len(result.body)

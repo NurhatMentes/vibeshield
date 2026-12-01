@@ -172,7 +172,7 @@ describe('K-03 — failures are explicit', () => {
   async function expectMasked500(response: Response, forbidden: string[]) {
     expect(response.status).toBe(500);
     const text = await response.text();
-    expect(JSON.parse(text).code).toBe('INTERNAL_SERVER_ERROR');
+    expect(JSON.parse(text).error).toBe('Internal Server Error');
     expect(text).not.toContain('DECRYPTION_FAILED');
     expect(text).not.toContain('vs2:');
     expect(text).not.toContain('gcm:');
@@ -466,7 +466,7 @@ describe('W-11 — response rewriting', () => {
       const body = `${'['.repeat(depth)}{"ssn":"${cipher}"}${']'.repeat(depth)}`;
       const response = await silently(() => vibeShield(async () => new Response(body, { headers: { 'content-type': 'application/json' } }), { crypto: CRYPTO })(get()));
       expect(response.status).toBe(500);
-      expect((await response.json()).code).toBe('INTERNAL_SERVER_ERROR');
+      expect((await response.json()).error).toBe('Internal Server Error');
     }
   });
 
