@@ -56,3 +56,18 @@ export type { PromptShieldResult, PromptShieldOptions, CanaryToken } from './cor
 export { promptShieldMiddleware } from './adapters/http/prompt-shield-middleware.js';
 export type { PromptShieldMiddlewareOptions } from './adapters/http/prompt-shield-middleware.js';
 
+
+export {
+  encryptAES,
+  decryptAES,
+  generateHMAC,
+  verifyHMAC,
+  hashPassword,
+  hashPasswordAsync,
+  verifyPassword,
+  verifyPasswordAsync,
+  needsRehash,
+  processCryptoFields,
+  VibeShieldCryptoError,
+} from './core/crypto/crypto.js';
+export type { BytesInput, CryptoErrorCode, DecryptOptions, EncryptOptions, FieldCryptoOptions, HashPasswordOptions } from './core/crypto/crypto.js';

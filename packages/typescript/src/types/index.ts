@@ -126,14 +126,44 @@ export interface ErrorOptions {
 
 export interface CryptoOptions {
   /**
-   * Secret key used for HMAC signing and AES-256 encryption.
+   * Secret for AES-256-GCM field encryption: a string of at least 32 characters or a Buffer /
+   * Uint8Array of at least 32 bytes, generated randomly (`openssl rand -base64 32`). Per-value keys
+   * are derived from it with HKDF, which is NOT a password-stretching function: a guessable secret
+   * stays guessable. `vibeShield()` throws at setup when `encryptFields` is set and the secret is unusable.
    */
-  secretKey: string;
+  secretKey: string | Uint8Array;
 
   /**
-   * List of specific object keys (e.g., "creditCard", "ssn") to automatically encrypt in request bodies and decrypt in responses.
+   * Object keys (e.g. "creditCard", "ssn") to encrypt in parsed JSON request bodies and decrypt in
+   * JSON responses. Types are preserved: a string comes back as the same string, a number as a number.
+   * Do not list password fields; passwords are hashed (`hashPasswordAsync`), not encrypted.
    */
   encryptFields?: string[];
+
+  /**
+   * Response path: a value in an encrypted field that is not a ciphertext written by this library
+   * (a row written before encryption was enabled, or user-supplied text that only looks like a
+   * ciphertext) is passed through unchanged; for the latter a warning is logged. Set to `false` to
+   * answer such a response with a masked 500 instead.
+   * @default true
+   */
+  allowPlaintext?: boolean;
+
+  /**
+   * Response path: also decrypt the deprecated `gcm:` ciphertext formats written by earlier
+   * versions (they are not bound to their field). Enable only while such rows still exist; new
+   * values are always written as `vs2:`.
+   * @default false
+   */
+  allowLegacyCiphertext?: boolean;
+
+  /**
+   * Largest JSON response (bytes) that is buffered for field decryption. A larger response (by its
+   * declared `Content-Length` or by the bytes actually read) is passed through undecrypted with a
+   * logged warning, or answered with a masked 500 when `allowPlaintext` is `false`.
+   * @default 10485760 (10 MiB)
+   */
+  maxResponseBytes?: number;
 }
 
 // Tek doğrulama motoru `core/validation/schema-validator.ts` içindedir; bu adlar geriye dönük uyumluluk içindir.

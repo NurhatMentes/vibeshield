@@ -38,7 +38,11 @@ Modern AI coding assistants (Cursor, Claude, GitHub Copilot, Windsurf) can gener
 VibeShield includes advanced security features rarely found in competing libraries:
 
 ### 🔐 HKDF Key Derivation
-Unlike libraries that use direct SHA-256 hashing, VibeShield uses **HKDF (HMAC-based Key Derivation Function)** with random salt for encryption keys. This prevents brute-force attacks and ensures each encryption uses a unique key.
+Every encrypted value gets its own AES-256-GCM key, derived with **HKDF-SHA256** from your secret and a fresh random 16-byte salt, so no key is ever reused with a second nonce. HKDF derives keys from a **high-entropy** secret; it is not a password-stretching function and does not make a short or guessable secret safe. That is why the secret must be at least 32 characters (or 32 bytes) and should be generated, not invented:
+
+```bash
+openssl rand -base64 32          # or: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```
 
 ### 🕵️ Canary Token Prompt Leak Detection
 Detect when AI models leak system prompts by injecting **canary tokens** into prompts. If the canary appears in the response, you know the prompt was leaked.
@@ -55,6 +59,24 @@ if (result.leaked) {
 
 ### ⏱️ Timing-Safe HMAC Comparison
 Prevent timing attacks with constant-time HMAC comparison. Unlike `===` comparison, this prevents attackers from guessing tokens based on response time differences.
+
+```typescript
+import { generateHMAC, verifyHMAC } from 'vibeshield-core';
+
+const signature = generateHMAC(rawBody, process.env.WEBHOOK_SECRET!);   // 64 lower-case hex characters
+if (!verifyHMAC(rawBody, request.headers.get('x-signature') ?? '', process.env.WEBHOOK_SECRET!)) {
+  return new Response('invalid signature', { status: 401 });
+}
+```
+
+```python
+from vibeshield import generate_hmac, verify_hmac
+
+if not verify_hmac(raw_body, request.headers.get("x-signature", ""), WEBHOOK_SECRET):
+    raise HTTPException(status_code=401)
+```
+
+A signature is accepted only when it is exactly 64 hex characters (all lower-case or all upper-case); see [Crypto helpers](#-crypto-helpers).
 
 ### 📊 Performance Monitoring
 Track endpoint duration with the monotonic nanosecond clock of each runtime (`process.hrtime.bigint()` in TypeScript, `time.perf_counter_ns()` in Python), reported in milliseconds with three decimals. Identify slow endpoints before they impact users.
@@ -170,6 +192,8 @@ export const POST = vibeShield(async (req) => {
 ### Python — FastAPI
 
 ```python
+import os
+
 from fastapi import FastAPI
 from vibeshield import VibeShieldASGIMiddleware
 
@@ -183,7 +207,7 @@ app.add_middleware(
         "email": {"type": "string", "format": "email", "required": True},
         "amount": {"type": "number", "min": 1}
     },
-    crypto_secret="your-32-byte-secret-key",
+    crypto_secret=os.environ["VIBESHIELD_SECRET"],   # at least 32 characters, e.g. `openssl rand -base64 32`
     crypto_fields=["credit_card", "ssn"],
     logging={"audit": True, "performance_threshold_ms": 200}
 )
@@ -197,14 +221,13 @@ What the Python middleware does with a request body:
 |------|----------|
 | `application/json` and any `application/…+json` subtype (any letter case; deliberately as loose as the frameworks: `application/a+b+json`, `application/*+json`), any method | Parsed strictly (`NaN`, `Infinity`, overflowing numbers and malformed JSON → `400`), sanitized, validated, encrypted. Forwarded byte-for-byte when nothing changed. |
 | `application/x-www-form-urlencoded` | Keys and values sanitized. |
-| `multipart/*` | Streamed through untouched, never buffered. |
-| Any other type, or none | The first meaningful byte decides. A body that starts with `{` or `[` is buffered and, if it parses as JSON, sanitized (frameworks parse JSON regardless of the content type: `await request.json()`, `get_json(force=True)`); if it does not parse it is forwarded byte-for-byte. Everything else keeps streaming untouched. |
+| Any other type (including `multipart/*`), or none | The first meaningful byte decides. A body that starts with `{` or `[` is buffered and, if it parses as JSON, sanitized and encrypted (frameworks parse JSON regardless of the content type: `await request.json()`, `get_json(force=True)`); if it does not parse it is forwarded byte-for-byte. Everything else keeps streaming untouched. |
 
 - A body that cannot be sanitized or validated is **never forwarded**: the client gets `400`.
 - Buffered bodies are limited by `max_body_bytes` (default 10 MiB) → `413`.
 - A request with both `Content-Length` and `Transfer-Encoding: chunked` is rejected with `400` (ambiguous framing).
 - Responses are streamed as the application produces them (SSE and background tasks are not delayed). Only JSON responses are buffered, and only when field encryption is on; a response is cached only when it was produced completely and is shareable (see [In-Memory Response Cache](#-in-memory-response-cache)); `text/event-stream` and bodies over `max_entry_bytes` are never cached or held in memory for the cache.
-- `crypto_fields` without a non-empty `str` `crypto_secret` raises `TypeError` at startup (TypeScript: `crypto.encryptFields` without a non-empty `crypto.secretKey`).
+- `crypto_fields` without a `crypto_secret` of at least 32 characters (`str`) or 32 bytes (`bytes`) raises `TypeError` at startup (TypeScript: `crypto.encryptFields` without such a `crypto.secretKey`). A field that cannot be encrypted is answered with a masked `500`; see [Transparent Encryption](#-aes-256-gcm-transparent-encryption).
 - The original bytes stay available for webhook signature checks: `request.scope["vibeshield.raw_body"]` (ASGI) / `request.environ["vibeshield.raw_body"]` (WSGI).
 
 ---
@@ -839,17 +862,116 @@ headers.get_all("set-cookie")   # repeated response headers are kept
 
 ### 🔐 AES-256-GCM Transparent Encryption
 
-Sensitive fields are encrypted at rest, decrypted in response.
+Named fields of the parsed JSON request body are encrypted before your handler sees them (so that is what you store), and decrypted again in JSON responses.
 
 ```typescript
 crypto: {
-  secretKey: process.env.VIBESHIELD_SECRET!,
-  encryptFields: ['creditCard', 'ssn', 'password']
+  secretKey: process.env.VIBESHIELD_SECRET!,   // >= 32 characters, e.g. `openssl rand -base64 32`
+  encryptFields: ['creditCard', 'ssn']
 }
 
-// Database stores: { creditCard: "gcm:enc:a1b2c3d4..." }
-// Response returns: { creditCard: "1234-5678-9012-3456" }
+// Handler / database sees: { creditCard: "vs2:s:Us55JqQEW3iF…", ssn: "vs2:s:otEZs778snv8…" }
+// Response returns:        { creditCard: "1234-5678-9012-3456", ssn: "123-45-6789" }
 ```
+
+```python
+app.add_middleware(
+    VibeShieldASGIMiddleware,
+    crypto_secret=os.environ["VIBESHIELD_SECRET"],
+    crypto_fields=["credit_card", "ssn"],
+)
+```
+
+- **Do not encrypt passwords.** Encryption is reversible; passwords are hashed (`hashPasswordAsync` / `hash_password_async`, below).
+- **Types are preserved.** A string comes back as exactly the same string (`"123"`, `"4111111111111111111"`, `"true"`, `"null"`, `"1e3"` stay strings); a number, boolean, `null`, array or object comes back as that JSON value. The ciphertext records which of the two it holds: `vs2:s:…` for a string, `vs2:j:…` for any other JSON value.
+- **What can be encrypted.** Strings and plain JSON values only. Integers must lie within ±(2^53 − 1); **send larger integers as strings**, because the two languages would otherwise read different values. `NaN`, `Infinity`, `-0`, and anything that is not plain JSON (`Set`, `Map`, `Date`, `Buffer`, class instances, `undefined` members, Python tuples, sets, bytes, dicts with non-string keys) are rejected rather than silently converted. In a request body the only such values are an out-of-range integer, a negative zero and a string with a lone surrogate; the request is answered with `400` (Python reads the literal `-0` as the integer `0` and accepts it).
+- **Format.** `vs2:<kind>:<salt>:<iv>:<ciphertext>:<tag>` (base64url): AES-256-GCM with a fresh 12-byte IV and a fresh 16-byte HKDF-SHA256 salt per value and a 16-byte authentication tag (any other tag length is rejected). The format is identical in TypeScript and Python; values written by one are read by the other (`test-vectors/crypto.json`). A ciphertext string longer than 16 MiB is rejected without being parsed.
+- **Bound to the field.** The field name is authenticated with the value, so a ciphertext copied from `ssn` into `iban` does not decrypt. It is *not* bound to the record: within the same field name a ciphertext can still be moved between rows by someone who can write to your database.
+- **Which write paths are encrypted.** The value submitted for an encrypted field is **always** encrypted, whatever it looks like (a submitted `vs2:…` string is just a string), on these paths:
+  - the parsed JSON body — TypeScript `req.json()`; Python: every body the middleware treats as JSON, including a JSON body sent with another content type such as `multipart/form-data` or `text/plain`;
+  - form fields whose **name** is in the list — TypeScript `req.formData()` (urlencoded and multipart; string values only, files are untouched), Python `application/x-www-form-urlencoded` bodies.
+
+  **Not encrypted:** anything your handler reads raw — TypeScript `req.text()`, `req.arrayBuffer()`, `req.blob()`, `req.body` (kept byte-exact for webhook signatures); Python `multipart/form-data` fields, the raw body (`vibeshield.raw_body`) — and query or route parameters. If a handler stores such input in an encrypted column it stores plaintext, and a stored string that happens to be a valid ciphertext for that field and key will be decrypted in responses. Use `req.json()` / `req.formData()` for anything that ends up in an encrypted field.
+- **Responses.** Every JSON media type (`application/json` and `application/…+json`) is scanned. Only the encrypted string values are replaced; every other byte of the body is kept (key order, keys such as `constructor` or `__proto__`, numbers beyond 2^53, duplicate keys), and a response in which nothing was decrypted is returned with its original bytes. A rewritten response gets a correct `Content-Length` and keeps its status and other headers. Non-JSON responses are not read or buffered, and a JSON-typed body that does not parse as JSON is passed on unchanged.
+- **Response size limit.** At most `crypto.maxResponseBytes` / `crypto_max_response_bytes` (default 10 MiB) of a JSON response are buffered. A larger response (by its declared `Content-Length`, or once that many bytes were read, which also covers an endless stream) is passed through **without decryption** and a warning is logged; with `allowPlaintext: false` it is a masked `500` instead.
+- **Values that are not ciphertexts.** By default a response value in an encrypted field that this library did not write is passed through unchanged: a plain value (rows written before encryption was switched on), and also a string that carries the `vs2:` / `gcm:` prefix but does not parse or authenticate. Everything the library writes authenticates, so such a string can only be text someone stored through an unencrypted path, or a value written under another key or moved from another field; it is returned as the literal string it is — never decrypted, never replaced by a placeholder — and one warning per response is logged with the field name and count, never the value. One bad row therefore cannot turn every response that includes it into an error.
+- **Strict mode.** Set `crypto.allowPlaintext: false` / `crypto_allow_plaintext=False` once every row is encrypted: any non-`null` value in an encrypted field that is not a valid ciphertext, and any oversized or over-nested response, is then a masked `500`. In either mode a failure while processing a response is a `500`, never a `400`; an encryption failure on the request path is a masked `500` and the handler never receives the plaintext.
+- **Legacy `gcm:` values (deprecated, opt-in).** Values written by earlier versions (`gcm:enc:…`) are no longer decrypted by default. Set `crypto.allowLegacyCiphertext: true` / `crypto_allow_legacy_ciphertext=True` only while such rows still exist: they are not bound to their field (so with the option on, a legacy ciphertext stored in any encrypted field is decrypted) and always decrypt to the **string** that was stored (earlier versions passed it through a JSON parser, which turned `"123"` into `123`). Re-save old rows to migrate them, then remove the option.
+
+### 🧰 Crypto helpers
+
+The building blocks are exported from the package root in both languages. Every failure raises `VibeShieldCryptoError` (with a `code` such as `decryption_failed`, `malformed_ciphertext`, `invalid_secret`); no helper returns a placeholder, and no error message contains a secret, plaintext or ciphertext.
+
+**`encryptAES` / `decryptAES`** (`encrypt_aes` / `decrypt_aes`) — one value, optionally bound to a `context` such as the column name:
+
+```typescript
+import { encryptAES, decryptAES, VibeShieldCryptoError } from 'vibeshield-core';
+
+const stored = encryptAES('4111-1111-1111-1111', secret, { context: 'card' });   // "vs2:s:…"
+const card = decryptAES<string>(stored, secret, { context: 'card' });            // "4111-1111-1111-1111"
+decryptAES(encryptAES(42, secret), secret);                                      // 42 (a number)
+
+try {
+  decryptAES(stored, secret, { context: 'iban' });   // other context, wrong key, modified or malformed value
+} catch (error) {
+  if (error instanceof VibeShieldCryptoError) console.error(error.code);          // "decryption_failed"
+}
+```
+
+```python
+from vibeshield import encrypt_aes, decrypt_aes, VibeShieldCryptoError
+
+stored = encrypt_aes("4111-1111-1111-1111", secret, context="card")
+card = decrypt_aes(stored, secret, context="card")
+```
+
+The secret is a string of at least 32 characters or a `Buffer` / `bytes` value of at least 32 bytes. Non-string values must be plain JSON with integers within ±(2^53 − 1) (see above). The deprecated `gcm:` formats are rejected unless `{ allowLegacyCiphertext: true }` / `allow_legacy_ciphertext=True` is passed.
+
+**`processCryptoFields`** (`process_crypto_fields`) — the engine behind the transparent mode, for use in your own data layer:
+
+```typescript
+import { processCryptoFields } from 'vibeshield-core';
+
+const row = processCryptoFields({ name: 'Ada', ssn: '123-45-6789' }, ['ssn'], true, secret);    // encrypt
+const user = processCryptoFields(row, ['ssn'], false, secret, { allowPlaintext: false });       // decrypt, strict
+```
+
+```python
+from vibeshield import process_crypto_fields
+
+row = process_crypto_fields({"name": "Ada", "ssn": "123-45-6789"}, ["ssn"], True, secret)
+user = process_crypto_fields(row, ["ssn"], False, secret, allow_plaintext=False)
+```
+
+Only plain objects / `dict`s and arrays / `list`s are traversed (to a bounded depth); class instances, `Date`, `Map`, `Buffer` and the like are returned untouched, and `undefined` values are skipped. Encrypting always encrypts (calling it twice encrypts twice) and drops the keys `__proto__`, `constructor` and `prototype`, which also cannot be used as field names; decrypting keeps every key and follows the `allowPlaintext` rules above.
+
+**`generateHMAC` / `verifyHMAC`** (`generate_hmac` / `verify_hmac`) — HMAC-SHA256 as 64 hex characters, compared in constant time. `verifyHMAC` returns `false` for anything that is not exactly 64 hex characters (all lower-case or all upper-case): no trailing bytes, no truncated or mixed-case signatures. Example: [Timing-Safe HMAC Comparison](#️-timing-safe-hmac-comparison).
+
+**`hashPassword` / `verifyPassword` / `needsRehash`** (`hash_password` / `verify_password` / `needs_rehash`) — PBKDF2-HMAC-SHA512 with a random 16-byte salt, stored as `pbkdf2-sha512$<iterations>$<salt b64>$<hash b64>`:
+
+```typescript
+import { hashPasswordAsync, verifyPasswordAsync, needsRehash } from 'vibeshield-core';
+
+const hash = await hashPasswordAsync(password);                    // 210,000 iterations by default
+if (await verifyPasswordAsync(password, user.passwordHash)) {
+  if (needsRehash(user.passwordHash)) user.passwordHash = await hashPasswordAsync(password);
+}
+```
+
+```python
+from vibeshield import hash_password_async, verify_password_async, needs_rehash
+
+hashed = await hash_password_async(password)
+if await verify_password_async(password, user.password_hash) and needs_rehash(user.password_hash):
+    user.password_hash = await hash_password_async(password)
+```
+
+- `hashPassword` / `verifyPassword` (`hash_password` / `verify_password`) are synchronous and **block** the event loop / calling thread for the whole derivation (in the order of 0.1–0.2 s per call). In a server use the `…Async` / `…_async` variants: TypeScript runs the derivation on the libuv thread pool, Python in a worker thread (the synchronous functions are thread-safe and release the GIL, so they can also be passed to your own executor).
+- A password must be 1 to 4,096 bytes of UTF-8: longer input raises in `hashPassword` and is `false` in `verifyPassword`. PBKDF2-HMAC itself replaces a password longer than the hash block (128 bytes for SHA-512) with its SHA-512 digest, so such a password and the raw bytes of that digest verify against the same hash; this is a property of PBKDF2, not something an attacker can use without already knowing the password.
+- `{ iterations }` / `iterations=` raises the cost (minimum 100,000, maximum 10,000,000). The count is stored in the hash; `needsRehash` reports hashes below the current default, or below the `iterations` you pass.
+- The format and the salt handling are the same in both languages, so a hash written by one verifies in the other.
+- `verifyPassword` returns `false`, without deriving anything, for a stored value that is not a well-formed hash or whose iteration count is outside those bounds (a corrupted row cannot hang a login with a huge count).
+- Hashes in the old `pbkdf2$<salt>$<hash>` format still verify and are reported by `needsRehash`, but only in the language that produced them (the two old implementations used the salt differently).
 
 ### ⏱️ Performance Monitoring
 
@@ -1046,8 +1168,11 @@ languages; see [docs/architecture.md](docs/architecture.md).
 | `cache.store` | `VibeShieldCache` | Cache instance to share between handlers (cannot be combined with `cache.limit`) | a new cache per `vibeShield()` call |
 | `validationSchema` | object | Strict schema for the JSON request body (any method with a body); unknown fields, malformed or non-JSON bodies → `400` | — |
 | `querySchema` | object | Schema for the query string (every method); values are coerced to `number` / `boolean`, unknown parameters are removed | — |
-| `crypto.secretKey` | string | Secret for AES-256-GCM field encryption | — |
-| `crypto.encryptFields` | string[] | Fields to encrypt (requires a non-empty `crypto.secretKey`; otherwise `vibeShield()` throws) | `[]` |
+| `crypto.secretKey` | string \| Buffer | Secret for AES-256-GCM field encryption: at least 32 characters, or 32 bytes (`openssl rand -base64 32`) | — |
+| `crypto.encryptFields` | string[] | Fields to encrypt in JSON request bodies and decrypt in JSON responses (requires a valid `crypto.secretKey`; otherwise `vibeShield()` throws) | `[]` |
+| `crypto.allowPlaintext` | boolean | Responses: pass a value in an encrypted field that is not a valid ciphertext through unchanged (undecryptable `vs2:` look-alikes are logged). `false`: masked `500` | `true` |
+| `crypto.allowLegacyCiphertext` | boolean | Responses: also decrypt the deprecated `gcm:` formats (not bound to a field; enable only while such rows exist) | `false` |
+| `crypto.maxResponseBytes` | number | Largest JSON response buffered for decryption; a larger one is passed through undecrypted with a warning (`allowPlaintext: false`: masked `500`) | `10485760` |
 | `logging.audit` | boolean | Log every request with its duration | `false` |
 | `logging.performanceThresholdMs` | number | Warn when a request is slower than this | — |
 | `budget.enabled` (`vibeFetch`) | boolean | Budget circuit-breaker (required when `budget` is given) | — |
@@ -1061,7 +1186,7 @@ languages; see [docs/architecture.md](docs/architecture.md).
 | `forwardHeadersOnRedirect` (`vibeFetch`; Python `forward_headers_on_redirect`) | string[] | Extra request headers that may follow a redirect to another origin | none |
 | `max_response_bytes` (Python `vibe_fetch` only) | integer > 0 | Largest response body accepted | 50 MiB |
 
-Python middlewares (`VibeShieldASGIMiddleware`, `VibeShieldWSGIMiddleware`, `protect_flask_app`) take keyword arguments: `validation_schema`, `query_schema`, `max_body_bytes` (default `10 * 1024 * 1024`; `None` disables the limit), `crypto_secret`, `crypto_fields`, `logging` (a dict; any other type raises `TypeError` at startup), and the cache options `cache_enabled`, `cache_ttl`, `cache_limit`, `max_entry_bytes`, `vary_by_credentials`, `credential_headers`, `key_generator`, `cache_store` (same meaning and defaults as the `cache.*` rows above; invalid values raise `TypeError` at startup).
+Python middlewares (`VibeShieldASGIMiddleware`, `VibeShieldWSGIMiddleware`, `protect_flask_app`) take keyword arguments: `validation_schema`, `query_schema`, `max_body_bytes` (default `10 * 1024 * 1024`; `None` disables the limit), `crypto_secret`, `crypto_fields`, `crypto_allow_plaintext`, `crypto_allow_legacy_ciphertext`, `crypto_max_response_bytes` (the `crypto.*` rows above), `logging` (a dict; any other type raises `TypeError` at startup), and the cache options `cache_enabled`, `cache_ttl`, `cache_limit`, `max_entry_bytes`, `vary_by_credentials`, `credential_headers`, `key_generator`, `cache_store` (same meaning and defaults as the `cache.*` rows above; invalid values raise `TypeError` at startup).
 
 ---
 
