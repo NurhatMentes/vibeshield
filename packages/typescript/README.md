@@ -15,7 +15,7 @@ export const POST = vibeShield(async (req) => {
 });
 ```
 
-Requires Node.js 20 or newer.
+Requires Node.js 22.12 or newer.
 
 This is the TypeScript package of the VibeShield monorepo. The full documentation, the feature
 overview and the Python counterpart live in the [repository README](https://github.com/NurhatMentes/vibeshield#readme);

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import {
   BudgetTracker, createBudgetTracker, extractTokenUsage, globalBudgetTracker, MAX_IMPLICIT_BUDGETS, resetBudgetRegistry, trackerForOptions,
   validateBudgetOptions, VibeShieldBudgetError,
@@ -22,10 +22,10 @@ const settleMicrotasks = async (): Promise<void> => {
 };
 
 describe('VibeBudgeter (Financial Circuit Breaker)', () => {
-  let fetchMock: ReturnType<typeof vi.fn<unknown[], Promise<Response>>>;
+  let fetchMock: Mock<(...args: unknown[]) => Promise<Response>>;
 
   beforeEach(() => {
-    fetchMock = vi.fn<unknown[], Promise<Response>>(async () => jsonResponse({ ok: true }));
+    fetchMock = vi.fn<(...args: unknown[]) => Promise<Response>>(async () => jsonResponse({ ok: true }));
     vi.stubGlobal('fetch', fetchMock);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     globalBudgetTracker.reset();

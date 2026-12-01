@@ -1,4 +1,4 @@
-# One entry point for both packages. Needs Node >= 20 and Python >= 3.10 with the dev extra installed
+# One entry point for both packages. Needs Node >= 22.12 and Python >= 3.10 with the dev extra installed
 # (`make setup` does both installs). Override the interpreter with `make test PYTHON=.venv/bin/python`.
 
 PYTHON ?= python3
