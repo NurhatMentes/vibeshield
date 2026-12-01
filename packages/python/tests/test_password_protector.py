@@ -28,6 +28,7 @@ from vibeshield.core.auth.password_protector import (
     generate_password_policy_report,
 )
 from vibeshield.adapters.password_validator import validate_password_policy
+from vibeshield.core.auth.published_phrases import PUBLISHED_PHRASES
 
 VECTORS = json.loads(
     (Path(__file__).resolve().parents[3] / "test-vectors" / "password.json").read_text(encoding="utf-8")
@@ -545,6 +546,24 @@ def test_h2_a_huge_context_value_costs_no_more_than_a_short_one():
     for _ in range(20):
         validate_password("Kq7!vTx2Lm9#pWz4", huge)
     assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize("phrase", PUBLISHED_PHRASES)
+def test_published_passphrases_are_rejected_in_every_usual_spelling(phrase):
+    import unicodedata
+
+    title = " ".join(word[:1].upper() + word[1:] for word in phrase.split(" "))
+    spellings = [phrase, phrase.replace(" ", "-"), phrase.replace(" ", "_"), title.replace(" ", ""), title + " 2024!",
+                 phrase.upper(), unicodedata.normalize("NFD", phrase)]
+    for password in spellings:
+        res = validate_password(password, max_length=256)
+        assert res["valid"] is False
+        if len(password) >= 12:
+            assert COMMON_ERROR in res["errors"]
+
+
+def test_the_xkcd_passphrase_is_very_weak():
+    assert validate_password("correct horse battery staple")["strength"] == "very_weak"
 
 
 def test_m7_length_beats_composition():

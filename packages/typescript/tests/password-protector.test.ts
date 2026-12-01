@@ -9,6 +9,7 @@ import {
   PASSWORD_MESSAGES,
 } from '../src/core/auth/password-protector.js';
 import { parseRequestBody, validatePasswordMiddleware } from '../src/adapters/http/password-validator.js';
+import { PUBLISHED_PHRASES } from '../src/core/auth/published-phrases.js';
 
 const VECTORS = JSON.parse(readFileSync(new URL('../../../test-vectors/password.json', import.meta.url), 'utf8'));
 
@@ -549,6 +550,19 @@ describe('Password Policy Protector', () => {
       const before = performance.now();
       for (let i = 0; i < 20; i++) validatePassword('Kq7!vTx2Lm9#pWz4', huge);
       expect(performance.now() - before).toBeLessThan(1000);
+    });
+
+    it('published passphrases are rejected in every usual spelling, with the common-password reason', () => {
+      const capitalise = (phrase: string) => phrase.replace(/(^| )(\S)/g, (_m, space, letter) => space + letter.toUpperCase());
+      for (const phrase of PUBLISHED_PHRASES) {
+        const spellings = [phrase, phrase.replace(/ /g, '-'), phrase.replace(/ /g, '_'), capitalise(phrase).replace(/ /g, ''), `${capitalise(phrase)} 2024!`, phrase.toUpperCase(), phrase.normalize('NFD')];
+        for (const password of spellings) {
+          const result = validatePassword(password, undefined, { maxLength: 256 });
+          expect(result.valid).toBe(false);
+          if ([...password].length >= 12) expect(result.errors).toContain(COMMON_ERROR);
+        }
+      }
+      expect(validatePassword('correct horse battery staple').strength).toBe('very_weak');
     });
 
     it('M7: from passphraseMinLength on, composition rules are waived', () => {

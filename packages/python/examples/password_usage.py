@@ -62,6 +62,7 @@ passwords_to_assess = [
     ("Padded common word", "Summer2025!!x", False),
     ("Name with decoration", "Elizabeth123!", False),
     ("Disguised common word", "P.a.s.s.w.o.r.d.1", False),
+    ("Published passphrase", "correct horse battery staple", False),
     ("Valid, strong", "Tr0ub4dor&3Secure!", True),
     ("Long passphrase (no digits or symbols needed)", "plum tangle vortex harbor", True),
 ]

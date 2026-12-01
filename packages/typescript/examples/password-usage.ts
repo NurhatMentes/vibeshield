@@ -40,6 +40,7 @@ async function main(): Promise<void> {
     { label: 'Padded common word', password: 'Summer2025!!x', expectValid: false },
     { label: 'Name with decoration', password: 'Elizabeth123!', expectValid: false },
     { label: 'Disguised common word', password: 'P.a.s.s.w.o.r.d.1', expectValid: false },
+    { label: 'Published passphrase', password: 'correct horse battery staple', expectValid: false },
     { label: 'Secure password', password: 'Tr0ub4dor&3Secure!', expectValid: true },
     { label: 'Long passphrase (no digits or symbols needed)', password: 'plum tangle vortex harbor', expectValid: true },
   ];

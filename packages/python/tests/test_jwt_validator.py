@@ -28,6 +28,7 @@ from vibeshield.core.auth.jwt_security import (
     enforce_jwt_security,
     reset_jwt_security_notices,
 )
+from vibeshield.core.auth.published_phrases import PUBLISHED_PHRASES
 from vibeshield.core.auth.word_dictionary import DICTIONARY_WORDS
 from vibeshield.core.errors.environment import ENVIRONMENT_VARIABLES, is_production_environment
 
@@ -80,6 +81,7 @@ class TestSharedVectors:
         assert _sha256_of_words(DEFAULT_SECRET_WORDS) == VECTORS["wordLists"]["defaultSecretWordsSha256"]
         assert _sha256_of_words(FILLER_WORDS) == VECTORS["wordLists"]["fillerWordsSha256"]
         assert _sha256_of_words(DICTIONARY_WORDS) == VECTORS["wordLists"]["dictionaryWordsSha256"]
+        assert _sha256_of_words(PUBLISHED_PHRASES) == VECTORS["wordLists"]["publishedPhrasesSha256"]
 
     def test_generated_data_matches_the_pinned_hashes(self):
         """The frozen Unicode tables and digest lists are identical in both languages."""
@@ -398,6 +400,18 @@ class TestReviewFindings:
         source = Path(module.__file__).read_text(encoding="utf-8") + Path(digests.__file__).read_text(encoding="utf-8")
         assert "09d25e094faa" not in source
         assert "SflKxwRJ" not in source
+
+    @pytest.mark.parametrize("phrase", PUBLISHED_PHRASES)
+    def test_published_phrases_are_rejected_in_several_spellings(self, phrase):
+        long = f"{phrase} {phrase} {phrase}"
+        secrets = [long, long.upper(), long.replace(" ", "-"), long.replace(" ", ""),
+                   phrase.replace(" ", "_") + "_2024_jwt_secret_key!!"]
+        for secret in secrets:
+            assert validate_jwt_secret(secret)["valid"] is False
+
+    def test_published_phrase_names_the_reason(self):
+        errors = validate_jwt_secret("CorrectHorseBatteryStaple-2024-!!!-#1")["errors"]
+        assert JWT_SECRET_MESSAGES["public_value"] in errors
 
     def test_weak_corpus_is_rejected_except_for_the_pinned_known_limits(self):
         assert len(WEAK_CORPUS) > 400
