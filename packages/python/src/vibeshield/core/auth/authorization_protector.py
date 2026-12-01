@@ -1,7 +1,6 @@
 import copy
 import math
-import re
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple, Union
 
 class VibeShieldAuthorizationError(ValueError):
     """Exception raised when an authorization verification check fails."""
