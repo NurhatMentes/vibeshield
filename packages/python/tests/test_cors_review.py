@@ -138,6 +138,14 @@ class TestUnreadableConfiguration:
 
 
 class TestKeysOfOtherCorsLayers:
+    def test_unrelated_keys_that_merely_contain_age_stay_warnings(self):
+        base = {"allowed_origins": ["https://app.example.com"]}
+        for key in ["pageSize", "message", "language", "storage", "imageUrl"]:
+            result = validate_cors_config({**base, key: 1}, production=True)
+            assert result["valid"] is True, key
+            assert result["warnings"], key
+        assert validate_cors_config({**base, "maxAgeSeconds": 600}, production=True)["valid"] is False
+
     @pytest.mark.parametrize("config", [
         {"allowOrigins": ["*"], "allowCredentials": True},
         {"AllowedOrigins": ["*"], "Credentials": True},

@@ -36,3 +36,4 @@
 - `validateCorsConfig`, `enforceCorsPolicy` and `resolveCorsHeaders` accept `{ production }` (`production=` in Python) to override environment detection.
 - Python `handle_exception(e, mask_errors=True, log_errors=True)` gained the two options the TypeScript handler already had.
 - Shared vector files `test-vectors/cors.json` and `test-vectors/stack-sanitizer.json`, regenerated with `npx vite-node scripts/generate-cors-error-vectors.ts` and asserted by both suites.
+- An unknown option is treated as an unverifiable CORS setting (an error) only when its name contains `origin`, `credential`, `method`, `header` or `maxage`; unrelated keys such as `pageSize` or `message` stay warnings.
