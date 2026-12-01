@@ -20,6 +20,7 @@
     "examples": "vite-node scripts/run-examples.ts",
     "lint:arch": "depcruise src --config .dependency-cruiser.cjs",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "prepack": "npm run build",
     "prepublishOnly": "npm run build && npm test"
   },
@@ -55,6 +56,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
+    "@vitest/coverage-v8": "^1.6.1",
     "dependency-cruiser": "^16.10.4",
     "typescript": "^5.3.3",
     "vitest": "^1.2.1"
