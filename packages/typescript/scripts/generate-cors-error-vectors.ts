@@ -251,7 +251,7 @@ both('F16 koa-style keys', { origin: 'https://app.example.com', allowMethods: 'T
 both('F16 keys in other letter case', { AllowedOrigins: ['*'], Credentials: true });
 both('F16 keys with other separators', { 'Allow-Origins': ['*'], 'ALLOW_CREDENTIALS': true, 'max-age': -1 });
 both('F16 allowOrigins is understood', { allowOrigins: ['*'], allowCredentials: true });
-both('F16 key that looks like a CORS setting but is not understood', { allowedOrigins: ['https://app.example.com'], allow_all_origins: true, originWhitelist: ['*'], credentialsMode: 'include', methodOverride: 1, headerPolicy: 'x', pageSize: 10 });
+both('F16 key that looks like a CORS setting but is not understood', { allowedOrigins: ['https://app.example.com'], allow_all_origins: true, originWhitelist: ['*'], credentialsMode: 'include', methodOverride: 1, headerPolicy: 'x', maxAgeSeconds: 600, pageSize: 10 });
 both('P-44 unrelated unknown keys are warnings', { allowedOrigins: ['https://app.example.com'], logLevel: 'debug', 'bad key!': 1 });
 both('P-44 misspelled key that does not resemble a CORS word is a warning', { origns: ['*'], orgins: ['*'], allowedOrigins: ['https://app.example.com'] });
 both('options of other CORS layers that change nothing', { origin: 'https://app.example.com', preflightContinue: false, optionsSuccessStatus: 204, keepHeadersOnError: true, strictPreflight: true, vary_header: true });

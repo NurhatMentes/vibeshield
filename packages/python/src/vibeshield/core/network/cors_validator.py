@@ -43,7 +43,7 @@ _IGNORED_OPTIONS = frozenset({
 })
 
 # An unknown key that contains one of these is a CORS setting this validator does not understand.
-_CORS_LOOKING_FRAGMENTS = ("origin", "credential", "method", "header", "age")
+_CORS_LOOKING_FRAGMENTS = ("origin", "credential", "method", "header", "maxage")
 
 _OPTION_BY_KEY = {alias: option for option, aliases in OPTION_ALIASES.items() for alias in aliases}
 

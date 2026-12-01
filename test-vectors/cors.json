@@ -8731,6 +8731,7 @@
         "credentialsMode": "include",
         "methodOverride": 1,
         "headerPolicy": "x",
+        "maxAgeSeconds": 600,
         "pageSize": 10
       },
       "expected": {
@@ -8741,9 +8742,11 @@
           "Option \"credentialsMode\" looks like a CORS setting but is not understood; it cannot be validated. Use the documented option names.",
           "Option \"methodOverride\" looks like a CORS setting but is not understood; it cannot be validated. Use the documented option names.",
           "Option \"headerPolicy\" looks like a CORS setting but is not understood; it cannot be validated. Use the documented option names.",
-          "Option \"pageSize\" looks like a CORS setting but is not understood; it cannot be validated. Use the documented option names."
+          "Option \"maxAgeSeconds\" looks like a CORS setting but is not understood; it cannot be validated. Use the documented option names."
         ],
-        "warnings": []
+        "warnings": [
+          "Unknown CORS option \"pageSize\" is ignored; check the spelling."
+        ]
       }
     },
     {
@@ -8760,6 +8763,7 @@
         "credentialsMode": "include",
         "methodOverride": 1,
         "headerPolicy": "x",
+        "maxAgeSeconds": 600,
         "pageSize": 10
       },
       "expected": {
@@ -8770,9 +8774,11 @@
           "Option \"credentialsMode\" looks like a CORS setting but is not understood; it cannot be validated. Use the documented option names.",
           "Option \"methodOverride\" looks like a CORS setting but is not understood; it cannot be validated. Use the documented option names.",
           "Option \"headerPolicy\" looks like a CORS setting but is not understood; it cannot be validated. Use the documented option names.",
-          "Option \"pageSize\" looks like a CORS setting but is not understood; it cannot be validated. Use the documented option names."
+          "Option \"maxAgeSeconds\" looks like a CORS setting but is not understood; it cannot be validated. Use the documented option names."
         ],
-        "warnings": []
+        "warnings": [
+          "Unknown CORS option \"pageSize\" is ignored; check the spelling."
+        ]
       }
     },
     {

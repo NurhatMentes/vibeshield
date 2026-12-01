@@ -96,7 +96,7 @@ const IGNORED_OPTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /** An unknown key that contains one of these is a CORS setting this validator does not understand. */
-const CORS_LOOKING_FRAGMENTS: ReadonlyArray<string> = ['origin', 'credential', 'method', 'header', 'age'];
+const CORS_LOOKING_FRAGMENTS: ReadonlyArray<string> = ['origin', 'credential', 'method', 'header', 'maxage'];
 
 const OPTION_BY_KEY: ReadonlyMap<string, OptionName> = new Map(
   (Object.keys(OPTION_ALIASES) as OptionName[]).flatMap((option) =>

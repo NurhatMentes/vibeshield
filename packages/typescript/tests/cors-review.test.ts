@@ -130,6 +130,17 @@ describe('F15: a configuration that cannot be read yields one validation error',
 });
 
 describe('F16: keys of other CORS layers', () => {
+  it('unrelated keys that merely contain "age" stay warnings', () => {
+    const base = { allowedOrigins: ['https://app.example.com'] };
+    for (const key of ['pageSize', 'message', 'language', 'storage', 'imageUrl']) {
+      const result = validateCorsConfig({ ...base, [key]: 1 } as CorsConfig, { production: true });
+      expect(result.valid, key).toBe(true);
+      expect(result.warnings.length, key).toBeGreaterThan(0);
+    }
+    const misspelt = validateCorsConfig({ ...base, maxAgeSeconds: 600 } as CorsConfig, { production: true });
+    expect(misspelt.valid).toBe(false);
+  });
+
   it('spellings that mean the same are aliases, whatever their case or separators', () => {
     for (const config of [
       { allowOrigins: ['*'], allowCredentials: true },
