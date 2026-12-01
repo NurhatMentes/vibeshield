@@ -16,7 +16,7 @@ için JSON yanıtlar, önbellek için GET yanıtları.
 
 import io
 import sys
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Union
 
 from ..core.cache.cache import VibeShieldCache
 from ..core.cache.cache_policy import DEFAULT_CREDENTIAL_HEADERS, DEFAULT_MAX_ENTRY_BYTES, build_cache_key, header_map
@@ -35,7 +35,10 @@ from .request_pipeline import (
     check_unbuffered_body,
     decode_query_string,
     decode_wsgi_text,
+    buffers_response,
     decrypt_json_response,
+    oversized_response,
+    DEFAULT_MAX_RESPONSE_BYTES,
     encode_wsgi_text,
     global_cache,
     headers_as,
@@ -75,7 +78,7 @@ class _VibeShieldMiddleware:
         cache_enabled: bool = False,
         cache_ttl: Optional[float] = None,
         key_generator: Optional[Callable[[Dict[str, str]], str]] = None,
-        crypto_secret: Optional[str] = None,
+        crypto_secret: Optional[Union[str, bytes, bytearray]] = None,
         crypto_fields: Optional[List[str]] = None,
         validation_schema: Optional[Dict[str, Any]] = None,
         logging: Optional[Mapping[str, Any]] = None,
@@ -86,6 +89,9 @@ class _VibeShieldMiddleware:
         max_entry_bytes: int = DEFAULT_MAX_ENTRY_BYTES,
         cache_store: Optional[VibeShieldCache] = None,
         credential_headers: Sequence[str] = DEFAULT_CREDENTIAL_HEADERS,
+        crypto_allow_plaintext: bool = True,
+        crypto_allow_legacy_ciphertext: bool = False,
+        crypto_max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
     ):
         self.app = app
         self.options = MiddlewareOptions(
@@ -103,6 +109,9 @@ class _VibeShieldMiddleware:
             max_entry_bytes=max_entry_bytes,
             cache_store=cache_store,
             credential_headers=credential_headers,
+            crypto_allow_plaintext=crypto_allow_plaintext,
+            crypto_allow_legacy_ciphertext=crypto_allow_legacy_ciphertext,
+            crypto_max_response_bytes=crypto_max_response_bytes,
         )
 
 
@@ -258,9 +267,13 @@ class _AsgiResponseRelay:
         self._start: Optional[Dict[str, Any]] = None
         self._chunks: List[bytes] = []
         self._buffering = False
+        self._buffered_size = 0
+        self._failed = False
         self.complete = False
 
     async def __call__(self, message):
+        if self._failed:
+            return  # maskeli 500 gönderildi; uygulamanın kalan iletileri atılır
         kind = message["type"]
         if kind == "http.response.start":
             await self._on_start(message)
@@ -276,7 +289,14 @@ class _AsgiResponseRelay:
     async def _on_start(self, message) -> None:
         self._start = {**message, "headers": list(message.get("headers", []))}
         content_type = _asgi_header(self._start["headers"], b"content-type")
-        self._buffering = self._options.crypto_active and is_json_content_type(content_type)
+        try:
+            self._buffering = buffers_response(
+                self._options, content_type, _asgi_header(self._start["headers"], b"content-length")
+            )
+        except Exception as error:
+            await self._fail(error)
+            return
+        self._buffered_size = 0
         self._capture.start(self._start.get("status", 200), self._start["headers"])
         if not self._buffering:
             await self._responder.send(message)
@@ -290,16 +310,48 @@ class _AsgiResponseRelay:
                 self._finish(self._start["headers"] if self._start else [])
             return
         self._chunks.append(message.get("body", b""))
+        self._buffered_size += len(self._chunks[-1])
+        if self._buffered_size > self._options.crypto_max_response_bytes:
+            # Sınırı aşan (ya da bitmeyen) yanıt belleğe alınmaz: çözülmeden akmaya devam eder.
+            try:
+                oversized_response(self._options)
+            except Exception as error:
+                await self._fail(error)
+                return
+            await self.release()
+            self._capture.abandon()
+            if final:
+                await self._responder.send({"type": "http.response.body", "body": b"", "more_body": False})
+                self._finish(self._start["headers"])
+            return
         if final:
             body = b"".join(self._chunks)
             headers = self._start["headers"]
-            decrypted = decrypt_json_response(body, _asgi_header(headers, b"content-type"), self._options)
+            try:
+                decrypted = decrypt_json_response(body, _asgi_header(headers, b"content-type"), self._options)
+            except Exception as error:
+                await self._fail(error)
+                return
             if decrypted is not None:
                 body = decrypted
                 headers = with_content_length(headers, len(body))
             self._buffering = False
             await self._responder.respond(self._start.get("status", 200), headers, body)
             self._finish(headers, body)
+
+    async def _fail(self, error: BaseException) -> None:
+        """
+        Yanıt çözülemedi: tutulan (hiç gönderilmemiş) yanıt atılır ve maskeli 500 gönderilir. Bu,
+        uygulamanın `send` içinden yükselen hatayı yutup yutmamasına bağlı bırakılmaz.
+        """
+        self._buffering = False
+        self._failed = True
+        self._chunks = []
+        self.complete = True
+        self._capture.abandon()
+        body = masked_error_body(error)
+        self._audit.record(500)
+        await self._responder.respond_json(500, body)
 
     def _finish(self, headers: List[Any], body: Optional[bytes] = None) -> None:
         self.complete = True
@@ -324,8 +376,10 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
     Provides plug-and-play sanitization, validation, error masking, caching, and transparent field encryption.
 
     Options: `validation_schema` (JSON body), `query_schema` (query string, every method),
-    `max_body_bytes` (default 10 MiB; larger buffered bodies get 413), `crypto_secret`, `crypto_fields`,
-    `logging`, and the cache options `cache_enabled`, `cache_ttl` (seconds, default 60, at most one
+    `max_body_bytes` (default 10 MiB; larger buffered bodies get 413), `crypto_secret` (str of at
+    least 32 characters or 32 bytes), `crypto_fields`, `crypto_allow_plaintext`,
+    `crypto_allow_legacy_ciphertext`, `crypto_max_response_bytes`, `logging`, and the cache options `cache_enabled`, `cache_ttl`
+    (seconds, default 60, at most one
     year), `cache_limit` (entries, default 500), `max_entry_bytes` (default 1 MiB),
     `vary_by_credentials`, `credential_headers`, `key_generator` and `cache_store`.
 
@@ -641,11 +695,18 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
             state["status"] = status
             state["headers"] = list(response_headers)
             content_type = _wsgi_header(state["headers"], "content-type")
-            state["buffering"] = options.crypto_active and is_json_content_type(content_type)
+            state["buffering"] = buffers_response(options, content_type, _wsgi_header(state["headers"], "content-length"))
             capture.start(_strict_status_code(status), state["headers"], status if isinstance(status, str) else None)
             if state["buffering"]:
-                # `write()` ile yazılan veri de gövdenin parçasıdır; atılmaz, biriktirilir.
-                return state["written"].append
+                # `write()` ile yazılan veri de gövdenin parçasıdır; atılmaz, biriktirilir. Biriktirme
+                # bırakıldıysa (sınır aşıldı) doğrudan sunucuya yazılır.
+                def buffering_write(data: bytes):
+                    if state["buffering"]:
+                        state["written"].append(data)
+                    else:
+                        state["write"](data)
+
+                return buffering_write
             state["forwarded"] = True
             write = start_response(status, response_headers, exc_info)
 
@@ -667,11 +728,23 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
         """Uygulamanın yanıtını parça parça iletir (SSE ve sonsuz üreteçler tek blokta toplanmaz)."""
         options = self.options
         buffered: List[bytes] = []
+        buffered_size = 0
         sent_any = False
         try:
             for chunk in response_iterable:
                 if state["buffering"]:
                     buffered.append(chunk)
+                    buffered_size += len(chunk)
+                    if buffered_size + sum(map(len, state["written"])) > options.crypto_max_response_bytes:
+                        # Sınırı aşan (ya da bitmeyen) yanıt belleğe alınmaz: çözülmeden akmaya devam eder.
+                        oversized_response(options)
+                        state["buffering"] = False
+                        state["forwarded"] = True
+                        state["write"] = start_response(state["status"], state["headers"])
+                        capture.abandon()
+                        sent_any = True
+                        yield b"".join(state["written"]) + b"".join(buffered)
+                        buffered = []
                 else:
                     capture.add(chunk)
                     sent_any = sent_any or bool(chunk)

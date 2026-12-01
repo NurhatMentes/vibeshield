@@ -8,7 +8,9 @@ export { sanitizeStackTrace } from './core/errors/stack-sanitizer.js';
 export { validateJwtSecret } from './core/auth/jwt-validator.js';
 export { enforceJwtSecurity } from './core/auth/jwt-security.js';
 export { validateCorsConfig } from './core/network/cors-validator.js';
-export { enforceCorsPolicy } from './core/network/cors-security.js';
+export type { CorsConfig, CorsValidationResult, CorsValidationOptions } from './core/network/cors-validator.js';
+export { enforceCorsPolicy, resolveCorsHeaders, VibeShieldCorsError } from './core/network/cors-security.js';
+export type { CorsSecurityCheckResult, ResolveCorsOptions } from './core/network/cors-security.js';
 export { detectRcePatterns } from './core/scanners/rce-detector.js';
 export { validateUrl } from './core/network/ssrf-protector.js';
 export { enforceSafeUrl, resolveAndValidateUrl, VibeShieldSSRFError } from './core/network/ssrf-security.js';
@@ -57,3 +59,18 @@ export type {
 export { promptShieldMiddleware } from './adapters/http/prompt-shield-middleware.js';
 export type { PromptShieldMiddlewareOptions } from './adapters/http/prompt-shield-middleware.js';
 
+
+export {
+  encryptAES,
+  decryptAES,
+  generateHMAC,
+  verifyHMAC,
+  hashPassword,
+  hashPasswordAsync,
+  verifyPassword,
+  verifyPasswordAsync,
+  needsRehash,
+  processCryptoFields,
+  VibeShieldCryptoError,
+} from './core/crypto/crypto.js';
+export type { BytesInput, CryptoErrorCode, DecryptOptions, EncryptOptions, FieldCryptoOptions, HashPasswordOptions } from './core/crypto/crypto.js';

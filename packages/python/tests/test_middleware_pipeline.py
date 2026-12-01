@@ -251,7 +251,7 @@ def test_encryption_failure_is_a_masked_500_and_never_forwards_plaintext(make, m
     harness = make(crypto_secret="a-test-secret-key-of-32-bytes!!!", crypto_fields=["ssn"])
     status, data = post_json(harness, {"ssn": "123-45-6789"})
     assert status == 500
-    assert data["message"] == "Internal Server Error"
+    assert data["error"] == "Internal Server Error"
     assert "123-45-6789" not in json.dumps(data)
     assert harness.calls == 0
 
@@ -758,7 +758,7 @@ async def test_asgi_crypto_mode_error_sends_a_complete_500():
     await middleware(_scope("GET", headers=[]), scripted_receive([{"type": "http.request", "body": b""}]), send)
     assert [message["type"] for message in send.messages] == ["http.response.start", "http.response.body"]
     assert send.starts[0]["status"] == 500
-    assert json.loads(send.body)["message"] == "Internal Server Error"
+    assert json.loads(send.body)["error"] == "Internal Server Error"
 
 
 @pytest.mark.asyncio
@@ -804,7 +804,7 @@ def test_asgi_encrypts_requests_and_decrypts_responses_end_to_end():
 
     response = TestClient(app).post("/save", json={"ssn": "123-45-6789", "name": "Ada"})
     assert response.json() == {"ssn": "123-45-6789", "name": "Ada"}
-    assert stored["ssn"].startswith("gcm:")
+    assert stored["ssn"].startswith("vs2:")
     assert int(response.headers["content-length"]) == len(response.content)
 
 
@@ -900,7 +900,7 @@ def test_wsgi_error_after_start_response_replaces_headers_with_exc_info():
     body = b"".join(VibeShieldWSGIMiddleware(app)(create_environ("/x"), start_response))
     assert [status for status, _ in calls] == ["200 OK", "500 Internal Server Error"]
     assert calls[1][1] is not None and calls[1][1][0] is RuntimeError
-    assert b"secret detail" not in body and json.loads(body)["message"] == "Internal Server Error"
+    assert b"secret detail" not in body and json.loads(body)["error"] == "Internal Server Error"
 
 
 def test_wsgi_error_after_body_bytes_were_sent_cannot_change_the_status():

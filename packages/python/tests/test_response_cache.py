@@ -1102,7 +1102,7 @@ def test_cache_hits_go_through_the_performance_check(site, capsys):
     app.get("/slow")
     app.get("/slow")
     assert app.calls == 1
-    assert capsys.readouterr().out.count("Route: GET /slow") == 2
+    assert capsys.readouterr().out.count("[VIBESHIELD PERFORMANCE WARNING] GET /slow - ") == 2
 
 
 # ---------------------------------------------------------------------------

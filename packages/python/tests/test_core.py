@@ -54,10 +54,10 @@ async def test_fastapi_error_masking():
         res = await ac.get("/error")
         assert res.status_code == 500
         data = res.json()
-        assert data["success"] is False
-        assert data["message"] == "Internal Server Error"
+        assert set(data) == {"error", "message", "trackingId"}
+        assert data["error"] == "Internal Server Error"
         assert "Secret DB Key" not in data["message"]
-        assert "tracking_id" in data
+        assert data["message"] == f"An unexpected error occurred. Reference: {data['trackingId']}"
 
 
 @pytest.mark.asyncio
@@ -131,10 +131,10 @@ def test_flask_error_masking():
     res = client.get("/error")
     assert res.status_code == 500
     data = res.json
-    assert data["success"] is False
-    assert data["message"] == "Internal Server Error"
+    assert set(data) == {"error", "message", "trackingId"}
+    assert data["error"] == "Internal Server Error"
     assert "Secret Flask Session" not in data["message"]
-    assert "tracking_id" in data
+    assert data["message"] == f"An unexpected error occurred. Reference: {data['trackingId']}"
 
 
 def test_flask_caching():

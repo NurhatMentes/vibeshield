@@ -13,6 +13,7 @@ const EXPECTED_EXPORTS = [
   'VibeShieldCache',
   'VibeShieldCommandInjectionError',
   'VibeShieldCommandPolicyError',
+  'VibeShieldCorsError',
   'VibeShieldDeserializationError',
   'VibeShieldExecLimitError',
   'VibeShieldExecStartError',
@@ -55,6 +56,7 @@ const EXPECTED_EXPORTS = [
   'requireOwnership',
   'requirePermission',
   'requireRole',
+  'resolveCorsHeaders',
   'safeExec',
   'safeJsonParse',
   'sanitize',
@@ -77,6 +79,18 @@ const EXPECTED_EXPORTS = [
   'validateUrl',
   'vibeFetch',
   'vibeShield',
+  // crypto helpers (I-01 / R26)
+  'VibeShieldCryptoError',
+  'encryptAES',
+  'decryptAES',
+  'generateHMAC',
+  'verifyHMAC',
+  'hashPassword',
+  'hashPasswordAsync',
+  'verifyPassword',
+  'verifyPasswordAsync',
+  'needsRehash',
+  'processCryptoFields',
 ];
 
 describe('public API', () => {

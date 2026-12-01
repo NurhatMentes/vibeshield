@@ -15,7 +15,7 @@ from .core.errors.stack_sanitizer import sanitize_traceback
 from .core.auth.jwt_validator import validate_jwt_secret
 from .core.auth.jwt_security import enforce_jwt_security
 from .core.network.cors_validator import validate_cors_config
-from .core.network.cors_security import enforce_cors_policy
+from .core.network.cors_security import enforce_cors_policy, resolve_cors_headers, VibeShieldCorsError
 from .core.scanners.rce_detector import detect_rce_patterns
 from .core.network.ssrf_protector import validate_url
 from .core.network.ssrf_security import enforce_safe_url, resolve_and_validate_url, VibeShieldSSRFError
@@ -62,6 +62,19 @@ from .core.ai.prompt_shield import (
     PromptShield,
 )
 from .adapters.prompt_shield_middleware import prompt_shield as prompt_shield_middleware
+from .core.crypto.crypto import (
+    VibeShieldCryptoError,
+    decrypt_aes,
+    encrypt_aes,
+    generate_hmac,
+    hash_password,
+    hash_password_async,
+    needs_rehash,
+    process_crypto_fields,
+    verify_hmac,
+    verify_password,
+    verify_password_async,
+)
 
 __all__ = [
     "VibeShieldASGIMiddleware",
@@ -89,6 +102,8 @@ __all__ = [
     "enforce_jwt_security",
     "validate_cors_config",
     "enforce_cors_policy",
+    "resolve_cors_headers",
+    "VibeShieldCorsError",
     "detect_rce_patterns",
     "validate_url",
     "enforce_safe_url",
@@ -134,4 +149,15 @@ __all__ = [
     "append_canary",
     "PromptShield",
     "prompt_shield_middleware",
+    "VibeShieldCryptoError",
+    "encrypt_aes",
+    "decrypt_aes",
+    "generate_hmac",
+    "verify_hmac",
+    "hash_password",
+    "hash_password_async",
+    "verify_password",
+    "verify_password_async",
+    "needs_rehash",
+    "process_crypto_fields",
 ]
