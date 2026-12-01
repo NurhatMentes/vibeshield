@@ -74,6 +74,18 @@ EXPECTED_PUBLIC_NAMES = [
     "resolve_and_validate_url",
     "validate_url",
     "vibe_fetch",
+    # crypto helpers (I-01 / R26)
+    "VibeShieldCryptoError",
+    "encrypt_aes",
+    "decrypt_aes",
+    "generate_hmac",
+    "verify_hmac",
+    "hash_password",
+    "hash_password_async",
+    "verify_password",
+    "verify_password_async",
+    "needs_rehash",
+    "process_crypto_fields",
 ]
 
 
@@ -96,3 +108,18 @@ def test_crypto_helpers_are_importable_from_their_domain_package():
         verify_hmac,
         verify_password,
     )
+
+
+def test_crypto_helpers_are_exported_from_the_package_root():
+    """I-01 / R26: the documented helpers are reachable as `from vibeshield import ...`."""
+    from vibeshield.core.crypto import crypto
+
+    for name in (
+        "VibeShieldCryptoError", "encrypt_aes", "decrypt_aes", "generate_hmac", "verify_hmac", "hash_password",
+        "hash_password_async", "verify_password", "verify_password_async", "needs_rehash", "process_crypto_fields",
+    ):
+        assert getattr(vibeshield, name) is getattr(crypto, name)
+
+    secret = "0123456789abcdef0123456789abcdef"
+    assert vibeshield.decrypt_aes(vibeshield.encrypt_aes("123", secret, context="ssn"), secret, context="ssn") == "123"
+    assert vibeshield.verify_hmac("data", vibeshield.generate_hmac("data", secret), secret) is True

@@ -78,6 +78,18 @@ const EXPECTED_EXPORTS = [
   'validateUrl',
   'vibeFetch',
   'vibeShield',
+  // crypto helpers (I-01 / R26)
+  'VibeShieldCryptoError',
+  'encryptAES',
+  'decryptAES',
+  'generateHMAC',
+  'verifyHMAC',
+  'hashPassword',
+  'hashPasswordAsync',
+  'verifyPassword',
+  'verifyPasswordAsync',
+  'needsRehash',
+  'processCryptoFields',
 ];
 
 describe('public API', () => {
