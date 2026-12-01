@@ -51,3 +51,11 @@ def test_both_languages_are_covered_and_the_key_features_are_mentioned():
         "encryptAES", "resolveCorsHeaders", "validateRequest",
     ):
         assert needle in text, needle
+
+
+def test_root_contributor_guides_stay_identical():
+    # CLAUDE.md (Claude Code) and AGENTS.md (Codex and other agents) are the same contributor guide for this
+    # repository; an edit to one must reach the other.
+    claude = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    assert agents == claude, "AGENTS.md differs from CLAUDE.md: copy CLAUDE.md to AGENTS.md"
