@@ -37,7 +37,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
+      - name: Typecheck (src, tests, examples, scripts)
         run: npm run typecheck
 
       - name: Architecture lint
@@ -49,8 +49,8 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Check package contents
-        run: npm pack --dry-run
+      - name: Run the examples and the showcase
+        run: npm run examples
 
   test-python:
     name: Python ${{ matrix.python-version }}
@@ -80,5 +80,93 @@ jobs:
       - name: Architecture lint
         run: lint-imports
 
+      - name: Lint (ruff)
+        run: ruff check .
+
       - name: Run tests
         run: python -m pytest
+      # every example and the showcase run as tests (tests/test_examples.py)
+
+  generated-files:
+    name: Generated files are up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: AI rule templates
+        run: python ai-rules/generate.py --check
+      # docs/api-*.md and the README samples are checked by the test suites of both packages.
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: packages/typescript/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: packages/python/pyproject.toml
+      - name: TypeScript coverage
+        working-directory: packages/typescript
+        run: |
+          npm ci
+          npm run test:coverage
+      - name: Python coverage
+        working-directory: packages/python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          # Süre ölçen testler izleyici altında anlamsızdır; test işlerinde zaten koşuyorlar.
+          python -m pytest -m "not timing" --cov --cov-report=term-missing:skip-covered --cov-report=xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            packages/typescript/coverage/lcov.info
+            packages/python/coverage.xml
+
+  package:
+    name: Package contents (no publishing)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: packages/typescript/package-lock.json
+      - name: npm tarball
+        working-directory: packages/typescript
+        run: |
+          npm ci
+          mkdir -p "$RUNNER_TEMP/npm-pack"
+          npm pack --pack-destination "$RUNNER_TEMP/npm-pack"
+          tarball=$(ls "$RUNNER_TEMP"/npm-pack/*.tgz)
+          tar -tzf "$tarball" > "$RUNNER_TEMP/npm-files.txt"
+          for needed in package/LICENSE package/README.md package/package.json package/dist/index.js package/dist/index.d.ts; do
+            grep -qx "$needed" "$RUNNER_TEMP/npm-files.txt" || { echo "missing from the tarball: $needed"; exit 1; }
+          done
+          if grep -E '^package/(src|tests|examples|scripts)/' "$RUNNER_TEMP/npm-files.txt"; then
+            echo "the tarball contains files that do not belong in it"; exit 1
+          fi
+          echo "npm tarball ok: $(wc -l < "$RUNNER_TEMP/npm-files.txt") files"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python wheel and sdist
+        working-directory: packages/python
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+          python scripts/check_dist.py dist

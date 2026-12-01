@@ -25,7 +25,7 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Mapping as MappingABC
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple, Union
 
 from ..ai.budget import extract_token_usage, tracker_for_options, validate_budget_options
 from .ssrf_protector import SsrfPolicy, UrlAnalysis, analyze_url, blocked_verdict, ssrf_policy_from_mapping

@@ -1,5 +1,4 @@
 import re
-import pytest
 from vibeshield.core.errors.errors import handle_exception, generate_tracking_id
 from vibeshield.core.errors.stack_sanitizer import sanitize_traceback
 

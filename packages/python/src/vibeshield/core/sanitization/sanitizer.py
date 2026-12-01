@@ -325,3 +325,224 @@ def sanitize_query_pairs(pairs: List[Any], options: Optional[Dict[str, Any]] = N
         for key, value in pairs
         if not is_unsafe_query_key(key, options)
     ]
+
+
+# --- sanitize_url ---------------------------------------------------------------------------------
+# TypeScript sürümü tarayıcının `URL` / `URLSearchParams` sınıflarını kullanır; Python'da karşılığı yoktur.
+# Aşağıdaki kod, http(s) URL'leri için WHATWG algoritmasının gereken kısmını uygular ve
+# `test-vectors/sanitize-url.json` ile TypeScript sürümüne karşı sabitlenmiştir.
+
+_BLOCKED_URL = "about:blank"
+_HAS_SCHEME = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:")
+_CONTROL_OR_BACKSLASH = re.compile(r"[\x00-\x1f\x7f\\]")
+# JavaScript'in String.prototype.trim() kümesi (Python'un strip() kümesinden farklıdır).
+_JS_WHITESPACE = "\t\n\x0b\x0c\r \xa0                　﻿"
+_DEFAULT_PORTS = {"http": "80", "https": "443"}
+_FORBIDDEN_HOST = re.compile(r"[\x00-\x20#/:<>?@\[\\\]^|%\x7f]")
+_PATH_ENCODE = frozenset(' "#<>?`{}')
+_USERINFO_ENCODE = _PATH_ENCODE | frozenset("/:;=@[\\]^|")
+_FORM_SAFE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789*-._")
+_URI_COMPONENT_SAFE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
+_HEX_ESCAPE = re.compile(rb"%([0-9A-Fa-f]{2})")
+_STRICT_ESCAPES_OK = re.compile(r"%(?![0-9A-Fa-f]{2})")
+
+
+def _percent_encode(text: str, encode_set: frozenset) -> str:
+    out = []
+    for char in text:
+        if ord(char) <= 0x1F or ord(char) >= 0x7F or char in encode_set:
+            out.extend("%%%02X" % byte for byte in char.encode("utf-8", "replace"))
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+def _form_decode(text: str) -> str:
+    """application/x-www-form-urlencoded: `+` is a space, a malformed escape stays as it is, bad UTF-8 is replaced."""
+    raw = text.replace("+", " ").encode("utf-8", "replace")
+    decoded = _HEX_ESCAPE.sub(lambda match: bytes([int(match.group(1), 16)]), raw)
+    return decoded.decode("utf-8", "replace")
+
+
+def _form_encode(text: str) -> str:
+    out = []
+    for byte in text.encode("utf-8", "replace"):
+        char = chr(byte)
+        if byte < 0x80 and char in _FORM_SAFE:
+            out.append(char)
+        elif char == " ":
+            out.append("+")
+        else:
+            out.append("%%%02X" % byte)
+    return "".join(out)
+
+
+def _parse_query_pairs(query: str) -> List[Any]:
+    if query.startswith("?"):
+        query = query[1:]
+    pairs = []
+    for part in query.split("&"):
+        if part == "":
+            continue
+        key, _, value = part.partition("=")
+        pairs.append((_form_decode(key), _form_decode(value)))
+    return pairs
+
+
+def _sanitize_query_string(query: str, options: Optional[Dict[str, Any]]) -> str:
+    if not query:
+        return query
+    original = _parse_query_pairs(query)
+    sanitized = [
+        (key, sanitize_string(value, options)) for key, value in original if not is_unsafe_query_key(key, options)
+    ]
+    if sanitized == original:
+        return query
+    return "&".join(f"{_form_encode(key)}={_form_encode(value)}" for key, value in sanitized)
+
+
+def _decode_uri_component(text: str) -> Optional[str]:
+    """JavaScript's decodeURIComponent: None where it would throw (bad escape or bad UTF-8)."""
+    if _STRICT_ESCAPES_OK.search(text):
+        return None
+    try:
+        return _HEX_ESCAPE.sub(lambda match: bytes([int(match.group(1), 16)]), text.encode("utf-8", "replace")).decode("utf-8", "strict")
+    except UnicodeDecodeError:
+        return None
+
+
+def _encode_uri_component(text: str) -> str:
+    return "".join(
+        char if char in _URI_COMPONENT_SAFE else "".join("%%%02X" % byte for byte in char.encode("utf-8", "replace"))
+        for char in text
+    )
+
+
+def _sanitize_fragment(fragment: str, options: Optional[Dict[str, Any]]) -> str:
+    if not fragment:
+        return fragment
+    decoded = _decode_uri_component(fragment)
+    if decoded is None:
+        decoded = fragment
+    clean = sanitize_string(decoded, options)
+    return fragment if clean == decoded else _encode_uri_component(clean)
+
+
+def _join_url(base: str, query: str, fragment: str) -> str:
+    return f"{base}{'?' + query if query else ''}{'#' + fragment if fragment else ''}"
+
+
+def _canonical_host(host: str) -> Optional[str]:
+    """Host of an http(s) URL as the WHATWG parser prints it; None when the parser would fail."""
+    if host == "":
+        return None
+    if host.startswith("["):
+        from ..network.ip_classifier import format_ipv6, parse_ipv6
+
+        groups = parse_ipv6(host[1:-1]) if host.endswith("]") else None
+        return None if groups is None else f"[{format_ipv6(groups)}]"
+    if not host.isascii() or "%" in host:
+        # Unicode ve yüzde kodlu adlar: SSRF korumasının (daha sıkı) ad kuralları kullanılır.
+        from ..network.ssrf_protector import canonicalize_host
+
+        canonical = canonicalize_host(host)
+        if canonical is None:
+            return None
+        return f"[{canonical.hostname}]" if canonical.kind == "ipv6" else canonical.hostname
+    lowered = host.lower()
+    if _FORBIDDEN_HOST.search(lowered):
+        return None
+    from ..network.ip_classifier import ends_in_ipv4_number, format_ipv4, parse_ipv4_value
+
+    if ends_in_ipv4_number(lowered):
+        value = parse_ipv4_value(lowered)
+        return None if value is None else format_ipv4(value)
+    return lowered
+
+
+def _normalize_path(path: str) -> str:
+    segments = (path[1:] if path.startswith("/") else path).split("/")
+    out: List[str] = []
+    for index, segment in enumerate(segments):
+        last = index == len(segments) - 1
+        lowered = segment.lower()
+        if lowered in ("..", ".%2e", "%2e.", "%2e%2e"):
+            if out:
+                out.pop()
+            if last:
+                out.append("")
+        elif lowered in (".", "%2e"):
+            if last:
+                out.append("")
+        else:
+            out.append(_percent_encode(segment, _PATH_ENCODE))
+    return "/" + "/".join(out)
+
+
+def _normalize_http_base(url_str: str) -> Optional[str]:
+    """`scheme://userinfo@host:port/path` of an http(s) URL without query and fragment, or None."""
+    text = re.sub(r"[\t\n\r]", "", url_str.strip("".join(chr(code) for code in range(0x21))))
+    scheme, _, rest = text.partition(":")
+    scheme = scheme.lower()
+    if scheme not in _DEFAULT_PORTS:
+        return None
+    rest = rest.split("#", 1)[0].split("?", 1)[0].replace("\\", "/")
+    rest = rest.lstrip("/")
+    authority, slash, path = rest.partition("/")
+    path = slash + path
+    userinfo, at, hostport = authority.rpartition("@")
+    credentials = ""
+    if at:
+        username, colon, password = userinfo.partition(":")
+        credentials = _percent_encode(username, _USERINFO_ENCODE)
+        if colon and password != "":
+            credentials += ":" + _percent_encode(password, _USERINFO_ENCODE)
+        if credentials:
+            credentials += "@"
+    if hostport.startswith("["):
+        close = hostport.find("]")
+        if close == -1:
+            return None
+        host, port_text = hostport[: close + 1], hostport[close + 1:]
+        if port_text and not port_text.startswith(":"):
+            return None
+        port_text = port_text[1:]
+    else:
+        host, _, port_text = hostport.partition(":")
+    canonical = _canonical_host(host)
+    if canonical is None:
+        return None
+    port = ""
+    if port_text:
+        if not port_text.isascii() or not port_text.isdigit() or int(port_text) > 65535:
+            return None
+        port = str(int(port_text))
+        if port == _DEFAULT_PORTS[scheme]:
+            port = ""
+    return f"{scheme}://{credentials}{canonical}{':' + port if port else ''}{_normalize_path(path)}"
+
+
+def sanitize_url(url_str: Any, options: Optional[Dict[str, Any]] = None) -> str:
+    """
+    URL'nin sorgu parametrelerini ve parçasını (#...) temizler; yol olduğu gibi kalır.
+    Göreli URL'ler göreli kalır. Şu girdiler için `about:blank` döner (fail-closed):
+    http/https dışındaki şemalar, ayrıştırılamayan URL'ler, başka bir sunucuya çözülebilecek
+    göreli biçimler (`//evil.com`, ters eğik çizgi) ve kontrol karakteri içeren yollar.
+    Mutlak URL'lerin şeması, sunucusu, bağlantı noktası ve yolu TypeScript'teki `URL` sınıfının
+    yaptığı gibi normalleştirilir.
+    """
+    if not isinstance(url_str, str):
+        return _BLOCKED_URL
+
+    before_hash, hash_mark, fragment = url_str.partition("#")
+    base, question, query = before_hash.partition("?")
+
+    if _HAS_SCHEME.match(base.strip(_JS_WHITESPACE)):
+        normalized = _normalize_http_base(url_str)
+        if normalized is None:
+            return _BLOCKED_URL
+        return _join_url(normalized, _sanitize_query_string(query, options), _sanitize_fragment(fragment, options))
+
+    if base.startswith("//") or _CONTROL_OR_BACKSLASH.search(base):
+        return _BLOCKED_URL
+    return _join_url(base, _sanitize_query_string(query, options), _sanitize_fragment(fragment, options))

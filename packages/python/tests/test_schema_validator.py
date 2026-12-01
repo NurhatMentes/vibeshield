@@ -1,8 +1,6 @@
 import re
-import math
-import pytest
 
-from vibeshield.core.validation.schema_validator import validate_schema, is_valid_date
+from vibeshield.core.validation.schema_validator import validate_schema
 
 
 # ==========================================

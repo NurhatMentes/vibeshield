@@ -9,7 +9,7 @@
  * @module cors-origin
  */
 
-import { formatIpv6, parseCanonicalIpv4, parseIpv6 } from './ip-literal.js';
+import { formatIpv6, parseCanonicalIpv4, parseIpv6 } from './ip-classifier.js';
 
 export type OriginRejection =
   | 'whitespace'

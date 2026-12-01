@@ -11,8 +11,7 @@
  * VIBESHIELD_ENV is development, dev, test or local.
  */
 
-import { validateCorsConfig } from '../src/core/network/cors-validator.js';
-import { enforceCorsPolicy, resolveCorsHeaders, VibeShieldCorsError } from '../src/core/network/cors-security.js';
+import { validateCorsConfig, enforceCorsPolicy, resolveCorsHeaders, VibeShieldCorsError } from '../src/index.js';
 
 const production = { production: true };
 
