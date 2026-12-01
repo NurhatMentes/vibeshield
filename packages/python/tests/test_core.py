@@ -1,5 +1,4 @@
 import pytest
-import json
 import httpx
 from fastapi import FastAPI, Request
 from flask import Flask, request as flask_request, jsonify
