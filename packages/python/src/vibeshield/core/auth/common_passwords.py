@@ -1,8 +1,9 @@
 """
 Embedded list of widely used passwords and the base words they are built from.
-Entries are lower-case ASCII letters and digits, at least 3 characters long.
-The list is identical in the TypeScript and Python packages (the test-vector file
-pins its SHA-256); edit both files together.
+Entries are lower-case ASCII letters and digits (diacritics folded), at least 3 characters long.
+
+This file is the source of truth. After editing it run scripts/generate_auth_data.py, which
+regenerates the TypeScript mirror; test-vectors/password.json pins the SHA-256 of the list.
 """
 
 _WORDS = """
@@ -38,7 +39,46 @@ music guitar rock metal player gamer game games play minecraft fortnite roblox n
 mypass mypassword newpass newpassword new old secret1 passw0rd p455w0rd pa55word qwerty12345 hello123 welcome1
 admin123 root123 test123 abc12345 iloveyou1 monkey1 dragon1 master1 shadow1 sunshine1 princess1 football1
 baseball1 superman1 batman1 letmein1 trustno hunter2 correcthorsebatterystaple sifre parola galatasaray
-fenerbahce besiktas trabzonspor istanbul ankara izmir turkiye mustafa mehmet ahmet fatma ayse
+fenerbahce besiktas trabzonspor istanbul ankara izmir turkiye mustafa mehmet ahmet fatma ayse huseyin hasan
+ibrahim ismail osman yusuf murat omer ramazan halil suleyman abdullah mahmut recep salih fatih kadir emre
+hakan adem kemal yasar bekir musa metin serkan burak gokhan orhan ayhan cengiz kerem emir yigit eymen miran
+berat furkan enes arda kaan onur baris volkan tolga ugur umut deniz ali can cem efe emine hatice zeynep elif
+meryem serife sultan hanife zehra merve ozlem esra busra kubra yasemin hulya dilek sevgi songul ayten leyla
+aysel sibel derya ebru tugba seda pinar asli irem ecrin defne nehir azra hiranur gul adana adiyaman
+afyonkarahisar afyon agri amasya antalya artvin aydin balikesir bilecik bingol bitlis bolu burdur bursa
+canakkale cankiri corum denizli diyarbakir edirne elazig erzincan erzurum eskisehir gaziantep giresun
+gumushane hakkari hatay isparta mersin kars kastamonu kayseri kirklareli kirsehir kocaeli konya kutahya
+malatya manisa kahramanmaras maras mardin mugla mus nevsehir nigde ordu rize sakarya samsun siirt sinop sivas
+tekirdag tokat trabzon tunceli sanliurfa urfa usak van yozgat zonguldak aksaray bayburt karaman kirikkale
+sirnak bartin ardahan igdir yalova karabuk kilis osmaniye duzce bursaspor ankaragucu goztepe basaksehir
+konyaspor sivasspor kayserispor antalyaspor cimbom kartal karakartal kanarya aslan aslanim bordomavi fener
+sifrem sifreyok sifremyok benimsifrem gizlisifre gizli merhaba askim askimsin canim canimsin bebegim seviyorum
+seniseviyorum birtanem hayatim kardesim cumhuriyet ataturk turkey bismillah allah muhammed gunaydin nabersin
+naber selam tamam evet hayir anne baba kizim oglum guzel tatli melek prenses kral kralice wachtwoord
+motdepasse contrasena passwort kennwort losenord salasana bonjour teamo tequiero jetaime ichliebedich hola
+amor geheim smith brandon samantha elizabeth christopher stephanie katherine alexandra sebastian maximilian
+dominic johnson williams brown jones miller davis garcia rodriguez wilson martinez anderson taylor moore
+jackson harris thompson robinson clark lewis walker young allen king wright scott hill adams nelson baker
+campbell mitchell roberts carter phillips evans turner parker collins edwards stewart morris murphy cook
+rogers morgan peterson cooper reed kelly howard kevin brian steven edward ronald timothy jason jeffrey ryan
+jacob gary nicholas eric jonathan stephen larry justin frank benjamin gregory samuel raymond patrick jack
+dennis jerry tyler aaron jose henry adam douglas nathan peter zachary kyle walter harold jeremy ethan carl
+keith roger gerald christian terry sean arthur austin noah lawrence jesse joe bryan billy albert dylan bruce
+willie gabriel alan juan logan wayne ralph roy eugene randy vincent russell louis philip bobby johnny bradley
+mary patricia linda barbara susan margaret dorothy sarah karen nancy lisa betty helen sandra donna carol ruth
+sharon laura kimberly deborah cynthia angela melissa brenda amy anna rebecca virginia kathleen pamela martha
+debra carolyn christine marie janet catherine frances ann joyce diane alice julie heather teresa doris gloria
+evelyn jean cheryl mildred joan judith rose janice judy christina kathy theresa beverly denise tammy irene
+jane lori rachel marilyn andrea kathryn louise sara jacqueline wanda bonnie julia ruby lois tina phyllis norma
+paula diana annie lillian emily robin emma olivia sophia isabella mia charlotte amelia harper ella grace chloe
+victoria lily natalie zoe luna christmas halloween easter birthday holiday vacation newyear thanksgiving
+valentine newyork london paris berlin tokyo california florida chicago america germany england australia
+canada texas boston dallas houston miami vegas brooklyn europe france spain italy russia china japan india
+brazil mexico bulldogs wildcats panthers warriors raiders packers broncos dolphins dodgers celtics patriots
+manunited united giants jets bears lions tigers redsox knicks bulls helloworld world companyname ourcompany
+acme acmecorp corp topsecret correcthorse correct horse battery staple example sample foobar lorem ipsum
+qwerasdf asd456 zxc789 qwe456 xsw2 cde3 qwe123asd
 """
 
-COMMON_PASSWORDS: frozenset[str] = frozenset(_WORDS.split())
+COMMON_PASSWORD_WORDS = tuple(_WORDS.split())
+COMMON_PASSWORDS: frozenset[str] = frozenset(COMMON_PASSWORD_WORDS)

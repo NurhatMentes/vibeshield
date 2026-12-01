@@ -1,4 +1,5 @@
 import {
+  isSupportedContextValue,
   validatePassword,
   resolvePasswordPolicy,
   PasswordContext,
@@ -22,6 +23,7 @@ const DEFAULT_FIELD = 'password';
 const DEFAULT_CONTEXT_FIELDS: ReadonlyArray<string> = ['username', 'email', 'name'];
 const REJECTION_MESSAGE = 'Password does not meet security requirements';
 const UNREADABLE_BODY_MESSAGE = 'Request body must be a JSON object or a URL-encoded form';
+const UNSUPPORTED_FIELD_MESSAGE = 'Request fields used for the password check must be strings';
 
 interface ResolvedMiddlewareOptions {
   policy: PasswordPolicyOptions;
@@ -59,10 +61,15 @@ function ownValue(body: Record<string, unknown>, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(body, key) ? body[key] : undefined;
 }
 
-function evaluateBody(body: Record<string, unknown>, options: ResolvedMiddlewareOptions): PasswordValidationResult {
+/** The policy verdict, or `undefined` when a context field has a type the check cannot use. */
+function evaluateBody(body: Record<string, unknown>, options: ResolvedMiddlewareOptions): PasswordValidationResult | undefined {
   const context: PasswordContext = {};
   for (const name of options.contextFields) {
-    if (name !== options.field) context[name] = ownValue(body, name);
+    if (name === options.field) continue;
+    const value = ownValue(body, name);
+    // Dizi ya da nesne gönderip bağlam denetimini sessizce kapatmak mümkün olmamalı.
+    if (!isSupportedContextValue(value)) return undefined;
+    context[name] = value;
   }
   return validatePassword(ownValue(body, options.field), context, options.policy);
 }
@@ -73,6 +80,18 @@ function rejectionBody(result: PasswordValidationResult): Record<string, unknown
 
 function unreadableBody(): Record<string, unknown> {
   return { error: 'Bad Request', message: UNREADABLE_BODY_MESSAGE };
+}
+
+function unsupportedField(): Record<string, unknown> {
+  return { error: 'Bad Request', message: UNSUPPORTED_FIELD_MESSAGE };
+}
+
+/** The rejection to send, or `undefined` when the request may proceed. */
+function rejectionFor(body: Record<string, unknown> | undefined, options: ResolvedMiddlewareOptions): Record<string, unknown> | undefined {
+  if (body === undefined) return unreadableBody();
+  const result = evaluateBody(body, options);
+  if (result === undefined) return unsupportedField();
+  return result.valid ? undefined : rejectionBody(result);
 }
 
 function jsonResponse(payload: Record<string, unknown>): Response {
@@ -93,6 +112,35 @@ function formToObject(text: string): Record<string, unknown> {
   return out;
 }
 
+/** First character that is not JSON whitespace, or `undefined`. */
+function firstSignificantCharacter(text: string): string | undefined {
+  for (const ch of text) {
+    if (ch !== ' ' && ch !== '\t' && ch !== '\n' && ch !== '\r') return ch;
+  }
+  return undefined;
+}
+
+/**
+ * Parses a raw body the way the declared content type says, and refuses bodies that another
+ * parser would read differently: a form-typed body that is really JSON must not be validated
+ * as a form while the handler reads it with `req.json()`.
+ */
+export function parseRequestBody(rawText: string, contentType: string): Record<string, unknown> | undefined {
+  // UTF-8 BOM: JSON ayrıştırıcıları onu farklı ele alır; karar vermeden önce atılır.
+  const text = rawText.charCodeAt(0) === 0xfeff ? rawText.slice(1) : rawText;
+  if (contentType === 'application/x-www-form-urlencoded') {
+    const first = firstSignificantCharacter(text);
+    if (first === '{' || first === '[') return undefined;
+    return formToObject(text);
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isPlainObject(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Reads a JSON or URL-encoded body from a clone, so the handler can still read the original. */
 async function readWebBody(request: any): Promise<Record<string, unknown> | undefined> {
   if (!request || typeof request.clone !== 'function') return undefined;
@@ -102,13 +150,7 @@ async function readWebBody(request: any): Promise<Record<string, unknown> | unde
   } catch {
     return undefined;
   }
-  if (mediaType(request) === 'application/x-www-form-urlencoded') return formToObject(text);
-  try {
-    const parsed: unknown = JSON.parse(text);
-    return isPlainObject(parsed) ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
+  return parseRequestBody(text, mediaType(request));
 }
 
 /**
@@ -130,24 +172,20 @@ export function validatePasswordMiddleware(options?: PasswordMiddlewareOptions) 
     if (typeof req === 'function') {
       const handler = req;
       return async (webReq: any, ...args: any[]) => {
-        const body = await readWebBody(webReq);
-        if (body === undefined) return jsonResponse(unreadableBody());
-        const result = evaluateBody(body, resolved);
-        if (!result.valid) return jsonResponse(rejectionBody(result));
+        const rejection = rejectionFor(await readWebBody(webReq), resolved);
+        if (rejection) return jsonResponse(rejection);
         return handler(webReq, ...args);
       };
     }
 
     // Express middleware
     const body: unknown = req?.body;
-    const payload = !isPlainObject(body) ? unreadableBody() : undefined;
-    const result = isPlainObject(body) ? evaluateBody(body, resolved) : undefined;
-    if (payload === undefined && result?.valid) {
+    const rejection = rejectionFor(isPlainObject(body) ? body : undefined, resolved);
+    if (rejection === undefined) {
       if (typeof next === 'function') next();
       return undefined;
     }
 
-    const rejection = payload ?? rejectionBody(result as PasswordValidationResult);
     if (res && typeof res.status === 'function') {
       const sent = res.status(400);
       if (sent && typeof sent.json === 'function') return sent.json(rejection);

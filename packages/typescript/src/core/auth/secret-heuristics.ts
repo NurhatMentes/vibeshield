@@ -21,10 +21,14 @@ interface SequenceDefinition {
 /** Each character appears at most once per sequence, so a position lookup is unambiguous. */
 const SEQUENCE_SOURCES: ReadonlyArray<readonly [SequenceKind, string]> = [
   ['alphabet', 'abcdefghijklmnopqrstuvwxyz'],
+  ['alphabet', 'abcçdefgğhıijklmnoöprsştuüvyz'],
   ['digits', '0123456789'],
   ['keyboard', 'qwertyuiop'],
   ['keyboard', 'asdfghjkl'],
   ['keyboard', 'zxcvbnm'],
+  ['keyboard', 'qwertyuıopğü'],
+  ['keyboard', 'asdfghjklşi'],
+  ['keyboard', 'zxcvbnmöç'],
   ['keyboard', '1234567890'],
   ['keyboard', '1q2w3e4r5t6y7u8i9o0p'],
   ['keyboard', '1qaz2wsx3edc4rfv5tgb6yhn7ujm8ik9ol0p'],
@@ -33,6 +37,7 @@ const SEQUENCE_SOURCES: ReadonlyArray<readonly [SequenceKind, string]> = [
 
 const SEQUENCES: ReadonlyArray<SequenceDefinition> = SEQUENCE_SOURCES.map(([kind, text]) => {
   const index = new Map<number, number>();
+  // Tablolar BMP içindedir; her karakter tek UTF-16 birimidir.
   for (let i = 0; i < text.length; i++) index.set(text.charCodeAt(i), i);
   return { kind, index };
 });
@@ -93,7 +98,8 @@ export function shannonEntropyPerSymbol(codePoints: ReadonlyArray<number>): numb
     const p = count / total;
     entropy -= p * Math.log2(p);
   }
-  return Number(entropy.toFixed(4));
+  // Yarım değerler iki dilde aynı yöne yuvarlansın diye toFixed/round yerine açık formül.
+  return Math.floor(entropy * 10000 + 0.5) / 10000;
 }
 
 export interface SymbolStatistics {
@@ -193,40 +199,260 @@ export function coveredPositions(runs: ReadonlyArray<SymbolRun>, total: number):
   return count;
 }
 
+// ── Leetspeak and word coverage ────────────────────────────────────────
+
+const LEET_COMMON: ReadonlyArray<readonly [string, string]> = [
+  ['@', 'a'], ['0', 'o'], ['3', 'e'], ['4', 'a'], ['5', 's'], ['7', 't'], ['$', 's'], ['!', 'i'],
+];
+/** "1" is written for both "i" and "l"; each reading is tried on its own. */
+export const LEET_MAPS: ReadonlyArray<ReadonlyMap<string, string>> = [
+  new Map([...LEET_COMMON, ['1', 'i']]),
+  new Map([...LEET_COMMON, ['1', 'l']]),
+];
+
+export function foldLeet(chars: ReadonlyArray<string>, map: ReadonlyMap<string, string>): string[] {
+  return chars.map((ch) => map.get(ch) ?? ch);
+}
+
 export interface WordLookup {
   words: ReadonlySet<string>;
   /** Distinct word lengths, ascending. */
   lengths: ReadonlyArray<number>;
+  /** The first three characters of every word: a cheap test before any lookup. */
+  prefixes: ReadonlySet<string>;
 }
 
+const WORD_PREFIX_LENGTH = 3;
+
+/** Words must be at least three characters long. */
 export function buildWordLookup(words: Iterable<string>): WordLookup {
   const set = new Set(words);
   const lengths = new Set<number>();
-  for (const word of set) lengths.add(toCodePoints(word).length);
-  return { words: set, lengths: [...lengths].sort((a, b) => a - b) };
+  const prefixes = new Set<string>();
+  for (const word of set) {
+    lengths.add(word.length);
+    prefixes.add(word.substring(0, WORD_PREFIX_LENGTH));
+  }
+  return { words: set, lengths: [...lengths].sort((a, b) => a - b), prefixes };
+}
+
+const COVER_WEIGHT = 1024;
+
+function countAsciiLetters(word: string): number {
+  let count = 0;
+  for (let i = 0; i < word.length; i++) {
+    const code = word.charCodeAt(i);
+    if (code >= 0x61 && code <= 0x7a) count++;
+  }
+  return count;
+}
+
+export interface WordCover {
+  /** One flag per input character: part of a matched word. */
+  covered: boolean[];
+  /** The matched words, in order of appearance (in their list spelling). */
+  words: string[];
+}
+
+export interface WordCoverOptions {
+  /** Words matched as written. */
+  plain: WordLookup;
+  /** Words also matched in leetspeak. */
+  leet?: WordLookup;
+  /** Extra condition on the original spelling of a leetspeak match. */
+  leetAllowed?: (original: string) => boolean;
 }
 
 /**
- * Largest number of positions that non-overlapping words of the lookup can cover.
- * `chars` holds one character per element. Linear in the input for a fixed word list.
+ * Chooses non-overlapping words that cover as many characters as possible; among equal
+ * covers the one with more letters wins (`sysadmin` + `1234` rather than `sys` + `admin123`).
+ * `chars` holds one BMP or astral character per element. Linear in the input for fixed word lists.
  */
-export function wordCoverage(chars: ReadonlyArray<string>, lookup: WordLookup): number {
+export function coverWithWords(chars: ReadonlyArray<string>, options: WordCoverOptions): WordCover {
   const n = chars.length;
-  const text = chars.join('');
-  // BMP dışı karakter yoksa dizin = kod noktası konumu; ucuz substring yolu kullanılır.
-  const piece =
-    text.length === n
-      ? (start: number, length: number) => text.substring(start, start + length)
-      : (start: number, length: number) => chars.slice(start, start + length).join('');
+  const original = chars.map((ch) => (ch.length === 1 ? ch : '\uffff')).join('');
+  const variants = options.leet
+    ? LEET_MAPS.map((map) => foldLeet(chars, map).map((ch) => (ch.length === 1 ? ch : '\uffff')).join(''))
+    : [];
+  const lengths = options.leet
+    ? [...new Set([...options.plain.lengths, ...options.leet.lengths])].sort((a, b) => a - b)
+    : options.plain.lengths;
   const best = new Array<number>(n + 1).fill(0);
+  const taken = new Array<string | undefined>(n + 1).fill(undefined);
+  const from = new Array<number>(n + 1).fill(0);
   for (let i = 0; i < n; i++) {
-    if (best[i] > best[i + 1]) best[i + 1] = best[i];
-    for (const length of lookup.lengths) {
-      if (i + length > n) break;
-      if (best[i] + length > best[i + length] && lookup.words.has(piece(i, length))) {
-        best[i + length] = best[i] + length;
+    // Atlama yalnızca kesin olarak daha iyiyse yazılır; eşitlikte kelime tercih edilir.
+    if (best[i] > best[i + 1]) {
+      best[i + 1] = best[i];
+      taken[i + 1] = undefined;
+      from[i + 1] = i;
+    }
+    const prefixEnd = i + WORD_PREFIX_LENGTH;
+    if (prefixEnd > n) continue;
+    const plainPossible = options.plain.prefixes.has(original.substring(i, prefixEnd));
+    const leetVariants = options.leet
+      ? variants.filter((variant) => (options.leet as WordLookup).prefixes.has(variant.substring(i, prefixEnd)))
+      : [];
+    if (!plainPossible && leetVariants.length === 0) continue;
+    for (const length of lengths) {
+      const end = i + length;
+      if (end > n) break;
+      const piece = original.substring(i, end);
+      let word: string | undefined;
+      if (plainPossible && options.plain.words.has(piece)) {
+        word = piece;
+      } else if (options.leet) {
+        for (const variant of leetVariants) {
+          const folded = variant.substring(i, end);
+          if (folded !== piece && options.leet.words.has(folded) && (!options.leetAllowed || options.leetAllowed(piece))) {
+            word = folded;
+            break;
+          }
+        }
+      }
+      if (word !== undefined) {
+        const weight = best[i] + length * COVER_WEIGHT + countAsciiLetters(word);
+        if (weight > best[end]) {
+          best[end] = weight;
+          taken[end] = word;
+          from[end] = i;
+        }
       }
     }
   }
-  return best[n];
+  const covered = new Array<boolean>(n).fill(false);
+  const words: string[] = [];
+  let position = n;
+  while (position > 0) {
+    const word = taken[position];
+    const start = word === undefined ? position - 1 : from[position];
+    if (word !== undefined) {
+      for (let i = start; i < position; i++) covered[i] = true;
+      words.push(word);
+    }
+    position = start;
+  }
+  words.reverse();
+  return { covered, words };
+}
+
+// ── Constant-step runs, interleaving, repetition factor ────────────────
+
+/**
+ * Maximal runs in which consecutive symbols differ by one constant non-zero step
+ * (`aceg`, `9630`, bytes 0,1,2,...). Linear in the input length.
+ */
+export function findConstantStepRuns(codePoints: ReadonlyArray<number>, minLength: number): SymbolRun[] {
+  const runs: SymbolRun[] = [];
+  const n = codePoints.length;
+  let runStart = 0;
+  let step = 0;
+  for (let i = 1; i <= n; i++) {
+    const current = i < n ? codePoints[i] - codePoints[i - 1] : 0;
+    if (i < n && current !== 0 && current === step) continue;
+    if (step !== 0 && i - runStart >= minLength) runs.push({ start: runStart, length: i - runStart });
+    runStart = i - 1;
+    step = current;
+  }
+  return runs;
+}
+
+/** The symbols at even positions and the symbols at odd positions. */
+export function deinterleave(codePoints: ReadonlyArray<number>): [number[], number[]] {
+  const even: number[] = [];
+  const odd: number[] = [];
+  for (let i = 0; i < codePoints.length; i++) (i % 2 === 0 ? even : odd).push(codePoints[i]);
+  return [even, odd];
+}
+
+/**
+ * When every symbol is written k >= 2 times in a row (`aabbcc`, `000111222`), returns the
+ * text with each group reduced to one symbol; otherwise `undefined`.
+ */
+export function collapseUniformRepeats(codePoints: ReadonlyArray<number>): number[] | undefined {
+  const n = codePoints.length;
+  if (n < 4) return undefined;
+  let k = 1;
+  while (k < n && codePoints[k] === codePoints[0]) k++;
+  if (k < 2 || n % k !== 0) return undefined;
+  const out: number[] = [];
+  for (let i = 0; i < n; i += k) {
+    for (let j = 1; j < k; j++) if (codePoints[i + j] !== codePoints[i]) return undefined;
+    out.push(codePoints[i]);
+  }
+  return out;
+}
+
+// ── Keyboard geometry (QWERTY and Turkish Q) ───────────────────────────
+
+const KEYBOARD_ROWS: ReadonlyArray<string> = ['1234567890-=', 'qwertyuiop[]', "asdfghjkl;'", 'zxcvbnm,./'];
+/** Shifted characters and Turkish-Q letters, written as the key that produces them. */
+const KEY_ALIASES: ReadonlyArray<readonly [string, string]> = [
+  ['!', '1'], ['@', '2'], ['#', '3'], ['$', '4'], ['%', '5'], ['^', '6'], ['&', '7'], ['*', '8'], ['(', '9'],
+  [')', '0'], ['_', '-'], ['+', '='], ['{', '['], ['}', ']'], [':', ';'], ['"', "'"], ['<', ','], ['>', '.'],
+  ['?', '/'], ['ı', 'i'], ['ğ', '['], ['ü', ']'], ['ş', ';'], ['ö', ','], ['ç', '.'],
+];
+const KEY_COLUMNS = 16;
+
+const KEY_POSITIONS = new Map<number, number>();
+KEYBOARD_ROWS.forEach((row, rowIndex) => {
+  for (let column = 0; column < row.length; column++) KEY_POSITIONS.set(row.charCodeAt(column), rowIndex * KEY_COLUMNS + column);
+});
+for (const [alias, key] of KEY_ALIASES) KEY_POSITIONS.set(alias.charCodeAt(0), KEY_POSITIONS.get(key.charCodeAt(0)) as number);
+
+/** Key position of a lower-cased symbol, or -1 when it is not on the modelled keyboard. */
+export function keyPosition(lowerCodePoint: number): number {
+  return KEY_POSITIONS.get(lowerCodePoint) ?? -1;
+}
+
+/** Shifted symbols as their unshifted key (`!` -> `1`, `@` -> `2`); other symbols unchanged. */
+export function unshiftKeys(lowerCodePoints: ReadonlyArray<number>): number[] {
+  return lowerCodePoints.map((cp) => {
+    const position = KEY_POSITIONS.get(cp);
+    if (position === undefined) return cp;
+    return KEYBOARD_ROWS[Math.floor(position / KEY_COLUMNS)].charCodeAt(position % KEY_COLUMNS);
+  });
+}
+
+/** True for two different keys that touch: neighbours in a row, or on adjacent rows (staggered). */
+export function keysAreAdjacent(a: number, b: number): boolean {
+  if (a < 0 || b < 0 || a === b) return false;
+  const rowA = Math.floor(a / KEY_COLUMNS);
+  const rowB = Math.floor(b / KEY_COLUMNS);
+  const columnA = a % KEY_COLUMNS;
+  const columnB = b % KEY_COLUMNS;
+  if (rowA === rowB) return Math.abs(columnA - columnB) === 1;
+  // Alt sıradaki tuş yarım tuş sağa kayıktır: (r, c) ile (r + 1, c - 1) ve (r + 1, c) komşudur.
+  if (rowB === rowA + 1) return columnB === columnA || columnB === columnA - 1;
+  if (rowA === rowB + 1) return columnA === columnB || columnA === columnB - 1;
+  return false;
+}
+
+export interface KeyboardWalkStatistics {
+  /** Transitions between touching keys. */
+  adjacentTransitions: number;
+  /** Longest stretch of symbols in which every step goes to a touching key. */
+  longestWalk: number;
+  /** Largest number of symbols that lie on one letter row (the digit row does not count). */
+  sameRowSymbols: number;
+}
+
+export function keyboardWalkStatistics(lowerCodePoints: ReadonlyArray<number>): KeyboardWalkStatistics {
+  let adjacentTransitions = 0;
+  let longestWalk = lowerCodePoints.length > 0 ? 1 : 0;
+  let current = 1;
+  const perRow = new Array<number>(KEYBOARD_ROWS.length).fill(0);
+  for (let i = 0; i < lowerCodePoints.length; i++) {
+    const position = keyPosition(lowerCodePoints[i]);
+    if (position >= KEY_COLUMNS) perRow[Math.floor(position / KEY_COLUMNS)]++;
+    if (i === 0) continue;
+    if (keysAreAdjacent(keyPosition(lowerCodePoints[i - 1]), position)) {
+      adjacentTransitions++;
+      current++;
+      if (current > longestWalk) longestWalk = current;
+    } else {
+      current = 1;
+    }
+  }
+  return { adjacentTransitions, longestWalk, sameRowSymbols: Math.max(...perRow) };
 }
