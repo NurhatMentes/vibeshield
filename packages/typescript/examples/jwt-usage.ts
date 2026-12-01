@@ -9,8 +9,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { validateJwtSecret } from '../src/core/auth/jwt-validator.js';
-import { enforceJwtSecurity, VibeShieldJwtSecurityError } from '../src/core/auth/jwt-security.js';
+import { validateJwtSecret, enforceJwtSecurity, VibeShieldJwtSecurityError } from '../src/index.js';
 
 console.log('=============================================================');
 console.log('🔐 VIBESHIELD JWT SECRET VALIDATION DEMO');

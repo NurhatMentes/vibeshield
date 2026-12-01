@@ -64,7 +64,7 @@
       "description": "Checks a JWT secret for hard-coded values, short length, low entropy and repetitive or sequential patterns."
     },
     "enforceJwtSecurity": {
-      "description": "Validates a JWT secret, logs a failure with a tracking ID (never the secret in production) and returns `{ allowed, trackingId, validation }`."
+      "description": "Validates a JWT secret and enforces the policy: throws `VibeShieldJwtSecurityError` in production, returns `{ allowed: false }` (logged once) in development."
     },
     "validateCorsConfig": {
       "description": "Validates a CORS configuration and returns `{ valid, errors, warnings }`; never throws."
@@ -465,6 +465,9 @@
     },
     "VibeShieldOptions": {
       "description": "All options of `vibeShield`: security, errors, cache, validation, crypto, logging."
+    },
+    "VibeShieldJwtSecurityError": {
+      "description": "Thrown by `enforceJwtSecurity` for an insecure JWT secret in production (or with `throwOnInsecure`); the message never contains the secret."
     }
   },
   "pythonOnly": {

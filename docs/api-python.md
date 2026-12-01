@@ -94,7 +94,14 @@ Guard that allows only the listed roles. (function)
 ### `validate_password_policy`
 
 ```python
-def validate_password_policy(min_length: int = 12, max_length: int = 128, require_complexity: bool = True) -> Callable
+def validate_password_policy(
+    min_length: int = 12,
+    max_length: int = 128,
+    require_complexity: bool = True,
+    field: str = 'password',
+    context_fields: Sequence[str] = ('username', 'email', 'name'),
+    passphrase_min_length: Optional[int] = None,
+) -> Callable
 ```
 
 Express middleware or Next.js wrapper that validates the `password` field of a request body. (function)
@@ -270,7 +277,7 @@ Thrown when a daily request or dollar limit is reached. (class)
 ### `calculate_shannon_entropy`
 
 ```python
-def calculate_shannon_entropy(password: str) -> float
+def calculate_shannon_entropy(password: Any) -> float
 ```
 
 Shannon entropy of a string in bits per character. (function)
@@ -291,7 +298,7 @@ Role and permission check against a permission matrix (the default matrix when n
 ### `COMMON_PASSWORDS`
 
 ```python
-COMMON_PASSWORDS: set
+COMMON_PASSWORDS: frozenset
 ```
 
 The embedded set of common passwords the policy rejects. (constant)
@@ -315,15 +322,22 @@ Heuristic source scanner for route definitions without an auth middleware. (func
 ### `enforce_jwt_security`
 
 ```python
-def enforce_jwt_security(secret: str | None) -> dict
+def enforce_jwt_security(secret: Any, throw_on_insecure: Optional[bool] = None) -> dict
 ```
 
-Validates a JWT secret, logs a failure with a tracking ID (never the secret in production) and returns `{ allowed, trackingId, validation }`. (function)
+Validates a JWT secret and enforces the policy: throws `VibeShieldJwtSecurityError` in production, returns `{ allowed: false }` (logged once) in development. (function)
 
 ### `generate_password_policy_report`
 
 ```python
-def generate_password_policy_report(password: str, context: Optional[Dict[str, str]] = None) -> str
+def generate_password_policy_report(
+    password: Any,
+    context: Optional[Mapping[str, Any]] = None,
+    min_length: int = 12,
+    max_length: int = 128,
+    require_complexity: bool = True,
+    passphrase_min_length: Optional[int] = None,
+) -> str
 ```
 
 Human-readable report of a password check. (function)
@@ -331,7 +345,7 @@ Human-readable report of a password check. (function)
 ### `validate_jwt_secret`
 
 ```python
-def validate_jwt_secret(secret: Optional[str]) -> dict
+def validate_jwt_secret(secret: Any) -> dict
 ```
 
 Checks a JWT secret for hard-coded values, short length, low entropy and repetitive or sequential patterns. (function)
@@ -340,11 +354,12 @@ Checks a JWT secret for hard-coded values, short length, low entropy and repetit
 
 ```python
 def validate_password(
-    password: str,
-    context: Optional[Dict[str, str]] = None,
+    password: Any,
+    context: Optional[Mapping[str, Any]] = None,
     min_length: int = 12,
     max_length: int = 128,
     require_complexity: bool = True,
+    passphrase_min_length: Optional[int] = None,
 ) -> Dict[str, Any]
 ```
 
@@ -365,6 +380,14 @@ class VibeShieldAuthorizationError(message: str, status_code: int = 403)
 ```
 
 Thrown by the authorization helpers; carries the HTTP status (401 or 403). (class)
+
+### `VibeShieldJwtSecurityError`
+
+```python
+class VibeShieldJwtSecurityError(tracking_id: str, errors: List[str])
+```
+
+Thrown by `enforceJwtSecurity` for an insecure JWT secret in production (or with `throwOnInsecure`); the message never contains the secret. (class)
 
 ## core/cache
 

@@ -19,8 +19,7 @@ if hasattr(sys.stdout, "reconfigure"):
 # Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from vibeshield.core.auth.jwt_validator import validate_jwt_secret
-from vibeshield.core.auth.jwt_security import VibeShieldJwtSecurityError, enforce_jwt_security
+from vibeshield import VibeShieldJwtSecurityError, enforce_jwt_security, validate_jwt_secret
 
 
 print("=============================================================")
