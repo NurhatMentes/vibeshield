@@ -59,7 +59,11 @@ passwords_to_assess = [
     ("Repetitive characters", "aaabbbccc123!!!", False),
     ("Sequential characters", "abcdef123xyz!!!", False),
     ("Keyboard walk", "1qaz2wsx3edc!Q", False),
+    ("Padded common word", "Summer2025!!x", False),
+    ("Name with decoration", "Elizabeth123!", False),
+    ("Disguised common word", "P.a.s.s.w.o.r.d.1", False),
     ("Valid, strong", "Tr0ub4dor&3Secure!", True),
+    ("Long passphrase (no digits or symbols needed)", "plum tangle vortex harbor", True),
 ]
 
 for label, pwd, expect_valid in passwords_to_assess:

@@ -22,9 +22,12 @@ const cases: Array<{ title: string; secret: string; expectValid: boolean }> = [
   { title: 'All-Digit Secret', secret: '98765432101234567890123456789012', expectValid: false },
   { title: 'Repeating Pattern', secret: 'abcabcabcabcabcabcabcabcabcabcabcabc', expectValid: false },
   { title: 'Long, But Built From Defaults', secret: 'super-secret-jwt-key-change-me-in-production', expectValid: false },
+  { title: 'Published Documentation Value (sha256 of "password")', secret: '5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8', expectValid: false },
+  { title: 'Structured, Not Random', secret: '00112233445566778899aabbccddeeff', expectValid: false },
   { title: 'Keyboard Walk', secret: 'qwertyuiopasdfghjklzxcvbnm1234567890', expectValid: false },
   { title: 'Strong Secret: openssl rand -base64 48 (PASS)', secret: randomBytes(48).toString('base64'), expectValid: true },
   { title: 'Strong Secret: openssl rand -hex 32 (PASS)', secret: randomBytes(32).toString('hex'), expectValid: true },
+  { title: 'Random Secret Behind a Prefix (PASS)', secret: `sk_test_${randomBytes(24).toString('hex')}`, expectValid: true },
 ];
 
 let mismatches = 0;
