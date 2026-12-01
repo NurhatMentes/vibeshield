@@ -10,6 +10,7 @@ export type CryptoErrorCode =
   | 'decryption_failed'
   | 'legacy_not_allowed'
   | 'plaintext_not_allowed'
+  | 'nesting_too_deep'
   | 'invalid_password_options';
 
 export const CRYPTO_ERROR_MESSAGES: Readonly<Record<CryptoErrorCode, string>> = Object.freeze({
@@ -20,6 +21,7 @@ export const CRYPTO_ERROR_MESSAGES: Readonly<Record<CryptoErrorCode, string>> = 
   decryption_failed: 'Decryption failed',
   legacy_not_allowed: 'Legacy ciphertext is not allowed',
   plaintext_not_allowed: 'Value is not encrypted',
+  nesting_too_deep: 'Value nesting exceeds the maximum depth',
   invalid_password_options: 'Invalid password hashing options',
 });
 

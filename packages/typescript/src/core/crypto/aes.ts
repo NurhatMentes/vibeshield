@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { VibeShieldCryptoError } from './crypto-error.js';
+import { canonicalJson, parseStoredJson } from './json-value.js';
 import {
   BytesInput,
   decodeBase64,
@@ -33,6 +34,8 @@ const KEY_BYTES = 32;
 const V2_INFO = 'vibeshield-encryption-v2:';
 const V2_AAD = 'vibeshield:v2:';
 const LEGACY_INFO = 'vibeshield-encryption-v1';
+/** Daha uzun metinler ayrıştırılmadan reddedilir (20 MB'lık bozuk bir metin `split` ile bölünmez). */
+export const MAX_CIPHERTEXT_LENGTH = 16 * 1024 * 1024;
 
 type Kind = 's' | 'j';
 
@@ -42,7 +45,7 @@ export interface EncryptOptions {
 }
 
 export interface DecryptOptions extends EncryptOptions {
-  /** Accept the deprecated `gcm:` formats (decrypt-only). Default `true`. */
+  /** Accept the deprecated `gcm:` formats (decrypt-only). Default `false`. */
   allowLegacyCiphertext?: boolean;
 }
 
@@ -52,27 +55,13 @@ function contextOf(options: EncryptOptions | undefined): string {
   return context;
 }
 
-function rejectNonFinite(_key: string, value: unknown): unknown {
-  // JSON.stringify NaN / Infinity değerlerini sessizce `null` yapardı (veri bozulması).
-  if (typeof value === 'number' && !Number.isFinite(value)) throw new VibeShieldCryptoError('invalid_plaintext');
-  return value;
-}
-
 function encodePlaintext(value: unknown): { kind: Kind; bytes: Buffer } {
   if (typeof value === 'string') {
     if (!isWellFormedString(value)) throw new VibeShieldCryptoError('invalid_plaintext');
     return { kind: 's', bytes: Buffer.from(value, 'utf8') };
   }
-  let text: string | undefined;
-  try {
-    text = JSON.stringify(value, rejectNonFinite);
-  } catch {
-    // BigInt, döngüsel yapı, sonlu olmayan sayı ...
-    throw new VibeShieldCryptoError('invalid_plaintext');
-  }
-  // `undefined`, işlev ve simge JSON değeri değildir.
-  if (typeof text !== 'string') throw new VibeShieldCryptoError('invalid_plaintext');
-  return { kind: 'j', bytes: Buffer.from(text, 'utf8') };
+  // Düz JSON değeri olmayan her şey (undefined, BigInt, Set, Date, Buffer, NaN, güvensiz tam sayı ...) reddedilir.
+  return { kind: 'j', bytes: Buffer.from(canonicalJson(value), 'utf8') };
 }
 
 function deriveV2Key(secret: Buffer, salt: Buffer, kind: Kind): Buffer {
@@ -84,7 +73,10 @@ function seal(kind: Kind, plaintext: Buffer, secret: Buffer, context: string, sa
   cipher.setAAD(Buffer.from(V2_AAD + context, 'utf8'));
   const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   const parts = [salt, iv, encrypted, cipher.getAuthTag()].map((part) => part.toString('base64url'));
-  return `${V2_PREFIX}${kind}:${parts.join(':')}`;
+  const sealed = `${V2_PREFIX}${kind}:${parts.join(':')}`;
+  // Çözülemeyecek kadar uzun bir şifreli metin hiç üretilmez.
+  if (sealed.length > MAX_CIPHERTEXT_LENGTH) throw new VibeShieldCryptoError('invalid_plaintext');
+  return sealed;
 }
 
 /**
@@ -93,7 +85,8 @@ function seal(kind: Kind, plaintext: Buffer, secret: Buffer, context: string, sa
  * serialised, and `decryptAES` returns it with the same type.
  *
  * Throws `VibeShieldCryptoError` for a secret shorter than 32 characters / bytes and for a value
- * that cannot be represented (undefined, NaN, BigInt, a string with a lone surrogate ...).
+ * that is not a plain JSON value (undefined, NaN, BigInt, Set, Map, Date, Buffer, class instances,
+ * an integer beyond ±(2^53 − 1), -0, a string with a lone surrogate ...). Send large integers as strings.
  */
 export function encryptAES(value: unknown, secret: BytesInput, options?: EncryptOptions): string {
   const key = requireStrongSecret(secret);
@@ -155,7 +148,7 @@ function decryptV2(cipherText: string, secret: unknown, context: string): unknow
   const text = decodeText(open(key, iv, encrypted, tag, Buffer.from(V2_AAD + context, 'utf8')));
   if (kind === 's') return text;
   try {
-    return JSON.parse(text);
+    return parseStoredJson(text);
   } catch {
     throw new VibeShieldCryptoError('decryption_failed');
   }
@@ -197,15 +190,17 @@ function decryptLegacy(cipherText: string, secret: unknown): string {
  * wrong `context`, malformed input, a value that is not a ciphertext); it never returns a placeholder
  * and never returns its input.
  *
- * The deprecated `gcm:` formats are decrypt-only and return the string they hold; pass
- * `allowLegacyCiphertext: false` to reject them.
+ * The deprecated `gcm:` formats are rejected unless `allowLegacyCiphertext: true` is passed; they
+ * are decrypt-only and return the string they hold. Strings longer than 16 MiB are rejected unparsed.
  */
 export function decryptAES<T = unknown>(cipherText: string, secret: BytesInput, options?: DecryptOptions): T {
   requireSecret(secret);
   const context = contextOf(options);
-  const allowLegacy = options?.allowLegacyCiphertext ?? true;
+  const allowLegacy = options?.allowLegacyCiphertext ?? false;
   if (typeof allowLegacy !== 'boolean') throw new VibeShieldCryptoError('invalid_input');
-  if (typeof cipherText !== 'string') throw new VibeShieldCryptoError('malformed_ciphertext');
+  if (typeof cipherText !== 'string' || cipherText.length > MAX_CIPHERTEXT_LENGTH) {
+    throw new VibeShieldCryptoError('malformed_ciphertext');
+  }
 
   if (cipherText.startsWith(V2_PREFIX)) return decryptV2(cipherText, secret, context) as T;
   if (cipherText.startsWith(LEGACY_PREFIX)) {

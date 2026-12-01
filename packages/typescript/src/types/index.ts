@@ -140,19 +140,29 @@ export interface CryptoOptions {
   encryptFields?: string[];
 
   /**
-   * Response path: a value in an encrypted field that is not a ciphertext (a row written before
-   * encryption was enabled) is passed through unchanged. Set to `false` to answer such a response
-   * with a masked 500 instead.
+   * Response path: a value in an encrypted field that is not a ciphertext written by this library
+   * (a row written before encryption was enabled, or user-supplied text that only looks like a
+   * ciphertext) is passed through unchanged; for the latter a warning is logged. Set to `false` to
+   * answer such a response with a masked 500 instead.
    * @default true
    */
   allowPlaintext?: boolean;
 
   /**
-   * Response path: still decrypt the deprecated `gcm:` ciphertext formats written by earlier
-   * versions (they are not bound to their field). New values are always written as `vs2:`.
-   * @default true
+   * Response path: also decrypt the deprecated `gcm:` ciphertext formats written by earlier
+   * versions (they are not bound to their field). Enable only while such rows still exist; new
+   * values are always written as `vs2:`.
+   * @default false
    */
   allowLegacyCiphertext?: boolean;
+
+  /**
+   * Largest JSON response (bytes) that is buffered for field decryption. A larger response (by its
+   * declared `Content-Length` or by the bytes actually read) is passed through undecrypted with a
+   * logged warning, or answered with a masked 500 when `allowPlaintext` is `false`.
+   * @default 10485760 (10 MiB)
+   */
+  maxResponseBytes?: number;
 }
 
 // Tek doğrulama motoru `core/validation/schema-validator.ts` içindedir; bu adlar geriye dönük uyumluluk içindir.
