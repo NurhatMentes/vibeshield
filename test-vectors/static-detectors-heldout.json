@@ -1,0 +1,2827 @@
+{
+ "description": "Held-out evaluation corpus of the static detectors: realistic snippets (JavaScript/TypeScript and Python; vulnerable and benign; RCE, deserialization and missing-auth; including route code and front-end HTTP client calls) written AFTER the rule table and the scanners were frozen. The rules were NOT tuned on it. It was written by the author of the rules, so it is less independent than a third-party corpus. `measured` records, per language and label, how many snippets the detector named in `detector` reported when the corpus was added (and how many at severity high or critical). Both suites assert that detection does not fall below, and reports on benign snippets do not rise above, these numbers. Do not tune rules against individual items of this file; add new development cases to static-detectors.json or static-detectors-dev-corpus.json instead.",
+ "measured": {
+  "javascript_vulnerable": {
+   "n": 100,
+   "reported": 81,
+   "reportedHighOrCritical": 75
+  },
+  "javascript_benign": {
+   "n": 100,
+   "reported": 14,
+   "reportedHighOrCritical": 7
+  },
+  "python_vulnerable": {
+   "n": 100,
+   "reported": 88,
+   "reportedHighOrCritical": 80
+  },
+  "python_benign": {
+   "n": 100,
+   "reported": 17,
+   "reportedHighOrCritical": 8
+  }
+ },
+ "cases": [
+  {
+   "id": "js-vulnerable-001",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import { exec } from 'child_process';\nimport express from 'express';\n\nconst app = express();\napp.get('/api/dns', (req, res) => {\n  exec(`dig +short ${req.query.domain}`, (error, stdout) => {\n    if (error) return res.status(500).send('lookup failed');\n    res.type('text').send(stdout);\n  });\n});"
+  },
+  {
+   "id": "js-vulnerable-002",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const childProcess = require('child_process');\n\nclass GitService {\n  constructor(repoPath) {\n    this.repoPath = repoPath;\n  }\n\n  checkout(branch) {\n    return childProcess.execSync('git -C ' + this.repoPath + ' checkout ' + branch, { encoding: 'utf8' });\n  }\n}\nmodule.exports = GitService;"
+  },
+  {
+   "id": "js-vulnerable-003",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "export function evaluateFormula(cells: Record<string, number>, formula: string): number {\n  const names = Object.keys(cells);\n  const fn = new Function(...names, `return (${formula});`);\n  return fn(...names.map((n) => cells[n]));\n}"
+  },
+  {
+   "id": "js-vulnerable-004",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const { spawn } = require('child_process');\n\nfunction transcode(input, preset) {\n  const ffmpeg = spawn(`ffmpeg -i ${input} -preset ${preset} out.mp4`, {\n    shell: true,\n    stdio: 'ignore',\n  });\n  return new Promise((resolve) => ffmpeg.on('exit', resolve));\n}"
+  },
+  {
+   "id": "js-vulnerable-005",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "router.post('/tools/calc', async (ctx) => {\n  const { expression } = ctx.request.body;\n  try {\n    ctx.body = { value: eval(expression) };\n  } catch (err) {\n    ctx.status = 400;\n    ctx.body = { error: 'invalid expression' };\n  }\n});"
+  },
+  {
+   "id": "js-vulnerable-006",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import vm from 'node:vm';\n\nexport async function runSnippet(source: string, timeoutMs = 250) {\n  const context = vm.createContext({ console, result: undefined });\n  const script = new vm.Script(source, { filename: 'snippet.js' });\n  script.runInContext(context, { timeout: timeoutMs });\n  return context.result;\n}"
+  },
+  {
+   "id": "js-vulnerable-007",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const util = require('util');\nconst execAsync = util.promisify(require('child_process').exec);\n\nmodule.exports.thumbnail = async function thumbnail(file, size) {\n  const target = file.replace(/\\.[a-z]+$/, `.${size}.png`);\n  await execAsync(`convert \"${file}\" -thumbnail ${size}x${size} \"${target}\"`);\n  return target;\n};"
+  },
+  {
+   "id": "js-vulnerable-008",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "function loadTheme(name) {\n  // themes live in ./themes/<name>/index.js\n  const theme = require(`./themes/${name}`);\n  return theme.default || theme;\n}"
+  },
+  {
+   "id": "js-vulnerable-009",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import { execSync } from 'child_process';\n\nexport default function handler(req, res) {\n  const { pkg } = req.query;\n  const info = execSync(`npm view ${pkg} version`).toString().trim();\n  res.status(200).json({ pkg, latest: info });\n}"
+  },
+  {
+   "id": "js-vulnerable-010",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const cp = require('child_process');\n\nexports.ping = (host, count = 3) =>\n  new Promise((resolve, reject) => {\n    cp.exec('ping -c ' + count + ' ' + host, { timeout: 5000 }, (err, out) => (err ? reject(err) : resolve(out)));\n  });"
+  },
+  {
+   "id": "js-vulnerable-011",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "window.addEventListener('hashchange', () => {\n  const action = decodeURIComponent(location.hash.slice(1));\n  setTimeout(action, 0);\n});"
+  },
+  {
+   "id": "js-vulnerable-012",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const { execFile } = require('child_process');\n\nfunction archiveLogs(pattern) {\n  execFile('/bin/sh', ['-c', `tar czf /tmp/logs.tgz ${pattern}`], (err) => {\n    if (err) console.error('archive failed', err.message);\n  });\n}"
+  },
+  {
+   "id": "js-vulnerable-013",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import * as shell from 'shelljs';\n\nexport function publish(tag: string, registry: string) {\n  shell.exec(`docker tag app:latest ${registry}/app:${tag}`);\n  shell.exec(`docker push ${registry}/app:${tag}`);\n}"
+  },
+  {
+   "id": "js-vulnerable-014",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "function applyTransform(row, transformSource) {\n  const transform = eval('(' + transformSource + ')');\n  return transform(row);\n}"
+  },
+  {
+   "id": "js-vulnerable-015",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const express = require('express');\nconst { exec } = require('child_process');\nconst router = express.Router();\n\nrouter.post('/backup', (req, res) => {\n  const name = req.body.name || 'backup';\n  exec('mongodump --archive=/backups/' + name + '.gz --gzip', (err) => {\n    res.json({ ok: !err });\n  });\n});\n\nmodule.exports = router;"
+  },
+  {
+   "id": "js-vulnerable-016",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "export class ReportRunner {\n  private readonly cache = new Map<string, Function>();\n\n  compile(id: string, body: string) {\n    if (!this.cache.has(id)) this.cache.set(id, new Function('data', 'helpers', body));\n    return this.cache.get(id)!;\n  }\n}"
+  },
+  {
+   "id": "js-vulnerable-017",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const vm = require('vm');\n\nio.on('connection', (socket) => {\n  socket.on('repl', (line) => {\n    try {\n      socket.emit('repl:result', String(vm.runInThisContext(line)));\n    } catch (e) {\n      socket.emit('repl:error', e.message);\n    }\n  });\n});"
+  },
+  {
+   "id": "js-vulnerable-018",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import { spawnSync } from 'node:child_process';\n\nexport function lint(files: string[], fix: boolean) {\n  const cmd = `eslint ${fix ? '--fix ' : ''}${files.join(' ')}`;\n  const result = spawnSync(cmd, { shell: true, encoding: 'utf8' });\n  return result.stdout;\n}"
+  },
+  {
+   "id": "js-vulnerable-019",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const template = document.querySelector('#tpl').innerHTML;\nconst render = new Function('user', 'return `' + template + '`;');\ndocument.querySelector('#app').innerHTML = render(currentUser);"
+  },
+  {
+   "id": "js-vulnerable-020",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const { exec } = require('child_process');\n\nfunction notify(title, message) {\n  if (process.platform === 'darwin') {\n    exec(`osascript -e 'display notification \"${message}\" with title \"${title}\"'`);\n  } else {\n    exec(`notify-send \"${title}\" \"${message}\"`);\n  }\n}"
+  },
+  {
+   "id": "js-vulnerable-021",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "async function loadHandler(event) {\n  const moduleName = event.headers['x-handler'];\n  const handler = await import(moduleName);\n  return handler.default(event);\n}"
+  },
+  {
+   "id": "js-vulnerable-022",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const { execSync } = require('child_process');\n\nfunction whoOwns(port) {\n  const out = execSync('lsof -i :' + port + ' -t').toString();\n  return out.split('\\n').filter(Boolean).map(Number);\n}"
+  },
+  {
+   "id": "js-vulnerable-023",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "app.post('/webhook/deploy', (req, res) => {\n  const branch = req.body.ref.replace('refs/heads/', '');\n  require('child_process').exec(`cd /srv/app && git pull origin ${branch} && npm run build`, () => {});\n  res.sendStatus(202);\n});"
+  },
+  {
+   "id": "js-vulnerable-024",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "export function parseExpression(input: string) {\n  // quick and dirty: supports numbers and + - * /\n  return Function('\"use strict\"; return (' + input + ')')();\n}"
+  },
+  {
+   "id": "js-vulnerable-025",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const cp = require('child_process');\nconst kill = (name) => cp.spawn('pkill', ['-f', name]);\nconst restart = (service) => cp.exec('systemctl restart ' + service);\nmodule.exports = { kill, restart };"
+  },
+  {
+   "id": "js-vulnerable-026",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "function interpolate(template, scope) {\n  return template.replace(/\\$\\{([^}]+)\\}/g, (_, expr) => {\n    with (scope) {\n      return eval(expr);\n    }\n  });\n}"
+  },
+  {
+   "id": "js-vulnerable-027",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import { exec } from 'child_process';\n\nexport const resolvers = {\n  Mutation: {\n    resizeImage: (_parent, { path, width }) =>\n      new Promise((resolve) => exec(`mogrify -resize ${width} ${path}`, () => resolve(true))),\n  },\n};"
+  },
+  {
+   "id": "js-vulnerable-028",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const worker = require('child_process');\n\nprocess.on('message', (job) => {\n  const child = worker.spawn('bash', ['-lc', job.command], { cwd: job.cwd });\n  child.stdout.on('data', (chunk) => process.send({ id: job.id, chunk: String(chunk) }));\n});"
+  },
+  {
+   "id": "js-vulnerable-029",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const mainRequire = process.mainModule.require;\nconst fs = mainRequire('fs');\nconst secrets = fs.readFileSync('/etc/passwd', 'utf8');"
+  },
+  {
+   "id": "js-vulnerable-030",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "function scheduleUserJob(job) {\n  // job.code comes from the admin UI as a string\n  job.timer = setInterval(job.code + '()', job.intervalMs);\n}"
+  },
+  {
+   "id": "js-vulnerable-031",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import { execSync } from 'child_process';\n\nexport function diffStat(base: string, head: string): string {\n  return execSync(`git diff --stat ${base}...${head}`, { encoding: 'utf8', maxBuffer: 1 << 20 });\n}"
+  },
+  {
+   "id": "js-vulnerable-032",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const sandbox = { module: {}, console };\nrequire('vm').runInNewContext(pluginSource, sandbox);\nplugins.push(sandbox.module.exports);"
+  },
+  {
+   "id": "js-vulnerable-033",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const { exec } = require('child_process');\nconst multer = require('multer');\nconst upload = multer({ dest: '/tmp/uploads' });\n\napp.post('/scan', upload.single('file'), (req, res) => {\n  exec('clamscan ' + req.file.originalname, (err, stdout) => res.send(stdout));\n});"
+  },
+  {
+   "id": "js-vulnerable-034",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "export function makeComparator(field: string, direction: 'asc' | 'desc') {\n  return eval(`(a, b) => a.${field} ${direction === 'asc' ? '>' : '<'} b.${field} ? 1 : -1`);\n}"
+  },
+  {
+   "id": "js-vulnerable-035",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const actions = {\n  restart: (name) => require('child_process').execSync(`pm2 restart ${name}`),\n  logs: (name) => require('child_process').execSync(`pm2 logs ${name} --lines 50 --nostream`),\n};\nbot.command('pm2', (ctx) => ctx.reply(String(actions[ctx.args[0]](ctx.args[1]))));"
+  },
+  {
+   "id": "js-vulnerable-036",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import ejs from 'ejs';\n\napp.get('/preview', (req, res) => {\n  const html = ejs.render(String(req.query.template), { user: req.user });\n  res.send(html);\n});"
+  },
+  {
+   "id": "js-vulnerable-037",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const handlers = require('./handlers');\n\nfunction dispatch(message) {\n  const fn = handlers[message.type];\n  return fn(message.payload);\n}"
+  },
+  {
+   "id": "js-vulnerable-038",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const run = (cmd) => new Promise((ok) => globalThis.process.binding('spawn_sync').spawn({ file: cmd, args: [cmd] }) && ok());"
+  },
+  {
+   "id": "js-vulnerable-039",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import { Liquid } from 'liquidjs';\nconst engine = new Liquid();\nexport const preview = (source: string, data: object) => engine.parseAndRender(source, data);"
+  },
+  {
+   "id": "js-vulnerable-040",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "const script = document.createElement('script');\nscript.text = await (await fetch('/api/widgets/' + widgetId + '/code')).text();\ndocument.body.appendChild(script);"
+  },
+  {
+   "id": "js-vulnerable-041",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const serialize = require('node-serialize');\nconst cookieParser = require('cookie-parser');\n\napp.use(cookieParser());\napp.get('/dashboard', (req, res) => {\n  const session = serialize.unserialize(Buffer.from(req.cookies.session, 'base64').toString('utf8'));\n  res.render('dashboard', { user: session.user });\n});"
+  },
+  {
+   "id": "js-vulnerable-042",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "export function loadDraft(): Draft | null {\n  const raw = localStorage.getItem('draft');\n  if (!raw) return null;\n  return eval('(' + raw + ')') as Draft;\n}"
+  },
+  {
+   "id": "js-vulnerable-043",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const { unserialize } = require('node-serialize');\n\nmodule.exports = function restoreCart(req, _res, next) {\n  req.cart = req.cookies.cart ? unserialize(req.cookies.cart) : { items: [] };\n  next();\n};"
+  },
+  {
+   "id": "js-vulnerable-044",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "function parseRelaxedJson(text) {\n  try {\n    return JSON.parse(text);\n  } catch {\n    return new Function('return ' + text)();\n  }\n}"
+  },
+  {
+   "id": "js-vulnerable-045",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import serialize from 'serialize-to-js';\n\nexport async function hydrate(key: string) {\n  const stored = await redis.get(key);\n  return stored ? serialize.deserialize(stored) : undefined;\n}"
+  },
+  {
+   "id": "js-vulnerable-046",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const v8 = require('v8');\nconst net = require('net');\n\nnet.createServer((socket) => {\n  socket.on('data', (frame) => {\n    const message = v8.deserialize(frame);\n    handle(message, socket);\n  });\n}).listen(9000);"
+  },
+  {
+   "id": "js-vulnerable-047",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const funcster = require('funcster');\n\nfunction loadRules(json) {\n  const rules = JSON.parse(json);\n  return funcster.deepDeserialize(rules);\n}"
+  },
+  {
+   "id": "js-vulnerable-048",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "self.onmessage = (event) => {\n  const task = eval('(' + event.data + ')');\n  self.postMessage(task.run());\n};"
+  },
+  {
+   "id": "js-vulnerable-049",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import * as nodeSerialize from 'node-serialize';\n\nexport class SessionStore {\n  async get(id: string) {\n    const blob = await this.db.sessions.findOne({ id });\n    return blob ? nodeSerialize.unserialize(blob.data) : null;\n  }\n}"
+  },
+  {
+   "id": "js-vulnerable-050",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const prefs = (function () {\n  const match = document.cookie.match(/prefs=([^;]+)/);\n  return match ? eval('(' + decodeURIComponent(match[1]) + ')') : {};\n})();"
+  },
+  {
+   "id": "js-vulnerable-051",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const ns = require('node-serialize');\nconsumer.on('message', ({ value }) => {\n  const job = ns.unserialize(value.toString());\n  queue.push(job);\n});"
+  },
+  {
+   "id": "js-vulnerable-052",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "function reviveState(serialized) {\n  // state is produced by serialize-javascript on the server\n  return eval(`(${serialized})`);\n}\nwindow.__STATE__ = reviveState(document.getElementById('state').textContent);"
+  },
+  {
+   "id": "js-vulnerable-053",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import { deserialize } from 'v8';\n\nexport function fromCache(buffer: Buffer): unknown {\n  return deserialize(buffer);\n}"
+  },
+  {
+   "id": "js-vulnerable-054",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const settings = Function('\"use strict\"; return ' + fs.readFileSync(userConfigPath, 'utf8'))();"
+  },
+  {
+   "id": "js-vulnerable-055",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const lib = require('serialize-to-js');\napp.post('/api/import', express.text(), (req, res) => {\n  const data = lib.deserialize(req.body);\n  res.json({ count: Object.keys(data).length });\n});"
+  },
+  {
+   "id": "js-vulnerable-056",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "function decodeToken(token) {\n  const [, payload] = token.split('.');\n  return eval('(' + Buffer.from(payload, 'base64').toString() + ')');\n}"
+  },
+  {
+   "id": "js-vulnerable-057",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const yaml = require('js-yaml');\nconst config = yaml.load(req.body.config, { schema: yaml.DEFAULT_FULL_SCHEMA });\napplyConfig(config);"
+  },
+  {
+   "id": "js-vulnerable-058",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import { unserialize as decode } from 'node-serialize';\nexport const readFlash = (req) => (req.cookies.flash ? decode(req.cookies.flash) : null);"
+  },
+  {
+   "id": "js-vulnerable-059",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const vm = require('vm');\nfunction parseObjectLiteral(text) {\n  return vm.runInNewContext('(' + text + ')', {});\n}"
+  },
+  {
+   "id": "js-vulnerable-060",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const merged = lodash.merge({}, defaults, JSON.parse(req.body.overrides));"
+  },
+  {
+   "id": "js-vulnerable-061",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const BSON = require('bson');\nconst doc = BSON.deserialize(payload, { evalFunctions: true, cacheFunctions: true });"
+  },
+  {
+   "id": "js-vulnerable-062",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const result = JSON.parse(text, (key, value) => (key === 'handler' ? eval(value) : value));"
+  },
+  {
+   "id": "js-vulnerable-063",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const obj = require('node-serialize')['unserialize'](raw);"
+  },
+  {
+   "id": "js-vulnerable-064",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const { parse } = require('cryo');\nconst profile = parse(decodeURIComponent(req.query.profile));"
+  },
+  {
+   "id": "js-vulnerable-065",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "const state = unserializeState(request.headers.get('x-state'));"
+  },
+  {
+   "id": "js-vulnerable-066",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "const express = require('express');\nconst router = express.Router();\nconst User = require('../models/user');\n\nrouter.get('/admin/users', async (req, res) => {\n  const users = await User.find().lean();\n  res.json(users);\n});\n\nrouter.delete('/admin/users/:id', async (req, res) => {\n  await User.deleteOne({ _id: req.params.id });\n  res.status(204).end();\n});\n\nmodule.exports = router;"
+  },
+  {
+   "id": "js-vulnerable-067",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "import { NextResponse } from 'next/server';\nimport { prisma } from '@/lib/prisma';\n\nexport async function DELETE(_request: Request, { params }: { params: { id: string } }) {\n  await prisma.project.delete({ where: { id: params.id } });\n  return NextResponse.json({ deleted: true });\n}"
+  },
+  {
+   "id": "js-vulnerable-068",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "const app = require('express')();\napp.use(require('express').json());\n\napp.post('/api/accounts/:accountId/withdraw', async (req, res) => {\n  const account = await Account.findById(req.params.accountId);\n  account.balance -= Number(req.body.amount);\n  await account.save();\n  res.json({ balance: account.balance });\n});"
+  },
+  {
+   "id": "js-vulnerable-069",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "import Router from '@koa/router';\nconst router = new Router({ prefix: '/api' });\n\nrouter.put('/users/:id/email', async (ctx) => {\n  await users.updateEmail(ctx.params.id, ctx.request.body.email);\n  ctx.status = 204;\n});\n\nexport default router;"
+  },
+  {
+   "id": "js-vulnerable-070",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "export default async function handler(req, res) {\n  if (req.method === 'DELETE') {\n    await db.collection('posts').deleteOne({ slug: req.query.slug });\n    return res.status(204).end();\n  }\n  const post = await db.collection('posts').findOne({ slug: req.query.slug });\n  res.json(post);\n}"
+  },
+  {
+   "id": "js-vulnerable-071",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "const fastify = require('fastify')();\n\nfastify.post('/api/invoices/:invoiceId/void', async (request, reply) => {\n  await invoices.void(request.params.invoiceId);\n  return { status: 'void' };\n});\n\nfastify.listen({ port: 3000 });"
+  },
+  {
+   "id": "js-vulnerable-072",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "app.get('/api/orders/:orderId', async (req, res, next) => {\n  try {\n    const order = await Order.findByPk(req.params.orderId, { include: ['items', 'customer'] });\n    res.json(order);\n  } catch (err) {\n    next(err);\n  }\n});"
+  },
+  {
+   "id": "js-vulnerable-073",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "export async function PATCH(request: Request) {\n  const body = await request.json();\n  const updated = await db.settings.update({ where: { id: 1 }, data: body });\n  return Response.json(updated);\n}"
+  },
+  {
+   "id": "js-vulnerable-074",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "const adminApp = express();\nadminApp.get('/metrics', (req, res) => res.json(process.memoryUsage()));\nadminApp.post('/maintenance', (req, res) => {\n  flags.maintenance = Boolean(req.body.enabled);\n  res.json(flags);\n});\napp.use('/admin', adminApp);"
+  },
+  {
+   "id": "js-vulnerable-075",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "router.post('/api/teams/:teamId/invite', async (req, res) => {\n  const invite = await Invite.create({ team: req.params.teamId, email: req.body.email, role: req.body.role });\n  await mailer.sendInvite(invite);\n  res.status(201).json(invite);\n});"
+  },
+  {
+   "id": "js-vulnerable-076",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "import { Hono } from 'hono';\nconst app = new Hono();\n\napp.delete('/api/files/:key', async (c) => {\n  await c.env.BUCKET.delete(c.req.param('key'));\n  return c.body(null, 204);\n});\n\nexport default app;"
+  },
+  {
+   "id": "js-vulnerable-077",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "app.all('/admin/sql', async (req, res) => {\n  const rows = await pool.query(req.body.query);\n  res.json(rows);\n});"
+  },
+  {
+   "id": "js-vulnerable-078",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "// FIXME: add ensureAuthenticated once login is done\nrouter.post('/api/payments', async (req, res) => {\n  const charge = await stripe.charges.create({ amount: req.body.amount, currency: 'usd', source: req.body.token });\n  res.json(charge);\n});"
+  },
+  {
+   "id": "js-vulnerable-079",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "export const POST = async (request: Request) => {\n  const { userId, role } = await request.json();\n  await db.user.update({ where: { id: userId }, data: { role } });\n  return new Response(null, { status: 204 });\n};"
+  },
+  {
+   "id": "js-vulnerable-080",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "const server = restify.createServer();\nserver.del('/api/customers/:id', (req, res, next) => {\n  customers.remove(req.params.id);\n  res.send(204);\n  next();\n});\nserver.put('/api/customers/:id', updateCustomer);"
+  },
+  {
+   "id": "js-vulnerable-081",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "app.get('/api/users/:userId/documents', async (req, res) => {\n  const docs = await Document.find({ owner: req.params.userId });\n  res.json(docs);\n});"
+  },
+  {
+   "id": "js-vulnerable-082",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "router.patch('/api/tickets/:ticketId', validate(ticketPatch), async (req, res) => {\n  const ticket = await Ticket.findByIdAndUpdate(req.params.ticketId, req.body, { new: true });\n  res.json(ticket);\n});"
+  },
+  {
+   "id": "js-vulnerable-083",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "app.post('/api/admin/broadcast', (req, res) => {\n  io.emit('announcement', req.body.message);\n  res.json({ sent: true });\n});"
+  },
+  {
+   "id": "js-vulnerable-084",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "import type { NextApiRequest, NextApiResponse } from 'next';\n\nexport default async function handler(req: NextApiRequest, res: NextApiResponse) {\n  const { id } = req.query;\n  if (req.method === 'PUT') {\n    const product = await prisma.product.update({ where: { id: String(id) }, data: req.body });\n    return res.json(product);\n  }\n  res.setHeader('Allow', 'PUT').status(405).end();\n}"
+  },
+  {
+   "id": "js-vulnerable-085",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "app.delete('/api/sessions', async (req, res) => {\n  await redis.flushdb();\n  res.json({ cleared: true });\n});"
+  },
+  {
+   "id": "js-vulnerable-086",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "const apiRouter = express.Router();\napiRouter.get('/messages/:messageId', async (req, res) => {\n  res.json(await Message.findById(req.params.messageId).populate('sender recipient'));\n});\napiRouter.post('/messages', async (req, res) => {\n  res.status(201).json(await Message.create(req.body));\n});\napp.use('/api', apiRouter);"
+  },
+  {
+   "id": "js-vulnerable-087",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "router.get('/admin/export.csv', async (req, res) => {\n  res.header('Content-Type', 'text/csv');\n  res.send(await exportAllUsers());\n});"
+  },
+  {
+   "id": "js-vulnerable-088",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "app.put('/api/profile', async (req, res) => {\n  const profile = await Profile.findOneAndUpdate({ userId: req.body.userId }, req.body, { upsert: true, new: true });\n  res.json(profile);\n});"
+  },
+  {
+   "id": "js-vulnerable-089",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "export async function POST(req: Request) {\n  const form = await req.formData();\n  const file = form.get('file') as File;\n  await put(`uploads/${file.name}`, file, { access: 'public' });\n  return Response.json({ ok: true });\n}"
+  },
+  {
+   "id": "js-vulnerable-090",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "app.post('/api/subscriptions/:subscriptionId/cancel', async (req, res) => {\n  const sub = await stripe.subscriptions.cancel(req.params.subscriptionId);\n  res.json({ status: sub.status });\n});"
+  },
+  {
+   "id": "js-vulnerable-091",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "const routes = express.Router();\nroutes.post('/coupons', couponController.create);\nroutes.delete('/coupons/:code', couponController.remove);\nmodule.exports = routes;"
+  },
+  {
+   "id": "js-vulnerable-092",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "app.get('/api/wallets/:walletId/transactions', (req, res) => {\n  ledger.forWallet(req.params.walletId).then((rows) => res.json(rows));\n});"
+  },
+  {
+   "id": "js-vulnerable-093",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "export async function GET() {\n  const keys = await prisma.apiKey.findMany({ select: { id: true, secret: true, ownerId: true } });\n  return Response.json(keys);\n}"
+  },
+  {
+   "id": "js-vulnerable-094",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "app.get('/api/reports/revenue', async (req, res) => {\n  res.json(await reports.revenue(req.query.from, req.query.to));\n});"
+  },
+  {
+   "id": "js-vulnerable-095",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@Controller('users')\nexport class UsersController {\n  constructor(private readonly users: UsersService) {}\n\n  @Delete(':id')\n  remove(@Param('id') id: string) {\n    return this.users.remove(id);\n  }\n}"
+  },
+  {
+   "id": "js-vulnerable-096",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "server.route({\n  method: 'POST',\n  path: '/admin/users/{id}/promote',\n  handler: (request) => users.promote(request.params.id),\n});"
+  },
+  {
+   "id": "js-vulnerable-097",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "'use server';\n\nexport async function deleteAccount(formData: FormData) {\n  await db.account.delete({ where: { id: String(formData.get('accountId')) } });\n  revalidatePath('/accounts');\n}"
+  },
+  {
+   "id": "js-vulnerable-098",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "export const appRouter = t.router({\n  deleteUser: t.procedure.input(z.string()).mutation(({ input }) => db.user.delete({ where: { id: input } })),\n});"
+  },
+  {
+   "id": "js-vulnerable-099",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "app.get('/debug/env', (req, res) => res.json(process.env));"
+  },
+  {
+   "id": "js-vulnerable-100",
+   "language": "javascript",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "router.get('/api/notifications', async (req, res) => {\n  res.json(await Notification.find({ userId: req.query.userId }));\n});"
+  },
+  {
+   "id": "js-benign-001",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import React, { useEffect, useState } from 'react';\n\nexport function Clock() {\n  const [now, setNow] = useState(() => new Date());\n  useEffect(() => {\n    const id = setInterval(() => setNow(new Date()), 1000);\n    return () => clearInterval(id);\n  }, []);\n  return <time dateTime={now.toISOString()}>It's {now.toLocaleTimeString()}</time>;\n}"
+  },
+  {
+   "id": "js-benign-002",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const { execFile } = require('node:child_process');\nconst { promisify } = require('node:util');\nconst execFileAsync = promisify(execFile);\n\nasync function gitStatus(cwd) {\n  const { stdout } = await execFileAsync('git', ['status', '--porcelain'], { cwd });\n  return stdout.split('\\n').filter(Boolean);\n}\nmodule.exports = { gitStatus };"
+  },
+  {
+   "id": "js-benign-003",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "export function parseDuration(text: string): number {\n  const match = /^(\\d+)(ms|s|m|h)$/.exec(text.trim());\n  if (!match) throw new Error(`invalid duration: ${text}`);\n  const factor = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 }[match[2] as 'ms' | 's' | 'm' | 'h'];\n  return Number(match[1]) * factor;\n}"
+  },
+  {
+   "id": "js-benign-004",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const path = require('path');\nconst fs = require('fs/promises');\n\nasync function loadFixtures(dir) {\n  const names = await fs.readdir(dir);\n  return Promise.all(names.filter((n) => n.endsWith('.json')).map(async (n) => JSON.parse(await fs.readFile(path.join(dir, n), 'utf8'))));\n}"
+  },
+  {
+   "id": "js-benign-005",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "function retry(fn, attempts = 3, delayMs = 200) {\n  return fn().catch((err) => {\n    if (attempts <= 1) throw err;\n    return new Promise((resolve) => setTimeout(resolve, delayMs)).then(() => retry(fn, attempts - 1, delayMs * 2));\n  });\n}"
+  },
+  {
+   "id": "js-benign-006",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import { spawn } from 'child_process';\n\nexport function tailLogs(onLine: (line: string) => void) {\n  const child = spawn('journalctl', ['-u', 'api.service', '-f', '-n', '0']);\n  child.stdout.setEncoding('utf8');\n  child.stdout.on('data', (chunk: string) => chunk.split('\\n').forEach(onLine));\n  return () => child.kill();\n}"
+  },
+  {
+   "id": "js-benign-007",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "export default function SearchBox({ onSearch }) {\n  const [query, setQuery] = useState('');\n  const debounced = useMemo(() => debounce(onSearch, 250), [onSearch]);\n  return (\n    <label>\n      Search\n      <input value={query} onChange={(e) => { setQuery(e.target.value); debounced(e.target.value); }} placeholder=\"Type `/` to focus\" />\n    </label>\n  );\n}"
+  },
+  {
+   "id": "js-benign-008",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const tokens = [];\nconst tokenRe = /\\s*(\\d+\\.?\\d*|[-+*/()])/g;\nlet m;\nwhile ((m = tokenRe.exec(source)) !== null) tokens.push(m[1]);\nconst value = parseTokens(tokens);"
+  },
+  {
+   "id": "js-benign-009",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "#!/usr/bin/env node\nconst { execSync } = require('child_process');\n\nconst branch = execSync('git rev-parse --abbrev-ref HEAD', { encoding: 'utf8' }).trim();\nif (branch !== 'main') {\n  console.error('releases are cut from main');\n  process.exit(1);\n}"
+  },
+  {
+   "id": "js-benign-010",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "class Scheduler {\n  #timers = new Map();\n\n  every(name, ms, task) {\n    this.cancel(name);\n    this.#timers.set(name, setInterval(task, ms));\n  }\n\n  cancel(name) {\n    clearInterval(this.#timers.get(name));\n    this.#timers.delete(name);\n  }\n}"
+  },
+  {
+   "id": "js-benign-011",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "export async function migrate(db: Database) {\n  await db.exec('PRAGMA journal_mode = WAL');\n  await db.exec(`\n    CREATE TABLE IF NOT EXISTS events (\n      id INTEGER PRIMARY KEY,\n      name TEXT NOT NULL,\n      at TEXT DEFAULT CURRENT_TIMESTAMP\n    )\n  `);\n}"
+  },
+  {
+   "id": "js-benign-012",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const Module = require('module');\nconst requireFromHere = Module.createRequire(__filename);\nconst pkg = requireFromHere('./package.json');\nconsole.log(`${pkg.name}@${pkg.version}`);"
+  },
+  {
+   "id": "js-benign-013",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const plugins = ['markdown', 'highlight', 'toc'];\nconst loaded = await Promise.all(plugins.map((name) => import(`./plugins/${name}.js`)));\nloaded.forEach((mod) => mod.register(site));"
+  },
+  {
+   "id": "js-benign-014",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import { z } from 'zod';\n\nconst Expression = z.object({ op: z.enum(['add', 'sub', 'mul']), left: z.number(), right: z.number() });\nconst OPS = { add: (a, b) => a + b, sub: (a, b) => a - b, mul: (a, b) => a * b };\n\nexport function evaluate(input: unknown) {\n  const { op, left, right } = Expression.parse(input);\n  return OPS[op](left, right);\n}"
+  },
+  {
+   "id": "js-benign-015",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "export const Badge = ({ count }: { count: number }) => (\n  <span className=\"badge\" title={`${count} unread`}>\n    {count > 99 ? '99+' : count}\n  </span>\n);"
+  },
+  {
+   "id": "js-benign-016",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "function throttle(fn, wait) {\n  let last = 0;\n  let timer = null;\n  return function throttled(...args) {\n    const now = Date.now();\n    const remaining = wait - (now - last);\n    clearTimeout(timer);\n    if (remaining <= 0) {\n      last = now;\n      fn.apply(this, args);\n    } else {\n      timer = setTimeout(() => { last = Date.now(); fn.apply(this, args); }, remaining);\n    }\n  };\n}"
+  },
+  {
+   "id": "js-benign-017",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const result = await pool.query('SELECT id, email FROM users WHERE id = $1', [id]);\nconst rows = await knex('orders').where({ user_id: id }).orderBy('created_at', 'desc').limit(20);"
+  },
+  {
+   "id": "js-benign-018",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "// Do not replace this with eval(expression): expressions come from the CMS.\nconst value = jsonLogic.apply(rule, data);"
+  },
+  {
+   "id": "js-benign-019",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const child = require('child_process').spawn('node', ['--version']);\nchild.stdout.on('data', (d) => process.stdout.write(d));"
+  },
+  {
+   "id": "js-benign-020",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "export function Tooltip({ children, text }) {\n  const [open, setOpen] = useState(false);\n  const show = () => setOpen(true);\n  const hide = () => setOpen(false);\n  return (\n    <span onMouseEnter={show} onMouseLeave={hide}>\n      {children}\n      {open && <span role=\"tooltip\">{text} — press \"?\" for help</span>}\n    </span>\n  );\n}"
+  },
+  {
+   "id": "js-benign-021",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const fn = (a, b) => a / b / 2;\nconst ratio = fn(width, height);\nconst half = total / 2;\nconst re = /\\/api\\/v(\\d+)\\//;"
+  },
+  {
+   "id": "js-benign-022",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import { Worker } from 'node:worker_threads';\n\nexport function hashInWorker(data: Buffer): Promise<string> {\n  return new Promise((resolve, reject) => {\n    const worker = new Worker(new URL('./hash-worker.js', import.meta.url), { workerData: data });\n    worker.once('message', resolve);\n    worker.once('error', reject);\n  });\n}"
+  },
+  {
+   "id": "js-benign-023",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "gulp.task('styles', () => gulp.src('src/**/*.scss').pipe(sass()).pipe(gulp.dest('dist/css')));\ngulp.task('watch', () => gulp.watch('src/**/*.scss', gulp.series('styles')));"
+  },
+  {
+   "id": "js-benign-024",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const store = configureStore({ reducer: rootReducer, middleware: (getDefault) => getDefault().concat(logger) });\nstore.dispatch({ type: 'app/boot' });"
+  },
+  {
+   "id": "js-benign-025",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const { exec } = require('@actions/exec');\nconst core = require('@actions/core');\n\nasync function run() {\n  await exec('npm', ['ci']);\n  await exec('npm', ['test', '--', '--coverage']);\n  core.setOutput('done', 'true');\n}\nrun();"
+  },
+  {
+   "id": "js-benign-026",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "process.on('unhandledRejection', (reason) => {\n  logger.error({ reason }, 'unhandled rejection');\n  process.exitCode = 1;\n});"
+  },
+  {
+   "id": "js-benign-027",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "export const formatBytes = (n: number) =>\n  n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`;"
+  },
+  {
+   "id": "js-benign-028",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const output = require('child_process').execFileSync('uname', ['-sr'], { encoding: 'utf8' });\nconsole.log(output.trim());"
+  },
+  {
+   "id": "js-benign-029",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "async function runQuery(sql, params) {\n  const statement = await connection.prepare(sql);\n  try {\n    return await statement.execute(params);\n  } finally {\n    await statement.close();\n  }\n}"
+  },
+  {
+   "id": "js-benign-030",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const help = `\nUsage: tool <command>\n\n  exec <cmd>    run a command in the container (see docs: eval is never used)\n  spawn <name>  start a new worker\n`;\nconsole.log(help);"
+  },
+  {
+   "id": "js-benign-031",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "window.requestIdleCallback(() => prefetch('/dashboard'));\ndocument.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });"
+  },
+  {
+   "id": "js-benign-032",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import cluster from 'node:cluster';\nimport os from 'node:os';\n\nif (cluster.isPrimary) {\n  for (let i = 0; i < os.cpus().length; i++) cluster.fork();\n} else {\n  startServer();\n}"
+  },
+  {
+   "id": "js-benign-033",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const compiled = ajv.compile(schema);\nif (!compiled(payload)) throw new ValidationError(compiled.errors);"
+  },
+  {
+   "id": "js-benign-034",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "export function useInterval(callback: () => void, delay: number | null) {\n  const saved = useRef(callback);\n  useEffect(() => { saved.current = callback; }, [callback]);\n  useEffect(() => {\n    if (delay === null) return;\n    const id = setInterval(() => saved.current(), delay);\n    return () => clearInterval(id);\n  }, [delay]);\n}"
+  },
+  {
+   "id": "js-benign-035",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "rce",
+   "code": "const { spawnSync } = require('child_process');\nconst res = spawnSync('tsc', ['--noEmit', '-p', 'tsconfig.json'], { stdio: 'inherit' });\nprocess.exit(res.status ?? 1);"
+  },
+  {
+   "id": "js-benign-036",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "export async function loadConfig(path: string): Promise<Config> {\n  const text = await readFile(path, 'utf8');\n  return ConfigSchema.parse(JSON.parse(text));\n}"
+  },
+  {
+   "id": "js-benign-037",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import yaml from 'js-yaml';\nimport fs from 'node:fs';\n\nconst workflow = yaml.load(fs.readFileSync('.github/workflows/ci.yml', 'utf8'));\nconsole.log(Object.keys(workflow.jobs));"
+  },
+  {
+   "id": "js-benign-038",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "const session = JSON.parse(Buffer.from(req.cookies.session, 'base64url').toString('utf8'));\nif (!verifySignature(session, req.cookies['session.sig'])) return res.sendStatus(401);"
+  },
+  {
+   "id": "js-benign-039",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "function useLocalStorage(key, initial) {\n  const [value, setValue] = useState(() => {\n    try {\n      const raw = window.localStorage.getItem(key);\n      return raw === null ? initial : JSON.parse(raw);\n    } catch {\n      return initial;\n    }\n  });\n  return [value, setValue];\n}"
+  },
+  {
+   "id": "js-benign-040",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import superjson from 'superjson';\nexport const transformer = superjson;\nconst restored = superjson.parse<{ createdAt: Date }>(payload);"
+  },
+  {
+   "id": "js-benign-041",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "const { deserialize, serialize } = require('bson');\nconst bytes = serialize({ a: 1 });\nconst doc = deserialize(bytes);"
+  },
+  {
+   "id": "js-benign-042",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "class EventSerializer {\n  static deserialize(json) {\n    const data = JSON.parse(json);\n    return new Event(data.type, new Date(data.at), data.payload);\n  }\n}\nconst event = EventSerializer.deserialize(message.body);"
+  },
+  {
+   "id": "js-benign-043",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "// eval('(' + json + ')') was used here until v2; JSON.parse handles every payload we produce\nconst data = JSON.parse(response);"
+  },
+  {
+   "id": "js-benign-044",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "const params = Object.fromEntries(new URL(request.url).searchParams);\nconst page = Number.parseInt(params.page ?? '1', 10);"
+  },
+  {
+   "id": "js-benign-045",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import { decode } from '@msgpack/msgpack';\nsocket.addEventListener('message', (e) => handle(decode(new Uint8Array(e.data))));"
+  },
+  {
+   "id": "js-benign-046",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "const snapshot = structuredClone(state);\nhistory.push(snapshot);"
+  },
+  {
+   "id": "js-benign-047",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "const toml = require('toml');\nconst cargo = toml.parse(fs.readFileSync('Cargo.toml', 'utf8'));"
+  },
+  {
+   "id": "js-benign-048",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "const claims = jose.decodeJwt(token);\nconst { payload } = await jose.jwtVerify(token, key, { issuer: 'https://id.example.com' });"
+  },
+  {
+   "id": "js-benign-049",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "const records = parse(csvText, { columns: true, skip_empty_lines: true, trim: true });"
+  },
+  {
+   "id": "js-benign-050",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "const blocklist = new Set(['node-serialize', 'serialize-to-js']);\nconst offenders = Object.keys(pkg.dependencies ?? {}).filter((name) => blocklist.has(name));\nif (offenders.length) throw new Error('unsafe serializers: ' + offenders.join(', '));"
+  },
+  {
+   "id": "js-benign-051",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "const xml = new XMLParser({ ignoreAttributes: false }).parse(feedText);\nconst items = xml.rss.channel.item;"
+  },
+  {
+   "id": "js-benign-052",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "export const deserializeUser = (id, done) => User.findById(id).then((user) => done(null, user), done);\npassport.deserializeUser(deserializeUser);"
+  },
+  {
+   "id": "js-benign-053",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "const body = await request.json();\nconst input = CreateOrder.safeParse(body);\nif (!input.success) return Response.json(input.error.flatten(), { status: 400 });"
+  },
+  {
+   "id": "js-benign-054",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "const cache = new Map(JSON.parse(await fs.readFile(cacheFile, 'utf8')));"
+  },
+  {
+   "id": "js-benign-055",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "const message = protobuf.Message.decode(buffer);\nconst plain = protobuf.Message.toObject(message, { enums: String });"
+  },
+  {
+   "id": "js-benign-056",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "const express = require('express');\nconst { requireAuth, requireRole } = require('./middleware/auth');\nconst router = express.Router();\n\nrouter.use(requireAuth);\nrouter.get('/admin/users', requireRole('admin'), listUsers);\nrouter.delete('/admin/users/:id', requireRole('admin'), removeUser);\n\nmodule.exports = router;"
+  },
+  {
+   "id": "js-benign-057",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "import axios from 'axios';\n\nexport async function createOrder(items) {\n  const { data } = await axios.post('/api/orders', { items });\n  return data;\n}\n\nexport const removeOrder = (id) => axios.delete(`/api/orders/${id}`);"
+  },
+  {
+   "id": "js-benign-058",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "import { getServerSession } from 'next-auth';\nimport { authOptions } from '@/lib/auth';\n\nexport async function DELETE(_req: Request, { params }: { params: { id: string } }) {\n  const session = await getServerSession(authOptions);\n  if (!session) return new Response('Unauthorized', { status: 401 });\n  await prisma.post.deleteMany({ where: { id: params.id, authorId: session.user.id } });\n  return new Response(null, { status: 204 });\n}"
+  },
+  {
+   "id": "js-benign-059",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "const request = require('supertest');\nconst app = require('../src/app');\n\ndescribe('admin API', () => {\n  it('rejects anonymous callers', async () => {\n    await request(app).delete('/admin/users/1').expect(401);\n    await request(app).post('/api/orders').send({}).expect(401);\n  });\n});"
+  },
+  {
+   "id": "js-benign-060",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.get('/', (req, res) => res.render('index', { title: 'Welcome' }));\napp.get('/pricing', (req, res) => res.render('pricing'));\napp.get('/blog/:slug', async (req, res) => res.render('post', { post: await posts.bySlug(req.params.slug) }));"
+  },
+  {
+   "id": "js-benign-061",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "export async function fetchProfile(id: string) {\n  const res = await fetch(`/api/users/${id}`, { credentials: 'include' });\n  if (!res.ok) throw new Error('failed to load profile');\n  return res.json();\n}\n\nexport const api = {\n  post: (path: string, body: unknown) => fetch(path, { method: 'POST', body: JSON.stringify(body) }),\n};\napi.post('/api/items', { name: 'x' });"
+  },
+  {
+   "id": "js-benign-062",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "const router = require('express').Router();\nconst passport = require('passport');\n\nrouter.post('/login', passport.authenticate('local'), (req, res) => res.json({ id: req.user.id }));\nrouter.post('/register', validate(registerSchema), register);\nrouter.post('/logout', (req, res) => req.logout(() => res.sendStatus(204)));\n\nmodule.exports = router;"
+  },
+  {
+   "id": "js-benign-063",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "fastify.register(async (instance) => {\n  instance.addHook('onRequest', instance.authenticate);\n  instance.post('/api/projects', async (request) => projects.create(request.user.id, request.body));\n  instance.delete('/api/projects/:id', async (request) => projects.remove(request.user.id, request.params.id));\n});"
+  },
+  {
+   "id": "js-benign-064",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.post('/api/orders', async (req, res) => {\n  if (!req.isAuthenticated()) return res.status(401).json({ error: 'login required' });\n  const order = await Order.create({ ...req.body, userId: req.user.id });\n  res.status(201).json(order);\n});"
+  },
+  {
+   "id": "js-benign-065",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "export const config = { matcher: ['/dashboard/:path*', '/api/private/:path*'] };\n\nexport async function middleware(request: NextRequest) {\n  const token = await getToken({ req: request });\n  if (!token) return NextResponse.redirect(new URL('/login', request.url));\n  return NextResponse.next();\n}"
+  },
+  {
+   "id": "js-benign-066",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.get('/healthz', (_req, res) => res.json({ ok: true, uptime: process.uptime() }));\napp.get('/version', (_req, res) => res.type('text').send(process.env.GIT_SHA ?? 'dev'));"
+  },
+  {
+   "id": "js-benign-067",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "const http = axios.create({ baseURL: process.env.API_URL, timeout: 5000 });\nhttp.interceptors.request.use((config) => ({ ...config, headers: { ...config.headers, Authorization: `Bearer ${getToken()}` } }));\nexport const deleteUser = (id) => http.delete(`/admin/users/${id}`);\nexport const updateSettings = (settings) => http.put('/api/settings', settings);"
+  },
+  {
+   "id": "js-benign-068",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.use('/api', verifyJwt, apiRouter);\napiRouter.post('/notes', createNote);\napiRouter.delete('/notes/:id', deleteNote);"
+  },
+  {
+   "id": "js-benign-069",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "import { auth } from '@clerk/nextjs/server';\n\nexport async function POST(request: Request) {\n  const { userId } = auth();\n  if (!userId) return new Response('Unauthorized', { status: 401 });\n  const body = await request.json();\n  return Response.json(await createDocument(userId, body), { status: 201 });\n}"
+  },
+  {
+   "id": "js-benign-070",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "router.post('/webhooks/github', express.raw({ type: '*/*' }), (req, res) => {\n  const expected = 'sha256=' + crypto.createHmac('sha256', SECRET).update(req.body).digest('hex');\n  if (!crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(req.get('x-hub-signature-256') ?? ''))) return res.sendStatus(401);\n  queue.add(JSON.parse(req.body));\n  res.sendStatus(202);\n});"
+  },
+  {
+   "id": "js-benign-071",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "const useCreatePost = () =>\n  useMutation({\n    mutationFn: (post) => client.post('/api/posts', post).then((r) => r.data),\n    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['posts'] }),\n  });"
+  },
+  {
+   "id": "js-benign-072",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.get('/products', listProducts);\napp.get('/products/:id', showProduct);\napp.get('/categories/:slug/products', listByCategory);"
+  },
+  {
+   "id": "js-benign-073",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "const app = new Hono();\napp.use('/api/*', bearerAuth({ token: env.API_TOKEN }));\napp.post('/api/jobs', async (c) => c.json(await enqueue(await c.req.json()), 202));\napp.get('/', (c) => c.text('ok'));"
+  },
+  {
+   "id": "js-benign-074",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "it('creates an item', async () => {\n  fetchMock.post('/api/items', { status: 201, body: { id: 1 } });\n  const item = await createItem({ name: 'x' });\n  expect(item.id).toBe(1);\n});"
+  },
+  {
+   "id": "js-benign-075",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "router.get('/api/users/:id', ensureLoggedIn, async (req, res) => {\n  if (req.user.id !== req.params.id && !req.user.isAdmin) return res.sendStatus(403);\n  res.json(await User.findById(req.params.id).select('-passwordHash'));\n});"
+  },
+  {
+   "id": "js-benign-076",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "export default withIronSessionApiRoute(async function handler(req, res) {\n  if (!req.session.user) return res.status(401).end();\n  if (req.method === 'POST') return res.json(await saveDraft(req.session.user.id, req.body));\n  res.status(405).end();\n}, sessionOptions);"
+  },
+  {
+   "id": "js-benign-077",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.post('/api/newsletter/subscribe', rateLimiter, async (req, res) => {\n  await list.add(String(req.body.email).toLowerCase());\n  res.status(202).end();\n});"
+  },
+  {
+   "id": "js-benign-078",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "const socket = io('/admin', { auth: { token } });\nsocket.emit('subscribe', { channel: 'metrics' });"
+  },
+  {
+   "id": "js-benign-079",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.post('/api/contact', async (req, res) => {\n  await mail.send({ to: 'hello@example.com', subject: 'Contact form', text: String(req.body.message).slice(0, 5000) });\n  res.json({ sent: true });\n});"
+  },
+  {
+   "id": "js-benign-080",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "export async function GET(request: Request) {\n  const { searchParams } = new URL(request.url);\n  const posts = await prisma.post.findMany({ where: { published: true }, take: Number(searchParams.get('take') ?? 10) });\n  return Response.json(posts);\n}"
+  },
+  {
+   "id": "js-benign-081",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "const cache = new LRUCache({ max: 500 });\ncache.set('/admin/stats', stats);\nconst cached = cache.get('/admin/stats');\ncache.delete('/api/users/42');"
+  },
+  {
+   "id": "js-benign-082",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "adminRouter.use(requireAuth, requireRole('admin'));\nadminRouter.get('/audit', showAudit);\nadminRouter.post('/flags', setFlag);\napp.use('/admin', adminRouter);"
+  },
+  {
+   "id": "js-benign-083",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.post('/api/search', (req, res) => {\n  res.json(index.search(String(req.body.query ?? ''), { limit: 20 }));\n});"
+  },
+  {
+   "id": "js-benign-084",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "const res = await ky.post('/api/uploads', { body: formData }).json();\nawait ky.delete(`/api/uploads/${res.id}`);"
+  },
+  {
+   "id": "js-benign-085",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "router.put('/api/cart', (req, res) => {\n  req.session.cart = normalizeCart(req.body);\n  res.json(req.session.cart);\n});"
+  },
+  {
+   "id": "js-benign-086",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.post('/api/feedback', (req, res) => {\n  feedback.insert({ text: String(req.body.text).slice(0, 2000), page: req.body.page });\n  res.status(201).end();\n});"
+  },
+  {
+   "id": "js-benign-087",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "import { ordersController } from '../controllers/orders';\n// authentication is applied in app.ts: app.use('/api', authenticate, routes)\nroutes.post('/orders', ordersController.create);\nroutes.delete('/orders/:id', ordersController.cancel);"
+  },
+  {
+   "id": "js-benign-088",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "export async function POST(request: Request) {\n  const { email } = await request.json();\n  await sendPasswordResetEmail(email);\n  return Response.json({ ok: true });\n}"
+  },
+  {
+   "id": "js-benign-089",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.post('/api/metrics/pageview', (req, res) => {\n  analytics.track('pageview', { path: req.body.path, referrer: req.get('referer') });\n  res.sendStatus(204);\n});"
+  },
+  {
+   "id": "js-benign-090",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.patch('/api/todos/:id', async (req, res) => {\n  const todo = await Todo.findOneAndUpdate({ _id: req.params.id, owner: res.locals.user.id }, req.body, { new: true });\n  if (!todo) return res.sendStatus(404);\n  res.json(todo);\n});"
+  },
+  {
+   "id": "js-benign-091",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "const mockServer = setupServer(\n  rest.post('/api/login', (_req, res, ctx) => res(ctx.json({ token: 't' }))),\n  rest.delete('/admin/users/:id', (_req, res, ctx) => res(ctx.status(204)))\n);"
+  },
+  {
+   "id": "js-benign-092",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "export const DELETE = withApiAuthRequired(async function remove(req) {\n  const { user } = await getSession();\n  await removeSubscription(user.sub);\n  return new Response(null, { status: 204 });\n});"
+  },
+  {
+   "id": "js-benign-093",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "server.get('/static/*', serveStatic({ root: './public' }));\nserver.get('/robots.txt', (req, res, next) => { res.sendRaw('User-agent: *\\nDisallow:\\n'); next(); });"
+  },
+  {
+   "id": "js-benign-094",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.post('/graphql', graphqlHTTP((req) => ({ schema, context: { user: req.user }, graphiql: false })));"
+  },
+  {
+   "id": "js-benign-095",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "function OrdersPage() {\n  const { data } = useSWR('/api/orders', fetcher);\n  const cancel = (id) => api.delete(`/api/orders/${id}`).then(() => mutate('/api/orders'));\n  return <ul>{data?.map((o) => <li key={o.id}>{o.total} <button onClick={() => cancel(o.id)}>Cancel</button></li>)}</ul>;\n}"
+  },
+  {
+   "id": "js-benign-096",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.put('/api/votes/:pollId', (req, res) => {\n  polls.vote(req.params.pollId, req.body.option, req.ip);\n  res.sendStatus(204);\n});"
+  },
+  {
+   "id": "js-benign-097",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "router.post('/api/comments', hcaptcha.validate, async (req, res) => {\n  const comment = await Comment.create({ postId: req.body.postId, name: req.body.name, body: req.body.body });\n  res.status(201).json(comment);\n});"
+  },
+  {
+   "id": "js-benign-098",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.delete('/api/keys/:keyId', apiKeyAuth, async (req, res) => {\n  await keys.revoke(req.params.keyId, req.account.id);\n  res.sendStatus(204);\n});"
+  },
+  {
+   "id": "js-benign-099",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "export async function PUT(request: Request, { params }: { params: { id: string } }) {\n  const session = await auth();\n  if (session?.user.role !== 'admin') return new Response('Forbidden', { status: 403 });\n  return Response.json(await prisma.product.update({ where: { id: params.id }, data: await request.json() }));\n}"
+  },
+  {
+   "id": "js-benign-100",
+   "language": "javascript",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app.get('/users/:username', async (req, res) => {\n  const user = await User.findOne({ username: req.params.username }, 'username avatar bio');\n  if (!user) return res.sendStatus(404);\n  res.render('profile', { user });\n});"
+  },
+  {
+   "id": "py-vulnerable-001",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import subprocess\nfrom flask import Flask, request, jsonify\n\napp = Flask(__name__)\n\n\n@app.route(\"/api/dns\")\ndef dns_lookup():\n    domain = request.args.get(\"domain\", \"\")\n    output = subprocess.check_output(f\"dig +short {domain}\", shell=True, text=True)\n    return jsonify(records=output.split())"
+  },
+  {
+   "id": "py-vulnerable-002",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import os\n\n\nclass GitRepo:\n    def __init__(self, path):\n        self.path = path\n\n    def checkout(self, branch):\n        return os.system(\"git -C %s checkout %s\" % (self.path, branch))"
+  },
+  {
+   "id": "py-vulnerable-003",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "def evaluate_formula(cells: dict, formula: str) -> float:\n    \"\"\"Evaluate a spreadsheet formula such as `A1 * 2 + B3`.\"\"\"\n    return eval(formula, {\"__builtins__\": {}}, cells)"
+  },
+  {
+   "id": "py-vulnerable-004",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import subprocess\n\n\ndef transcode(src: str, preset: str) -> int:\n    command = \"ffmpeg -i \" + src + \" -preset \" + preset + \" out.mp4\"\n    process = subprocess.Popen(command, shell=True, stdout=subprocess.DEVNULL)\n    return process.wait()"
+  },
+  {
+   "id": "py-vulnerable-005",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "from fastapi import FastAPI\nfrom pydantic import BaseModel\n\napp = FastAPI()\n\n\nclass Snippet(BaseModel):\n    source: str\n\n\n@app.post(\"/run\")\nasync def run(snippet: Snippet):\n    scope: dict = {}\n    exec(snippet.source, scope)\n    return {\"result\": scope.get(\"result\")}"
+  },
+  {
+   "id": "py-vulnerable-006",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import os\n\n\ndef thumbnail(path, size):\n    target = f\"{path}.{size}.png\"\n    os.popen(f'convert \"{path}\" -thumbnail {size}x{size} \"{target}\"').read()\n    return target"
+  },
+  {
+   "id": "py-vulnerable-007",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import asyncio\n\n\nasync def ping(host: str, count: int = 3) -> str:\n    proc = await asyncio.create_subprocess_shell(\n        f\"ping -c {count} {host}\",\n        stdout=asyncio.subprocess.PIPE,\n        stderr=asyncio.subprocess.STDOUT,\n    )\n    out, _ = await proc.communicate()\n    return out.decode()"
+  },
+  {
+   "id": "py-vulnerable-008",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "def load_plugin(name):\n    module = __import__(\"plugins.\" + name, fromlist=[\"register\"])\n    return module.register()"
+  },
+  {
+   "id": "py-vulnerable-009",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import subprocess\nfrom django.http import HttpResponse\n\n\ndef package_info(request):\n    name = request.GET[\"name\"]\n    result = subprocess.run(\"pip show \" + name, shell=True, capture_output=True, text=True)\n    return HttpResponse(result.stdout, content_type=\"text/plain\")"
+  },
+  {
+   "id": "py-vulnerable-010",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "from subprocess import call\n\n\ndef archive_logs(pattern):\n    return call(\"tar czf /tmp/logs.tgz \" + pattern, shell=True)"
+  },
+  {
+   "id": "py-vulnerable-011",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import subprocess\n\n\ndef publish(tag, registry):\n    for step in (\n        f\"docker tag app:latest {registry}/app:{tag}\",\n        f\"docker push {registry}/app:{tag}\",\n    ):\n        subprocess.check_call(step, shell=True)"
+  },
+  {
+   "id": "py-vulnerable-012",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "class RuleEngine:\n    def __init__(self):\n        self._compiled = {}\n\n    def compile_rule(self, rule_id, expression):\n        self._compiled[rule_id] = compile(expression, f\"<rule {rule_id}>\", \"eval\")\n\n    def matches(self, rule_id, record):\n        return bool(eval(self._compiled[rule_id], {}, {\"r\": record}))"
+  },
+  {
+   "id": "py-vulnerable-013",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import os\nfrom celery import shared_task\n\n\n@shared_task\ndef backup_database(name):\n    os.system(f\"pg_dump {name} | gzip > /backups/{name}.sql.gz\")"
+  },
+  {
+   "id": "py-vulnerable-014",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import subprocess\n\n\ndef lint(files, fix=False):\n    cmd = \"ruff check \" + (\"--fix \" if fix else \"\") + \" \".join(files)\n    return subprocess.getoutput(cmd)"
+  },
+  {
+   "id": "py-vulnerable-015",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "def apply_transform(row, transform_source):\n    transform = eval(\"lambda row: \" + transform_source)\n    return transform(row)"
+  },
+  {
+   "id": "py-vulnerable-016",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import os\n\n\ndef notify(title, message):\n    if sys.platform == \"darwin\":\n        os.system(f\"osascript -e 'display notification \\\"{message}\\\" with title \\\"{title}\\\"'\")\n    else:\n        os.system(f'notify-send \"{title}\" \"{message}\"')"
+  },
+  {
+   "id": "py-vulnerable-017",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import subprocess\n\n\n@router.post(\"/scan\")\nasync def scan(file: UploadFile):\n    path = f\"/tmp/uploads/{file.filename}\"\n    with open(path, \"wb\") as fh:\n        fh.write(await file.read())\n    result = subprocess.run(f\"clamscan {path}\", shell=True, capture_output=True)\n    return {\"clean\": result.returncode == 0}"
+  },
+  {
+   "id": "py-vulnerable-018",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import subprocess as sp\n\n\ndef who_owns(port):\n    out = sp.check_output(\"lsof -i :%s -t\" % port, shell=True)\n    return [int(pid) for pid in out.split()]"
+  },
+  {
+   "id": "py-vulnerable-019",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "def to_python(value: str):\n    \"\"\"Convert a config value ('1', 'True', '[1, 2]') to a Python object.\"\"\"\n    try:\n        return eval(value)\n    except Exception:\n        return value"
+  },
+  {
+   "id": "py-vulnerable-020",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import os\n\n\ndef deploy(branch):\n    os.chdir(\"/srv/app\")\n    os.system(\"git pull origin \" + branch + \" && make build\")"
+  },
+  {
+   "id": "py-vulnerable-021",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import subprocess\n\n\nclass Runner:\n    def run(self, job):\n        proc = subprocess.Popen(\n            [\"bash\", \"-lc\", job[\"command\"]],\n            cwd=job.get(\"cwd\"),\n            stdout=subprocess.PIPE,\n        )\n        return proc.communicate()[0]"
+  },
+  {
+   "id": "py-vulnerable-022",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "namespace = {\"math\": math}\nexec(compile(user_script, \"<user>\", \"exec\"), namespace)\nmain = namespace.get(\"main\")"
+  },
+  {
+   "id": "py-vulnerable-023",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import os\n\n\ndef diff_stat(base, head):\n    with os.popen(\"git diff --stat %s...%s\" % (base, head)) as pipe:\n        return pipe.read()"
+  },
+  {
+   "id": "py-vulnerable-024",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "from subprocess import Popen, PIPE\n\n\ndef grep(pattern, path):\n    p = Popen(\"grep -rn '%s' %s\" % (pattern, path), shell=True, stdout=PIPE)\n    return p.stdout.read().decode()"
+  },
+  {
+   "id": "py-vulnerable-025",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "@bot.command(name=\"calc\")\nasync def calc(ctx, *, expression: str):\n    await ctx.send(str(eval(expression)))"
+  },
+  {
+   "id": "py-vulnerable-026",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import subprocess\n\n\ndef resize(path: str, width: int) -> None:\n    subprocess.run(f\"mogrify -resize {width} {path}\", shell=True, check=True)"
+  },
+  {
+   "id": "py-vulnerable-027",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import os\n\n\nclass ServiceManager:\n    COMMANDS = {\"restart\": \"systemctl restart {}\", \"status\": \"systemctl status {}\"}\n\n    def run(self, action, service):\n        return os.system(self.COMMANDS[action].format(service))"
+  },
+  {
+   "id": "py-vulnerable-028",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "def make_comparator(field, direction):\n    op = \">\" if direction == \"asc\" else \"<\"\n    return eval(f\"lambda a, b: 1 if a['{field}'] {op} b['{field}'] else -1\")"
+  },
+  {
+   "id": "py-vulnerable-029",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import subprocess\n\n\ndef kill_by_name(name):\n    subprocess.call(f\"pkill -f {name}\", shell=True)"
+  },
+  {
+   "id": "py-vulnerable-030",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import os\n\n\ndef view_log(request):\n    filename = request.GET.get(\"file\", \"app.log\")\n    return HttpResponse(os.popen(\"tail -n 200 /var/log/\" + filename).read())"
+  },
+  {
+   "id": "py-vulnerable-031",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import subprocess\n\n\ndef helper(cmd):\n    return subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout\n\n\ndef disk_usage(path):\n    return helper(\"du -sh \" + path)"
+  },
+  {
+   "id": "py-vulnerable-032",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import importlib\n\n\ndef dispatch(event):\n    handler = importlib.import_module(event[\"handler\"])\n    return handler.handle(event)"
+  },
+  {
+   "id": "py-vulnerable-033",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "from jinja2 import Environment\n\nenv = Environment()\n\n\ndef preview(template_source, context):\n    return env.from_string(template_source).render(**context)"
+  },
+  {
+   "id": "py-vulnerable-034",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import os\n\nos.execl(\"/bin/sh\", \"sh\", \"-c\", command_from_queue)"
+  },
+  {
+   "id": "py-vulnerable-035",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import subprocess\n\n\ndef unzip(archive, target):\n    subprocess.run(\"unzip -o {} -d {}\".format(archive, target), shell=True)"
+  },
+  {
+   "id": "py-vulnerable-036",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "def settings_from_file(path):\n    settings = {}\n    with open(path) as fh:\n        exec(fh.read(), settings)\n    return settings"
+  },
+  {
+   "id": "py-vulnerable-037",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import os\n\n\ndef send_report(recipient, subject):\n    os.system('echo \"see attachment\" | mail -s \"' + subject + '\" -a /tmp/report.pdf ' + recipient)"
+  },
+  {
+   "id": "py-vulnerable-038",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "runner = getattr(os, action_name)\nrunner(argument)"
+  },
+  {
+   "id": "py-vulnerable-039",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "import pexpect\n\nchild = pexpect.spawn(\"/bin/bash\", [\"-c\", user_command])\nchild.expect(pexpect.EOF)"
+  },
+  {
+   "id": "py-vulnerable-040",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "rce",
+   "code": "@app.route(\"/hello\")\ndef hello():\n    name = request.args.get(\"name\", \"world\")\n    return render_template_string(\"<h1>Hello \" + name + \"</h1>\")"
+  },
+  {
+   "id": "py-vulnerable-041",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import base64\nimport pickle\n\nfrom flask import request\n\n\n@app.route(\"/dashboard\")\ndef dashboard():\n    session = pickle.loads(base64.b64decode(request.cookies[\"session\"]))\n    return render_template(\"dashboard.html\", user=session[\"user\"])"
+  },
+  {
+   "id": "py-vulnerable-042",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import yaml\n\n\ndef load_pipeline(path):\n    with open(path) as fh:\n        return yaml.load(fh)"
+  },
+  {
+   "id": "py-vulnerable-043",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import pickle\n\n\nclass DiskCache:\n    def __init__(self, directory):\n        self.directory = directory\n\n    def get(self, key):\n        with open(os.path.join(self.directory, key), \"rb\") as fh:\n            return pickle.load(fh)"
+  },
+  {
+   "id": "py-vulnerable-044",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "from pickle import loads\n\n\ndef on_message(channel, method, properties, body):\n    task = loads(body)\n    task.execute()\n    channel.basic_ack(method.delivery_tag)"
+  },
+  {
+   "id": "py-vulnerable-045",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import yaml\nfrom fastapi import Body\n\n\n@app.post(\"/config\")\nasync def upload_config(raw: str = Body(..., media_type=\"text/plain\")):\n    config = yaml.load(raw, Loader=yaml.Loader)\n    return {\"keys\": list(config)}"
+  },
+  {
+   "id": "py-vulnerable-046",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import marshal\n\n\ndef read_bytecode(blob: bytes):\n    code = marshal.loads(blob)\n    return code.co_names"
+  },
+  {
+   "id": "py-vulnerable-047",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import jsonpickle\n\n\ndef restore_state(serialized: str):\n    return jsonpickle.decode(serialized)"
+  },
+  {
+   "id": "py-vulnerable-048",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import shelve\n\n\ndef load_profile(username):\n    with shelve.open(f\"/data/profiles/{username}\") as db:\n        return dict(db)"
+  },
+  {
+   "id": "py-vulnerable-049",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import pickle as pk\nimport redis\n\nr = redis.Redis()\n\n\ndef cached(key):\n    blob = r.get(key)\n    return pk.loads(blob) if blob else None"
+  },
+  {
+   "id": "py-vulnerable-050",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import dill\n\n\ndef run_remote(payload: bytes):\n    fn, args = dill.loads(payload)\n    return fn(*args)"
+  },
+  {
+   "id": "py-vulnerable-051",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import yaml\n\n\ndef parse_front_matter(text):\n    _, header, body = text.split(\"---\", 2)\n    return yaml.unsafe_load(header), body"
+  },
+  {
+   "id": "py-vulnerable-052",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import pandas as pd\n\n\n@app.post(\"/datasets\")\nasync def upload_dataset(file: UploadFile):\n    frame = pd.read_pickle(file.file)\n    return {\"rows\": len(frame)}"
+  },
+  {
+   "id": "py-vulnerable-053",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import joblib\n\n\ndef load_model(path):\n    return joblib.load(path)\n\n\nmodel = load_model(request.form[\"model_path\"])"
+  },
+  {
+   "id": "py-vulnerable-054",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import numpy as np\n\n\ndef read_embeddings(upload):\n    return np.load(upload, allow_pickle=True)"
+  },
+  {
+   "id": "py-vulnerable-055",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import torch\n\n\ndef restore(checkpoint_url):\n    path = download(checkpoint_url)\n    return torch.load(path, map_location=\"cpu\")"
+  },
+  {
+   "id": "py-vulnerable-056",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import pickle\nimport socketserver\n\n\nclass Handler(socketserver.StreamRequestHandler):\n    def handle(self):\n        message = pickle.Unpickler(self.rfile).load()\n        self.server.dispatch(message)"
+  },
+  {
+   "id": "py-vulnerable-057",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "from yaml import load, Loader\n\n\ndef read_manifest(stream):\n    return load(stream, Loader=Loader)"
+  },
+  {
+   "id": "py-vulnerable-058",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import cloudpickle\n\n\ndef submit(blob):\n    function = cloudpickle.loads(blob)\n    return executor.submit(function)"
+  },
+  {
+   "id": "py-vulnerable-059",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import pickle\nimport zlib\n\n\ndef decode_cookie(value):\n    return pickle.loads(zlib.decompress(base64.urlsafe_b64decode(value)))"
+  },
+  {
+   "id": "py-vulnerable-060",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import yaml\n\ndocuments = list(yaml.load_all(request.data, Loader=yaml.FullLoader))"
+  },
+  {
+   "id": "py-vulnerable-061",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import cPickle\n\n\ndef recv_object(sock):\n    size = struct.unpack(\"!I\", sock.recv(4))[0]\n    return cPickle.loads(sock.recv(size))"
+  },
+  {
+   "id": "py-vulnerable-062",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "state = eval(request.cookies.get(\"state\", \"{}\"))"
+  },
+  {
+   "id": "py-vulnerable-063",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "from ruamel.yaml import YAML\n\nyaml = YAML(typ=\"unsafe\")\nconfig = yaml.load(uploaded_text)"
+  },
+  {
+   "id": "py-vulnerable-064",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "serializer = SERIALIZERS[request.headers[\"X-Format\"]]\nobj = serializer.loads(request.data)"
+  },
+  {
+   "id": "py-vulnerable-065",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "deserialization",
+   "code": "import pickle\n\nunpickle = pickle.loads\njobs = [unpickle(raw) for raw in queue.drain()]"
+  },
+  {
+   "id": "py-vulnerable-066",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "from flask import Flask, jsonify, request\n\napp = Flask(__name__)\n\n\n@app.route(\"/admin/users\")\ndef list_users():\n    return jsonify([u.to_dict() for u in User.query.all()])\n\n\n@app.route(\"/admin/users/<int:user_id>\", methods=[\"DELETE\"])\ndef delete_user(user_id):\n    User.query.filter_by(id=user_id).delete()\n    db.session.commit()\n    return \"\", 204"
+  },
+  {
+   "id": "py-vulnerable-067",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "from fastapi import APIRouter, Depends\nfrom sqlalchemy.orm import Session\n\nrouter = APIRouter(prefix=\"/projects\")\n\n\n@router.delete(\"/{project_id}\")\ndef delete_project(project_id: int, db: Session = Depends(get_db)):\n    db.query(Project).filter(Project.id == project_id).delete()\n    db.commit()\n    return {\"deleted\": True}"
+  },
+  {
+   "id": "py-vulnerable-068",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.route(\"/api/accounts/<int:account_id>/withdraw\", methods=[\"POST\"])\ndef withdraw(account_id):\n    account = Account.query.get_or_404(account_id)\n    account.balance -= int(request.json[\"amount\"])\n    db.session.commit()\n    return jsonify(balance=account.balance)"
+  },
+  {
+   "id": "py-vulnerable-069",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.put(\"/users/{user_id}/email\")\nasync def change_email(user_id: int, body: EmailIn, db: AsyncSession = Depends(get_session)):\n    await users.update_email(db, user_id, body.email)\n    return Response(status_code=204)"
+  },
+  {
+   "id": "py-vulnerable-070",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "bp = Blueprint(\"invoices\", __name__, url_prefix=\"/api/invoices\")\n\n\n@bp.route(\"/<int:invoice_id>/void\", methods=[\"POST\"])\ndef void_invoice(invoice_id):\n    invoice = Invoice.query.get(invoice_id)\n    invoice.status = \"void\"\n    db.session.commit()\n    return jsonify(invoice.as_dict())"
+  },
+  {
+   "id": "py-vulnerable-071",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.get(\"/api/orders/{order_id}\")\nasync def read_order(order_id: int, db: AsyncSession = Depends(get_session)):\n    result = await db.execute(select(Order).where(Order.id == order_id))\n    return result.scalar_one()"
+  },
+  {
+   "id": "py-vulnerable-072",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.patch(\"/api/settings\")\ndef patch_settings(patch: dict):\n    settings.update(patch)\n    return settings"
+  },
+  {
+   "id": "py-vulnerable-073",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "admin = Blueprint(\"admin\", __name__, url_prefix=\"/admin\")\n\n\n@admin.route(\"/metrics\")\ndef metrics():\n    return jsonify(psutil.virtual_memory()._asdict())\n\n\n@admin.route(\"/maintenance\", methods=[\"POST\"])\ndef maintenance():\n    flags[\"maintenance\"] = bool(request.json.get(\"enabled\"))\n    return jsonify(flags)"
+  },
+  {
+   "id": "py-vulnerable-074",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@router.post(\"/teams/{team_id}/invite\")\nasync def invite(team_id: int, body: InviteIn, background: BackgroundTasks):\n    invite = await invites.create(team_id, body.email, body.role)\n    background.add_task(send_invite, invite)\n    return invite"
+  },
+  {
+   "id": "py-vulnerable-075",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.route(\"/api/files/<path:key>\", methods=[\"DELETE\"])\ndef delete_file(key):\n    storage.delete(key)\n    return \"\", 204"
+  },
+  {
+   "id": "py-vulnerable-076",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.route(\"/admin/sql\", methods=[\"GET\", \"POST\"])\ndef run_sql():\n    rows = db.session.execute(text(request.form[\"query\"])).fetchall()\n    return render_template(\"admin/sql.html\", rows=rows)"
+  },
+  {
+   "id": "py-vulnerable-077",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "# FIXME: add @login_required once the login page exists\n@app.route(\"/api/payments\", methods=[\"POST\"])\ndef create_payment():\n    charge = stripe.Charge.create(amount=request.json[\"amount\"], currency=\"usd\", source=request.json[\"token\"])\n    return jsonify(charge)"
+  },
+  {
+   "id": "py-vulnerable-078",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.post(\"/users/{user_id}/role\")\nasync def set_role(user_id: int, role: str):\n    await db.execute(update(User).where(User.id == user_id).values(role=role))\n    return {\"ok\": True}"
+  },
+  {
+   "id": "py-vulnerable-079",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.route(\"/api/customers/<int:customer_id>\", methods=[\"GET\", \"PUT\", \"DELETE\"])\ndef customer(customer_id):\n    record = Customer.query.get_or_404(customer_id)\n    if request.method == \"DELETE\":\n        db.session.delete(record)\n        db.session.commit()\n        return \"\", 204\n    if request.method == \"PUT\":\n        record.update(request.json)\n        db.session.commit()\n    return jsonify(record.as_dict())"
+  },
+  {
+   "id": "py-vulnerable-080",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.get(\"/api/users/{user_id}/documents\")\ndef list_documents(user_id: int, db: Session = Depends(get_db)):\n    return db.query(Document).filter(Document.owner_id == user_id).all()"
+  },
+  {
+   "id": "py-vulnerable-081",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@router.patch(\"/tickets/{ticket_id}\")\nasync def patch_ticket(ticket_id: int, patch: TicketPatch):\n    return await tickets.update(ticket_id, patch.dict(exclude_unset=True))"
+  },
+  {
+   "id": "py-vulnerable-082",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.route(\"/api/admin/broadcast\", methods=[\"POST\"])\ndef broadcast():\n    socketio.emit(\"announcement\", request.json[\"message\"])\n    return jsonify(sent=True)"
+  },
+  {
+   "id": "py-vulnerable-083",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.delete(\"/api/sessions\")\nasync def clear_sessions():\n    await redis.flushdb()\n    return {\"cleared\": True}"
+  },
+  {
+   "id": "py-vulnerable-084",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@api_router.get(\"/messages/{message_id}\")\nasync def read_message(message_id: int):\n    return await Message.get(id=message_id).prefetch_related(\"sender\", \"recipient\")\n\n\n@api_router.post(\"/messages\")\nasync def create_message(message: MessageIn):\n    return await Message.create(**message.dict())"
+  },
+  {
+   "id": "py-vulnerable-085",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.route(\"/admin/export.csv\")\ndef export_users():\n    return Response(export_all_users(), mimetype=\"text/csv\")"
+  },
+  {
+   "id": "py-vulnerable-086",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.put(\"/api/profile\")\nasync def put_profile(profile: ProfileIn):\n    return await profiles.upsert(profile.user_id, profile)"
+  },
+  {
+   "id": "py-vulnerable-087",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.route(\"/upload\", methods=[\"POST\"])\ndef upload():\n    file = request.files[\"file\"]\n    file.save(os.path.join(app.config[\"UPLOAD_FOLDER\"], secure_filename(file.filename)))\n    return redirect(url_for(\"index\"))"
+  },
+  {
+   "id": "py-vulnerable-088",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.post(\"/api/subscriptions/{subscription_id}/cancel\")\ndef cancel_subscription(subscription_id: str):\n    subscription = stripe.Subscription.delete(subscription_id)\n    return {\"status\": subscription.status}"
+  },
+  {
+   "id": "py-vulnerable-089",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "coupons_bp = Blueprint(\"coupons\", __name__)\n\n\n@coupons_bp.route(\"/coupons\", methods=[\"POST\"])\ndef create_coupon():\n    return jsonify(coupons.create(request.json)), 201\n\n\n@coupons_bp.route(\"/coupons/<code>\", methods=[\"DELETE\"])\ndef delete_coupon(code):\n    coupons.delete(code)\n    return \"\", 204"
+  },
+  {
+   "id": "py-vulnerable-090",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.get(\"/api/wallets/{wallet_id}/transactions\")\nasync def wallet_transactions(wallet_id: str):\n    return await ledger.for_wallet(wallet_id)"
+  },
+  {
+   "id": "py-vulnerable-091",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.route(\"/api/keys\")\ndef list_keys():\n    return jsonify([{\"id\": k.id, \"secret\": k.secret, \"owner\": k.owner_id} for k in ApiKey.query.all()])"
+  },
+  {
+   "id": "py-vulnerable-092",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.get(\"/api/reports/revenue\")\ndef revenue(start: date, end: date):\n    return reports.revenue(start, end)"
+  },
+  {
+   "id": "py-vulnerable-093",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "class UserViewSet(viewsets.ModelViewSet):\n    queryset = User.objects.all()\n    serializer_class = UserSerializer\n    permission_classes = [AllowAny]"
+  },
+  {
+   "id": "py-vulnerable-094",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@csrf_exempt\ndef delete_account(request, account_id):\n    Account.objects.filter(pk=account_id).delete()\n    return JsonResponse({\"deleted\": True})\n\n\nurlpatterns = [path(\"accounts/<int:account_id>/delete/\", delete_account)]"
+  },
+  {
+   "id": "py-vulnerable-095",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.websocket(\"/admin/live\")\nasync def admin_live(websocket: WebSocket):\n    await websocket.accept()\n    while True:\n        await websocket.send_json(await collect_metrics())"
+  },
+  {
+   "id": "py-vulnerable-096",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.route(\"/debug/env\")\ndef debug_env():\n    return jsonify(dict(os.environ))"
+  },
+  {
+   "id": "py-vulnerable-097",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@router.get(\"/notifications\")\nasync def notifications(user_id: int):\n    return await Notification.filter(user_id=user_id)"
+  },
+  {
+   "id": "py-vulnerable-098",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.post(\"/items/{item_id}/purchase\")\ndef purchase(item_id: int, buyer_id: int, db: Session = Depends(get_db)):\n    return orders.create(db, item_id=item_id, buyer_id=buyer_id)"
+  },
+  {
+   "id": "py-vulnerable-099",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "@app.route(\"/api/patients/<int:patient_id>/records\")\ndef patient_records(patient_id):\n    return jsonify([r.as_dict() for r in Record.query.filter_by(patient_id=patient_id)])"
+  },
+  {
+   "id": "py-vulnerable-100",
+   "language": "python",
+   "label": "vulnerable",
+   "detector": "auth",
+   "code": "app.add_url_rule(\"/admin/reindex\", view_func=reindex, methods=[\"POST\"])"
+  },
+  {
+   "id": "py-benign-001",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import subprocess\n\n\ndef git_status(cwd):\n    result = subprocess.run([\"git\", \"status\", \"--porcelain\"], cwd=cwd, capture_output=True, text=True, check=True)\n    return [line for line in result.stdout.splitlines() if line]"
+  },
+  {
+   "id": "py-benign-002",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import re\n\nDURATION = re.compile(r\"^(\\d+)(ms|s|m|h)$\")\nFACTORS = {\"ms\": 1, \"s\": 1000, \"m\": 60_000, \"h\": 3_600_000}\n\n\ndef parse_duration(text: str) -> int:\n    match = DURATION.match(text.strip())\n    if not match:\n        raise ValueError(f\"invalid duration: {text}\")\n    return int(match.group(1)) * FACTORS[match.group(2)]"
+  },
+  {
+   "id": "py-benign-003",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import json\nfrom pathlib import Path\n\n\ndef load_fixtures(directory: Path) -> list:\n    return [json.loads(path.read_text()) for path in sorted(directory.glob(\"*.json\"))]"
+  },
+  {
+   "id": "py-benign-004",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import time\n\n\ndef retry(fn, attempts=3, delay=0.2):\n    for attempt in range(attempts):\n        try:\n            return fn()\n        except Exception:\n            if attempt == attempts - 1:\n                raise\n            time.sleep(delay * 2 ** attempt)"
+  },
+  {
+   "id": "py-benign-005",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import torch\n\n\n@torch.no_grad()\ndef predict(model, batch):\n    model.eval()\n    logits = model(batch)\n    return logits.argmax(dim=-1)"
+  },
+  {
+   "id": "py-benign-006",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import operator\n\nOPS = {\"add\": operator.add, \"sub\": operator.sub, \"mul\": operator.mul}\n\n\ndef evaluate(expression: dict) -> float:\n    return OPS[expression[\"op\"]](expression[\"left\"], expression[\"right\"])"
+  },
+  {
+   "id": "py-benign-007",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import subprocess\nimport sys\n\n\ndef main() -> int:\n    branch = subprocess.check_output([\"git\", \"rev-parse\", \"--abbrev-ref\", \"HEAD\"], text=True).strip()\n    if branch != \"main\":\n        print(\"releases are cut from main\", file=sys.stderr)\n        return 1\n    return 0"
+  },
+  {
+   "id": "py-benign-008",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import sqlite3\n\n\ndef migrate(conn: sqlite3.Connection) -> None:\n    conn.execute(\"PRAGMA journal_mode = WAL\")\n    conn.executescript(\n        \"\"\"\n        CREATE TABLE IF NOT EXISTS events (\n            id INTEGER PRIMARY KEY,\n            name TEXT NOT NULL\n        );\n        \"\"\"\n    )"
+  },
+  {
+   "id": "py-benign-009",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import ast\n\n\ndef parse_setting(value: str):\n    \"\"\"'1' -> 1, 'True' -> True, anything else stays a string. Never uses eval().\"\"\"\n    try:\n        return ast.literal_eval(value)\n    except (ValueError, SyntaxError):\n        return value"
+  },
+  {
+   "id": "py-benign-010",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "from importlib import metadata\n\n__version__ = metadata.version(\"mypackage\")"
+  },
+  {
+   "id": "py-benign-011",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "class Scheduler:\n    def __init__(self):\n        self._jobs = {}\n\n    def every(self, name, seconds, task):\n        self.cancel(name)\n        self._jobs[name] = threading.Timer(seconds, task)\n        self._jobs[name].start()\n\n    def cancel(self, name):\n        job = self._jobs.pop(name, None)\n        if job:\n            job.cancel()"
+  },
+  {
+   "id": "py-benign-012",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import asyncio\n\n\nasync def tail_logs(on_line):\n    proc = await asyncio.create_subprocess_exec(\n        \"journalctl\", \"-u\", \"api.service\", \"-f\", \"-n\", \"0\", stdout=asyncio.subprocess.PIPE\n    )\n    async for raw in proc.stdout:\n        on_line(raw.decode().rstrip())"
+  },
+  {
+   "id": "py-benign-013",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "from dataclasses import dataclass, field\n\n\n@dataclass\nclass Pipeline:\n    steps: list = field(default_factory=list)\n\n    def compile(self):\n        return [step.build() for step in self.steps]\n\n    def exec(self, payload):\n        for step in self.compile():\n            payload = step(payload)\n        return payload"
+  },
+  {
+   "id": "py-benign-014",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import logging\n\nlogger = logging.getLogger(__name__)\n\n\ndef handle(event):\n    handler = HANDLERS.get(event[\"type\"])\n    if handler is None:\n        logger.warning(\"no handler for %s\", event[\"type\"])\n        return None\n    return handler(event[\"payload\"])"
+  },
+  {
+   "id": "py-benign-015",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import pandas as pd\n\ndf = pd.read_csv(\"sales.csv\")\ndf[\"margin\"] = df.eval(\"(price - cost) / price\")\ntop = df.query(\"margin > 0.4\").sort_values(\"margin\", ascending=False)"
+  },
+  {
+   "id": "py-benign-016",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import subprocess\n\n\ndef docker_compose_up():\n    subprocess.run([\"docker\", \"compose\", \"up\", \"-d\", \"--build\"], check=True)"
+  },
+  {
+   "id": "py-benign-017",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "HELP = \"\"\"\nUsage: tool <command>\n\n  exec <cmd>    run a command in the container (os.system is never used)\n  eval <expr>   evaluate an expression with the safe evaluator\n\"\"\"\n\n\ndef usage():\n    print(HELP)"
+  },
+  {
+   "id": "py-benign-018",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "from concurrent.futures import ProcessPoolExecutor\n\n\ndef render_all(pages):\n    with ProcessPoolExecutor() as pool:\n        return list(pool.map(render_page, pages))"
+  },
+  {
+   "id": "py-benign-019",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import click\n\n\n@click.command()\n@click.option(\"--exec\", \"command\", help=\"Command to record in the audit log\")\ndef audit(command):\n    click.echo(f\"recorded: {command}\")"
+  },
+  {
+   "id": "py-benign-020",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "cursor.execute(\"SELECT id, email FROM users WHERE id = %s\", (user_id,))\nrows = cursor.fetchall()\nsession.execute(text(\"UPDATE jobs SET state = :state WHERE id = :id\"), {\"state\": \"done\", \"id\": job_id})"
+  },
+  {
+   "id": "py-benign-021",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import shutil\nimport tempfile\n\n\ndef with_scratch_dir(fn):\n    path = tempfile.mkdtemp()\n    try:\n        return fn(path)\n    finally:\n        shutil.rmtree(path, ignore_errors=True)"
+  },
+  {
+   "id": "py-benign-022",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "def format_bytes(n: int) -> str:\n    for unit in (\"B\", \"KB\", \"MB\", \"GB\"):\n        if n < 1024:\n            return f\"{n:.1f} {unit}\"\n        n /= 1024\n    return f\"{n:.1f} TB\""
+  },
+  {
+   "id": "py-benign-023",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import os\n\nDATA_DIR = os.environ.get(\"DATA_DIR\", \"/var/lib/app\")\nos.makedirs(DATA_DIR, exist_ok=True)\npid = os.getpid()"
+  },
+  {
+   "id": "py-benign-024",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import subprocess\n\n\ndef tool_available(name: str) -> bool:\n    return subprocess.run([\"which\", name], capture_output=True).returncode == 0"
+  },
+  {
+   "id": "py-benign-025",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import uvicorn\n\nif __name__ == \"__main__\":\n    uvicorn.run(\"app.main:app\", host=\"127.0.0.1\", port=8000, reload=True)"
+  },
+  {
+   "id": "py-benign-026",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "template = env.get_template(\"emails/welcome.html\")\nhtml = template.render(user=user, activation_url=url)"
+  },
+  {
+   "id": "py-benign-027",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import numexpr as ne\n\nresult = ne.evaluate(\"a * b + 1\", local_dict={\"a\": a, \"b\": b})"
+  },
+  {
+   "id": "py-benign-028",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "def test_safe_exec_rejects_metacharacters():\n    with pytest.raises(CommandError):\n        safe_exec(\"ls; rm -rf /\")"
+  },
+  {
+   "id": "py-benign-029",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "from invoke import task\n\n\n@task\ndef docs(c):\n    c.run(\"sphinx-build -b html docs docs/_build\")"
+  },
+  {
+   "id": "py-benign-030",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import sys\nimport subprocess\n\nsubprocess.check_call([sys.executable, \"-m\", \"pip\", \"install\", \"--upgrade\", \"pip\"])"
+  },
+  {
+   "id": "py-benign-031",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "plugin = entry_points(group=\"app.plugins\")[name].load()\ninstance = plugin()"
+  },
+  {
+   "id": "py-benign-032",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "import platform\n\ninfo = {\"system\": platform.system(), \"release\": platform.release(), \"python\": platform.python_version()}"
+  },
+  {
+   "id": "py-benign-033",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "class Compiler:\n    def compile(self, node):\n        method = getattr(self, \"visit_\" + type(node).__name__)\n        return method(node)"
+  },
+  {
+   "id": "py-benign-034",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "loop = asyncio.get_event_loop()\nresult = await loop.run_in_executor(None, blocking_io, path)"
+  },
+  {
+   "id": "py-benign-035",
+   "language": "python",
+   "label": "benign",
+   "detector": "rce",
+   "code": "keras_model.compile(optimizer=\"adam\", loss=\"categorical_crossentropy\", metrics=[\"accuracy\"])\nkeras_model.fit(x_train, y_train, epochs=5, validation_split=0.1)"
+  },
+  {
+   "id": "py-benign-036",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import json\n\n\ndef load_config(path):\n    with open(path, encoding=\"utf-8\") as fh:\n        return Config(**json.load(fh))"
+  },
+  {
+   "id": "py-benign-037",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import yaml\n\n\ndef load_workflow(path):\n    with open(path) as fh:\n        return yaml.safe_load(fh)"
+  },
+  {
+   "id": "py-benign-038",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import yaml\nfrom yaml import SafeLoader\n\n\ndef parse_front_matter(text):\n    _, header, body = text.split(\"---\", 2)\n    return yaml.load(header, Loader=SafeLoader), body"
+  },
+  {
+   "id": "py-benign-039",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import json\nimport hmac\n\n\ndef read_session(cookie, signature):\n    if not hmac.compare_digest(sign(cookie), signature):\n        raise PermissionError(\"bad signature\")\n    return json.loads(base64.urlsafe_b64decode(cookie))"
+  },
+  {
+   "id": "py-benign-040",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "from pydantic import BaseModel\n\n\nclass Order(BaseModel):\n    id: int\n    items: list[str]\n\n\norder = Order.model_validate_json(payload)"
+  },
+  {
+   "id": "py-benign-041",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import pickle\n\n\ndef snapshot(obj, path):\n    with open(path, \"wb\") as fh:\n        pickle.dump(obj, fh)"
+  },
+  {
+   "id": "py-benign-042",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "# pickle.loads(body) was replaced by json.loads in 3.0 (see SECURITY.md)\ntask = json.loads(body)"
+  },
+  {
+   "id": "py-benign-043",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import msgpack\n\nmessage = msgpack.unpackb(frame, raw=False, strict_map_key=True)"
+  },
+  {
+   "id": "py-benign-044",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import numpy as np\n\nweights = np.load(\"weights.npz\")\nbias = np.load(\"bias.npy\", allow_pickle=False)"
+  },
+  {
+   "id": "py-benign-045",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import tomllib\n\nwith open(\"pyproject.toml\", \"rb\") as fh:\n    pyproject = tomllib.load(fh)"
+  },
+  {
+   "id": "py-benign-046",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "from safetensors.torch import load_file\n\nstate = load_file(\"model.safetensors\")\nmodel.load_state_dict(state)"
+  },
+  {
+   "id": "py-benign-047",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import torch\n\ncheckpoint = torch.load(\"checkpoint.pt\", map_location=\"cpu\", weights_only=True)"
+  },
+  {
+   "id": "py-benign-048",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "class EventSerializer:\n    @staticmethod\n    def loads(text):\n        data = json.loads(text)\n        return Event(data[\"type\"], datetime.fromisoformat(data[\"at\"]), data[\"payload\"])\n\n\nevent = EventSerializer.loads(message.body)"
+  },
+  {
+   "id": "py-benign-049",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import csv\n\nwith open(path, newline=\"\") as fh:\n    records = list(csv.DictReader(fh))"
+  },
+  {
+   "id": "py-benign-050",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "BLOCKED = {\"pickle\", \"marshal\", \"shelve\", \"dill\"}\n\n\ndef check_imports(tree):\n    for node in ast.walk(tree):\n        if isinstance(node, ast.Import) and any(alias.name in BLOCKED for alias in node.names):\n            raise ImportError(\"unsafe serializer\")"
+  },
+  {
+   "id": "py-benign-051",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import defusedxml.ElementTree as ET\n\nfeed = ET.fromstring(feed_text)\nitems = feed.findall(\"./channel/item\")"
+  },
+  {
+   "id": "py-benign-052",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "from itsdangerous import URLSafeSerializer\n\nserializer = URLSafeSerializer(app.config[\"SECRET_KEY\"])\ndata = serializer.loads(request.cookies[\"prefs\"])"
+  },
+  {
+   "id": "py-benign-053",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import orjson\n\npayload = orjson.loads(request.body)"
+  },
+  {
+   "id": "py-benign-054",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "import pandas as pd\n\nframe = pd.read_parquet(\"events.parquet\")\nother = pd.read_json(\"events.json\", lines=True)"
+  },
+  {
+   "id": "py-benign-055",
+   "language": "python",
+   "label": "benign",
+   "detector": "deserialization",
+   "code": "from google.protobuf.json_format import Parse\n\norder = Parse(body, OrderMessage())"
+  },
+  {
+   "id": "py-benign-056",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "from flask import Blueprint, jsonify\nfrom flask_login import login_required, current_user\n\nadmin_bp = Blueprint(\"admin\", __name__, url_prefix=\"/admin\")\n\n\n@admin_bp.before_request\n@login_required\ndef require_admin():\n    if not current_user.is_admin:\n        abort(403)\n\n\n@admin_bp.route(\"/users\")\ndef users():\n    return jsonify([u.to_dict() for u in User.query.all()])"
+  },
+  {
+   "id": "py-benign-057",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "import requests\n\n\ndef create_order(items):\n    response = requests.post(f\"{API_URL}/api/orders\", json={\"items\": items}, timeout=5)\n    response.raise_for_status()\n    return response.json()\n\n\ndef remove_order(order_id):\n    requests.delete(f\"{API_URL}/api/orders/{order_id}\", timeout=5)"
+  },
+  {
+   "id": "py-benign-058",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "from fastapi import APIRouter, Depends\n\nrouter = APIRouter(prefix=\"/projects\", dependencies=[Depends(get_current_user)])\n\n\n@router.post(\"/\")\nasync def create_project(project: ProjectIn):\n    return await projects.create(project)\n\n\n@router.delete(\"/{project_id}\")\nasync def delete_project(project_id: int):\n    return await projects.remove(project_id)"
+  },
+  {
+   "id": "py-benign-059",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "def test_admin_requires_login(client):\n    assert client.delete(\"/admin/users/1\").status_code == 401\n    assert client.post(\"/api/orders\", json={}).status_code == 401"
+  },
+  {
+   "id": "py-benign-060",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/\")\ndef index():\n    return render_template(\"index.html\", title=\"Welcome\")\n\n\n@app.route(\"/pricing\")\ndef pricing():\n    return render_template(\"pricing.html\")"
+  },
+  {
+   "id": "py-benign-061",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "import httpx\n\n\nasync def fetch_profile(user_id: str) -> dict:\n    async with httpx.AsyncClient(base_url=API_URL) as client:\n        response = await client.get(f\"/api/users/{user_id}\")\n        response.raise_for_status()\n        return response.json()\n\n\nasync def update_settings(client: httpx.AsyncClient, settings: dict):\n    return await client.put(\"/api/settings\", json=settings)"
+  },
+  {
+   "id": "py-benign-062",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/login\", methods=[\"POST\"])\ndef login():\n    user = User.query.filter_by(email=request.form[\"email\"]).first()\n    if user is None or not user.check_password(request.form[\"password\"]):\n        abort(401)\n    login_user(user)\n    return redirect(url_for(\"index\"))"
+  },
+  {
+   "id": "py-benign-063",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.post(\"/orders\")\nasync def create_order(order: OrderIn, user: User = Depends(get_current_user)):\n    return await orders.create(user.id, order)"
+  },
+  {
+   "id": "py-benign-064",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/api/orders\", methods=[\"POST\"])\ndef create_order():\n    if not current_user.is_authenticated:\n        return jsonify(error=\"login required\"), 401\n    order = Order(user_id=current_user.id, **request.json)\n    db.session.add(order)\n    db.session.commit()\n    return jsonify(order.as_dict()), 201"
+  },
+  {
+   "id": "py-benign-065",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.get(\"/healthz\")\ndef healthz():\n    return {\"ok\": True}\n\n\n@app.get(\"/version\")\ndef version():\n    return PlainTextResponse(os.environ.get(\"GIT_SHA\", \"dev\"))"
+  },
+  {
+   "id": "py-benign-066",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "session = requests.Session()\nsession.headers[\"Authorization\"] = f\"Bearer {token}\"\nsession.delete(f\"{BASE}/admin/users/{user_id}\")\nsession.put(f\"{BASE}/api/settings\", json=settings)"
+  },
+  {
+   "id": "py-benign-067",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.delete(\"/notes/{note_id}\")\nasync def delete_note(note_id: int, token: HTTPAuthorizationCredentials = Depends(bearer_scheme)):\n    claims = decode_token(token.credentials)\n    await notes.remove(note_id, owner=claims[\"sub\"])\n    return Response(status_code=204)"
+  },
+  {
+   "id": "py-benign-068",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/webhooks/github\", methods=[\"POST\"])\ndef github_webhook():\n    expected = \"sha256=\" + hmac.new(SECRET, request.data, hashlib.sha256).hexdigest()\n    if not hmac.compare_digest(expected, request.headers.get(\"X-Hub-Signature-256\", \"\")):\n        abort(401)\n    queue.enqueue(request.json)\n    return \"\", 202"
+  },
+  {
+   "id": "py-benign-069",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.get(\"/products\")\ndef list_products(limit: int = 20):\n    return catalog.list(limit)\n\n\n@app.get(\"/products/{product_id}\")\ndef show_product(product_id: int):\n    return catalog.get(product_id)"
+  },
+  {
+   "id": "py-benign-070",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/api/users/<int:user_id>\")\n@login_required\ndef show_user(user_id):\n    if current_user.id != user_id and not current_user.is_admin:\n        abort(403)\n    return jsonify(User.query.get_or_404(user_id).public_dict())"
+  },
+  {
+   "id": "py-benign-071",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "def test_create_item(client, auth_headers):\n    response = client.post(\"/api/items\", json={\"name\": \"x\"}, headers=auth_headers)\n    assert response.status_code == 201"
+  },
+  {
+   "id": "py-benign-072",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.post(\"/newsletter/subscribe\")\n@limiter.limit(\"3/minute\")\nasync def subscribe(body: SubscribeIn):\n    await newsletter.add(body.email.lower())\n    return Response(status_code=202)"
+  },
+  {
+   "id": "py-benign-073",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/api/contact\", methods=[\"POST\"])\ndef contact():\n    mail.send(Message(\"Contact form\", recipients=[\"hello@example.com\"], body=request.form[\"message\"][:5000]))\n    return jsonify(sent=True)"
+  },
+  {
+   "id": "py-benign-074",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.get(\"/posts\")\nasync def list_posts(take: int = 10):\n    return await Post.filter(published=True).limit(take)"
+  },
+  {
+   "id": "py-benign-075",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "cache = TTLCache(maxsize=500, ttl=60)\ncache[\"/admin/stats\"] = stats\ncached = cache.get(\"/admin/stats\")"
+  },
+  {
+   "id": "py-benign-076",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "app = FastAPI(dependencies=[Depends(verify_api_key)])\n\n\n@app.post(\"/jobs\")\nasync def enqueue(job: JobIn):\n    return await queue.add(job)\n\n\n@app.delete(\"/jobs/{job_id}\")\nasync def cancel(job_id: str):\n    return await queue.cancel(job_id)"
+  },
+  {
+   "id": "py-benign-077",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.post(\"/search\")\ndef search(query: SearchIn):\n    return index.search(query.text, limit=20)"
+  },
+  {
+   "id": "py-benign-078",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/api/cart\", methods=[\"PUT\"])\ndef put_cart():\n    session[\"cart\"] = normalize_cart(request.json)\n    return jsonify(session[\"cart\"])"
+  },
+  {
+   "id": "py-benign-079",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/api/feedback\", methods=[\"POST\"])\ndef feedback():\n    Feedback.create(text=request.json[\"text\"][:2000], page=request.json.get(\"page\"))\n    return \"\", 201"
+  },
+  {
+   "id": "py-benign-080",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "# authentication is applied in create_app(): app.before_request(require_login)\n@orders_bp.route(\"/orders\", methods=[\"POST\"])\ndef create_order():\n    return jsonify(orders.create(request.json)), 201"
+  },
+  {
+   "id": "py-benign-081",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.post(\"/password-reset\")\nasync def password_reset(body: ResetIn):\n    await send_password_reset_email(body.email)\n    return {\"ok\": True}"
+  },
+  {
+   "id": "py-benign-082",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.post(\"/metrics/pageview\")\nasync def pageview(event: PageView, request: Request):\n    analytics.track(\"pageview\", path=event.path, referrer=request.headers.get(\"referer\"))\n    return Response(status_code=204)"
+  },
+  {
+   "id": "py-benign-083",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/api/todos/<int:todo_id>\", methods=[\"PATCH\"])\ndef patch_todo(todo_id):\n    todo = Todo.query.filter_by(id=todo_id, owner_id=g.user.id).first_or_404()\n    todo.update(request.json)\n    db.session.commit()\n    return jsonify(todo.as_dict())"
+  },
+  {
+   "id": "py-benign-084",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@responses.activate\ndef test_client_posts_order():\n    responses.post(\"https://api.example.com/api/orders\", json={\"id\": 1}, status=201)\n    assert create_order([\"a\"])[\"id\"] == 1"
+  },
+  {
+   "id": "py-benign-085",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "class PostViewSet(viewsets.ModelViewSet):\n    queryset = Post.objects.all()\n    serializer_class = PostSerializer\n    permission_classes = [IsAuthenticated, IsOwnerOrReadOnly]"
+  },
+  {
+   "id": "py-benign-086",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/static/<path:filename>\")\ndef static_files(filename):\n    return send_from_directory(app.static_folder, filename)\n\n\n@app.route(\"/robots.txt\")\ndef robots():\n    return Response(\"User-agent: *\\nDisallow:\\n\", mimetype=\"text/plain\")"
+  },
+  {
+   "id": "py-benign-087",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.put(\"/votes/{poll_id}\")\nasync def vote(poll_id: int, body: VoteIn, request: Request):\n    await polls.vote(poll_id, body.option, request.client.host)\n    return Response(status_code=204)"
+  },
+  {
+   "id": "py-benign-088",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/api/comments\", methods=[\"POST\"])\n@hcaptcha_required\ndef create_comment():\n    comment = Comment(post_id=request.json[\"post_id\"], name=request.json[\"name\"], body=request.json[\"body\"])\n    db.session.add(comment)\n    db.session.commit()\n    return jsonify(comment.as_dict()), 201"
+  },
+  {
+   "id": "py-benign-089",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.delete(\"/api/keys/{key_id}\")\nasync def revoke_key(key_id: str, account: Account = Security(get_account, scopes=[\"keys:write\"])):\n    await keys.revoke(key_id, account.id)\n    return Response(status_code=204)"
+  },
+  {
+   "id": "py-benign-090",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.put(\"/products/{product_id}\")\nasync def update_product(product_id: int, body: ProductIn, admin: User = Depends(require_admin)):\n    return await products.update(product_id, body)"
+  },
+  {
+   "id": "py-benign-091",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/users/<username>\")\ndef profile(username):\n    user = User.query.filter_by(username=username).first_or_404()\n    return render_template(\"profile.html\", user=user.public_dict())"
+  },
+  {
+   "id": "py-benign-092",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@pytest.fixture\ndef client(app):\n    return app.test_client()\n\n\n@pytest.fixture\ndef auth_headers(user):\n    return {\"Authorization\": f\"Bearer {make_token(user)}\"}"
+  },
+  {
+   "id": "py-benign-093",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.on_event(\"startup\")\nasync def startup():\n    await database.connect()\n\n\n@app.middleware(\"http\")\nasync def timing(request, call_next):\n    started = time.perf_counter()\n    response = await call_next(request)\n    response.headers[\"x-response-time\"] = f\"{time.perf_counter() - started:.3f}\"\n    return response"
+  },
+  {
+   "id": "py-benign-094",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@blueprint.route(\"/items/<int:item_id>\", methods=[\"DELETE\"])\n@jwt_required()\ndef delete_item(item_id):\n    Item.query.filter_by(id=item_id, owner_id=get_jwt_identity()).delete()\n    db.session.commit()\n    return \"\", 204"
+  },
+  {
+   "id": "py-benign-095",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.get(\"/sitemap.xml\")\ndef sitemap():\n    return Response(render_sitemap(), media_type=\"application/xml\")"
+  },
+  {
+   "id": "py-benign-096",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "urlpatterns = [\n    path(\"\", views.index, name=\"index\"),\n    path(\"posts/<slug:slug>/\", views.post_detail, name=\"post\"),\n    path(\"accounts/\", include(\"django.contrib.auth.urls\")),\n]"
+  },
+  {
+   "id": "py-benign-097",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@login_required\ndef edit_profile(request):\n    form = ProfileForm(request.POST or None, instance=request.user.profile)\n    if form.is_valid():\n        form.save()\n        return redirect(\"profile\")\n    return render(request, \"profile/edit.html\", {\"form\": form})"
+  },
+  {
+   "id": "py-benign-098",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "client = TestClient(app)\n\n\ndef test_orders_flow():\n    created = client.post(\"/api/orders\", json={\"items\": [\"a\"]}, headers=HEADERS)\n    assert created.status_code == 201\n    assert client.delete(f\"/api/orders/{created.json()['id']}\", headers=HEADERS).status_code == 204"
+  },
+  {
+   "id": "py-benign-099",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "@app.route(\"/api/checkout/session\", methods=[\"POST\"])\ndef checkout_session():\n    checkout = stripe.checkout.Session.create(**build_checkout(request.json[\"items\"]))\n    return jsonify(url=checkout.url)"
+  },
+  {
+   "id": "py-benign-100",
+   "language": "python",
+   "label": "benign",
+   "detector": "auth",
+   "code": "async with aiohttp.ClientSession() as http:\n    async with http.post(f\"{API}/api/items\", json=item) as response:\n        created = await response.json()\n    await http.delete(f\"{API}/admin/cache\")"
+  }
+ ]
+}

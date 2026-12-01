@@ -83,6 +83,8 @@ with `npx vite-node scripts/<script>`, then run both suites); the others are wri
 | `sanitizer.json`, `sanitize-url.json`, `safe-json.json`, `command-policy.json` | hand-written specifications |
 | `static-detector-rules.json` | hand-written: the rule table of the static detectors and the source of truth for both implementations (after editing it, run `python scripts/sync_static_detector_rules.py` in `packages/python`) |
 | `static-detectors.json` | cases and their `expect` lists are hand-written; the `result` fields are refreshed by `scripts/generate-static-detector-vectors.ts` (it refuses to write the file when the implementation disagrees with an `expect` list) |
+| `static-detectors-heldout.json` | hand-written after the rules were frozen; never used to tune rules. The suites only assert that the `measured` counts do not get worse |
+| `static-detectors-dev-corpus.json` | hand-written; the rules were developed with its results in view. Its `measured` counts are regression floors and ceilings: change them together with the rule change that moves them |
 
 The data behind the JWT and password rules (word lists, published phrases, frozen Unicode tables, digests of published
 secrets) is generated for both languages by `python scripts/generate_auth_data.py` in `packages/python`; edit its hand-maintained
