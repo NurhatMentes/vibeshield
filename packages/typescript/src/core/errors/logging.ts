@@ -1,4 +1,4 @@
-import { formatMilliseconds, toSingleLine } from './log-format.js';
+import { formatLogInteger, formatLogText, formatMilliseconds } from './log-format.js';
 
 /** Starts a monotonic timer (`process.hrtime.bigint()`, nanoseconds). */
 export function startAuditTimer(): bigint {
@@ -11,14 +11,18 @@ export function endAuditTimer(startTime: bigint): number {
   return Number(durationNanos) / 1_000_000;
 }
 
-function requestLabel(method: string, path: string): string {
+function requestLabel(method: unknown, path: unknown): string {
   // Yöntem ve yol istemciden gelir; satır sonu içerirlerse sahte log satırı üretemesinler.
-  return `${toSingleLine(String(method))} ${toSingleLine(String(path))}`;
+  return `${formatLogText(method)} ${formatLogText(path)}`;
 }
 
-/** `[VIBESHIELD AUDIT] GET /api/users - Status: 200 - Duration: 12.345ms` */
+/**
+ * `[VIBESHIELD AUDIT] GET /api/users - Status: 200 - Duration: 12.345ms`
+ *
+ * Never throws: a value of the wrong type is printed as `?` (see `log-format`).
+ */
 export function logAudit(method: string, path: string, status: number, durationMs: number): void {
-  console.log(`[VIBESHIELD AUDIT] ${requestLabel(method, path)} - Status: ${Number(status)} - Duration: ${formatMilliseconds(durationMs)}ms`);
+  console.log(`[VIBESHIELD AUDIT] ${requestLabel(method, path)} - Status: ${formatLogInteger(status)} - Duration: ${formatMilliseconds(durationMs)}ms`);
 }
 
 /** `[VIBESHIELD PERFORMANCE WARNING] POST /api/checkout - Duration: 600.000ms - Threshold: 500.000ms` */

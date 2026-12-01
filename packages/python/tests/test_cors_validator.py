@@ -13,8 +13,7 @@ import pytest
 
 from vector_codec import decode_vector_value
 from vibeshield.core.errors.environment import ENVIRONMENT_VARIABLES, is_production_environment
-from vibeshield.core.network.cors_origin import PUBLIC_SUFFIXES
-from vibeshield.core.network.cors_pattern import UNRELATED_ORIGIN_PROBES
+from vibeshield.core.network.cors_origin import GENERIC_SECOND_LEVEL_LABELS, HOSTING_SUFFIXES, REGISTRY_SUFFIXES
 from vibeshield.core.network.cors_security import VibeShieldCorsError, enforce_cors_policy, resolve_cors_headers
 from vibeshield.core.network.cors_validator import validate_cors_config
 
@@ -65,9 +64,14 @@ class TestSharedVectors:
         )
         assert headers == entry["expected"]
 
-    def test_embeds_the_same_public_suffix_list_and_probes(self):
-        assert list(PUBLIC_SUFFIXES) == VECTORS["publicSuffixes"]
-        assert list(UNRELATED_ORIGIN_PROBES) == VECTORS["unrelatedOriginProbes"]
+    def test_f5_embeds_the_same_suffix_lists_as_the_vectors(self):
+        assert list(REGISTRY_SUFFIXES) == VECTORS["registrySuffixes"]
+        assert list(GENERIC_SECOND_LEVEL_LABELS) == VECTORS["genericSecondLevelLabels"]
+        assert list(HOSTING_SUFFIXES) == VECTORS["hostingSuffixes"]
+
+    @pytest.mark.parametrize("entry", VECTORS["environment"], ids=lambda entry: json.dumps(entry["env"]))
+    def test_f20_environment(self, entry):
+        assert is_production_environment(entry["env"]) is entry["production"]
 
     def test_messages_never_echo_configured_values(self):
         leak = re.compile(r"app\.example|admin\.example|evil|127\.0|192\.168|localhost:|X-A|a=b")
@@ -371,7 +375,7 @@ class TestCorsValidator:
         for origin in ["*.com", "*.co.uk", "https://*.com.tr", "https://*.github.io", "*.vercel.app"]:
             result = validate_cors_config({"allowed_origins": [origin], "allow_credentials": True})
             assert result["valid"] is False, origin
-            assert "top-level domain or public suffix" in result["errors"][0]
+            assert "top-level domain, public suffix or shared hosting domain" in result["errors"][0]
         with_credentials = validate_cors_config({"allowed_origins": ["https://*.example.com"], "allow_credentials": True})
         assert with_credentials["valid"] is False
         assert "subdomain wildcard combined with credentials" in with_credentials["errors"][0]
@@ -391,6 +395,7 @@ class TestCorsValidator:
             {"allowed_origins": "*"},
             {"allowed_origins": [re.compile(r"example\.com$")]},
             {"allowed_origins": [re.compile(rb"^https://example\.com$")]},
+            {"allowed_origins": re.compile(r"example\.com$")},
             {"allowed_origins": [True]},
             {"allowed_origins": [None, 1, {}, [], object()]},
             {"allowed_origins": ["https://example.com"], "exposed_headers": [None]},
@@ -409,20 +414,16 @@ class TestCorsValidator:
             assert isinstance(validation["valid"], bool)
             resolve_cors_headers("https://example.com", config)
         assert validate_cors_config({"allowed_origins": "*"})["valid"] is False
-        assert "not anchored" in validate_cors_config({"allowed_origins": [re.compile(r"example\.com$")]})["errors"][0]
+        assert "Regular-expression origins cannot be verified" in validate_cors_config(
+            {"allowed_origins": [re.compile(r"example\.com$")]}
+        )["errors"][0]
         assert validate_cors_config({"allowed_origins": [True]})["errors"] == [
-            "allowed_origins[0] must be a string or a regular expression."
+            "allowed_origins[0] must be a string."
         ]
         assert validate_cors_config({"allowed_origins": ["https://example.com"], "exposed_headers": [None]})["errors"] == [
             "exposed_headers[0] must be a string."
         ]
         assert validate_cors_config({1: "x"})["warnings"][0] == "An unrecognised CORS option is ignored; check the spelling."
-
-    def test_python_anchors_are_recognised_in_patterns(self, production):
-        anchored = re.compile(r"\Ahttps://[a-z0-9-]+\.example\.com\Z")
-        assert validate_cors_config({"allowed_origins": [anchored]})["valid"] is True
-        assert resolve_cors_headers("https://shop.example.com", {"allowed_origins": [anchored]}) is not None
-        assert resolve_cors_headers("https://shop.example.com.evil.com", {"allowed_origins": [anchored]}) is None
 
     def test_cors_7_rejects_non_hostnames_and_out_of_range_ports(self):
         result = validate_cors_config({"allowed_origins": ["https://...", "https://-", "http://a..b:99999999", "*..", "*.-"]})
@@ -452,12 +453,6 @@ class TestCorsValidator:
         assert validate_cors_config({"allowed_origins": ["*"]}, production=True)["valid"] is False
         environment(PYTHON_ENV="production")
         assert validate_cors_config({"allowed_origins": ["*"]}, production=False)["valid"] is True
-
-    def test_pattern_inspection_is_linear(self):
-        hostile = re.compile("^https://" + "(a+)+" * 50 + r"\.example\.com$")
-        started = time.perf_counter()
-        validate_cors_config({"allowed_origins": [hostile, re.compile("^" + "a" * 100_000 + "$")]})
-        assert time.perf_counter() - started < 1.0
 
 
 # ==========================================
@@ -562,8 +557,9 @@ class TestResolveCorsHeaders:
             "Access-Control-Allow-Origin": "https://app.example.com",
             "Vary": "Origin",
         }
-        assert resolve_cors_headers("https://evil.example", self.CONFIG, production=True) is None
-        assert resolve_cors_headers(None, self.CONFIG, production=True) is None
+        # F17: reddedilen ya da eksik origin için yalnızca `Vary: Origin` döner.
+        assert resolve_cors_headers("https://evil.example", self.CONFIG, production=True) == {"Vary": "Origin"}
+        assert resolve_cors_headers(None, self.CONFIG, production=True) == {"Vary": "Origin"}
 
     @pytest.mark.parametrize("origin", [
         "https://app.example.com.evil.com",
@@ -578,10 +574,11 @@ class TestResolveCorsHeaders:
         "https://app.example.com\r\nSet-Cookie: a=b",
     ])
     def test_never_matches_by_substring_or_suffix(self, origin):
-        assert resolve_cors_headers(origin, self.CONFIG, production=True) is None
+        assert resolve_cors_headers(origin, self.CONFIG, production=True) == {"Vary": "Origin"}
 
     def test_wildcard_subdomain_matches_on_the_parsed_host(self):
-        assert resolve_cors_headers("https://x.tenant.example.org", self.CONFIG, production=True) is not None
+        headers = resolve_cors_headers("https://x.tenant.example.org", self.CONFIG, production=True)
+        assert headers["Access-Control-Allow-Origin"] == "https://x.tenant.example.org"
 
     def test_never_emits_an_injected_header_value(self):
         config = {**self.CONFIG, "allowed_headers": ["X-A\r\nX-B: 1"]}
@@ -618,6 +615,7 @@ class TestResolveCorsHeaders:
         assert allowed.headers["vary"] == "Origin"
         refused = client.get("/data", headers={"Origin": "https://evil.example"})
         assert "access-control-allow-origin" not in refused.headers
+        assert refused.headers["vary"] == "Origin"
 
     def test_works_inside_a_flask_application(self):
         from flask import Flask, jsonify, request

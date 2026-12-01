@@ -1,6 +1,7 @@
 import time
+from typing import Any
 
-from .log_format import format_milliseconds, to_single_line
+from .log_format import format_log_integer, format_log_text, format_milliseconds
 
 
 def start_audit_timer() -> int:
@@ -13,15 +14,19 @@ def end_audit_timer(start_time: int) -> float:
     return (time.perf_counter_ns() - start_time) / 1_000_000
 
 
-def _request_label(method: str, path: str) -> str:
+def _request_label(method: Any, path: Any) -> str:
     # Yöntem ve yol istemciden gelir; satır sonu içerirlerse sahte log satırı üretemesinler.
-    return f"{to_single_line(str(method))} {to_single_line(str(path))}"
+    return f"{format_log_text(method)} {format_log_text(path)}"
 
 
 def log_audit(method: str, path: str, status: int, duration_ms: float) -> None:
-    """`[VIBESHIELD AUDIT] GET /api/users - Status: 200 - Duration: 12.345ms`"""
+    """
+    `[VIBESHIELD AUDIT] GET /api/users - Status: 200 - Duration: 12.345ms`
+
+    Never raises: a value of the wrong type is printed as `?` (see `log_format`).
+    """
     print(
-        f"[VIBESHIELD AUDIT] {_request_label(method, path)} - Status: {int(status)} - "
+        f"[VIBESHIELD AUDIT] {_request_label(method, path)} - Status: {format_log_integer(status)} - "
         f"Duration: {format_milliseconds(duration_ms)}ms"
     )
 

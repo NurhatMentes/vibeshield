@@ -9,11 +9,12 @@ alt dizgi / son ek araması yapılmaz).
 
 import re
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple, Union
+from typing import Optional, Sequence, Tuple, Union
 
 from .ip_literal import format_ipv6, parse_canonical_ipv4, parse_ipv6
 
-# Rejection codes: whitespace, null, scheme, path, host, port, ip-form, wildcard-position, wildcard-suffix
+# Rejection codes: whitespace, null, scheme, path, host, underscore, port, ip-form,
+# wildcard-position, wildcard-suffix
 
 
 @dataclass(frozen=True)
@@ -29,42 +30,54 @@ class ParsedOrigin:
     wildcard: bool
 
 
-# Multi-label public suffixes under which anyone can register a name. A subdomain wildcard
-# whose base is one of these (or any single label, i.e. a TLD) would match attacker domains.
-# Tam Public Suffix List gömülmez (ek bağımlılık yok); yaygın olanlar yeterli bir güvenlik ağıdır.
-PUBLIC_SUFFIXES: Tuple[str, ...] = (
-    "co.uk", "org.uk", "gov.uk", "ac.uk", "me.uk", "ltd.uk", "plc.uk", "net.uk", "sch.uk",
-    "com.tr", "org.tr", "net.tr", "gov.tr", "edu.tr", "gen.tr", "web.tr",
-    "com.au", "net.au", "org.au", "edu.au", "gov.au",
-    "co.nz", "org.nz", "net.nz",
-    "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
-    "co.kr", "or.kr",
-    "co.in", "net.in", "org.in", "firm.in", "gen.in", "ind.in",
-    "com.br", "net.br", "org.br",
-    "com.cn", "net.cn", "org.cn",
-    "com.mx", "com.ar", "com.co", "com.sg", "com.hk", "com.tw", "com.my", "com.ph", "com.vn",
-    "co.za", "org.za", "co.il", "co.id", "co.ke",
-    "com.ua", "com.pl", "com.ru", "com.eg", "com.sa", "com.ng", "com.pk",
-    "github.io", "gitlab.io", "vercel.app", "netlify.app", "herokuapp.com", "pages.dev", "workers.dev",
-    "web.app", "firebaseapp.com", "appspot.com", "azurewebsites.net", "azurestaticapps.net",
-    "cloudfront.net", "amazonaws.com", "elasticbeanstalk.com", "cloudapp.net", "windows.net",
-    "onrender.com", "fly.dev", "glitch.me", "repl.co", "replit.app", "replit.dev", "surge.sh", "now.sh",
-    "blogspot.com", "wordpress.com", "ngrok.io", "ngrok.app", "ngrok-free.app", "trycloudflare.com",
-    "railway.app", "deno.dev", "supabase.co", "myshopify.com", "r2.dev",
+# Subdomain wildcards must not cover a name space in which anyone can register a host.
+# Tam Public Suffix List gömülmez (ek bağımlılık yok); aşağıdaki üç kural seçilmiş bir sezgidir:
+# yaygın olanları yakalar, listede olmayan bir son eki kanıtlamaz. İki dildeki listelerin aynı
+# olduğu `test-vectors/cors.json` ile sınanır.
+
+# Registry suffixes: a wildcard directly under one of these is an error (`*.co.uk`), a deeper one is fine.
+REGISTRY_SUFFIXES: Tuple[str, ...] = (
+    "me.uk", "ltd.uk", "plc.uk", "sch.uk", "nhs.uk", "police.uk",
+    "gen.tr", "web.tr", "k12.tr", "bel.tr", "pol.tr", "av.tr", "dr.tr", "bbs.tr", "name.tr", "tel.tr", "info.tr", "biz.tr", "tv.tr",
+    "firm.in", "gen.in", "ind.in", "nic.in", "res.in",
+    "id.au", "asn.au", "geek.nz", "school.nz", "maori.nz",
+    "gr.jp", "ad.jp", "ed.jp", "lg.jp", "re.kr", "pe.kr",
+    "eu.org", "uk.com", "us.com", "eu.com", "de.com", "gb.com", "br.com", "cn.com", "jpn.com", "ru.com", "sa.com", "za.com",
+    "gb.net", "uk.net", "se.net", "in.net", "us.org",
+    "com.de", "co.com",
 )
 
-# Shared hosting namespaces where every deeper level is also handed out to customers.
-_SHARED_NAMESPACES = ("amazonaws.com", "elasticbeanstalk.com", "cloudapp.net", "windows.net")
+# Second-level labels that registries use under two-letter country codes
+# (`co.uk`, `com.tr`, `net.au`, `or.jp`, `gov.in`, ...): `<label>.<cc>` is always a public suffix.
+GENERIC_SECOND_LEVEL_LABELS: Tuple[str, ...] = ("co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "mil")
+
+# Hosting platforms that hand out names at this suffix AND below it (`*.a.run.app`, `*.s3.amazonaws.com`).
+HOSTING_SUFFIXES: Tuple[str, ...] = (
+    "github.io", "github.dev", "githubusercontent.com", "githubpreview.dev", "gitlab.io", "gitpod.io", "codesandbox.io", "csb.app",
+    "stackblitz.io", "webcontainer.io", "glitch.me", "repl.co", "replit.app", "replit.dev", "lovable.app", "bolt.host",
+    "vercel.app", "vercel.dev", "now.sh", "netlify.app", "netlify.com", "pages.dev", "workers.dev", "r2.dev", "trycloudflare.com",
+    "herokuapp.com", "herokudns.com", "onrender.com", "fly.dev", "railway.app", "deno.dev", "surge.sh", "ondigitalocean.app",
+    "web.app", "firebaseapp.com", "firebaseio.com", "appspot.com", "run.app", "cloudfunctions.net", "googleusercontent.com",
+    "azurewebsites.net", "azurestaticapps.net", "azureedge.net", "azurefd.net", "cloudapp.net", "cloudapp.azure.com", "windows.net",
+    "cloudfront.net", "amazonaws.com", "elasticbeanstalk.com", "amplifyapp.com", "awsapprunner.com", "on.aws",
+    "ngrok.io", "ngrok.app", "ngrok.dev", "ngrok-free.app", "ngrok-free.dev", "loca.lt", "serveo.net",
+    "supabase.co", "myshopify.com", "hf.space", "streamlit.app", "webflow.io", "wixsite.com", "wordpress.com", "blogspot.com",
+    "duckdns.org", "dyndns.org", "no-ip.org", "nip.io", "sslip.io",
+)
 
 # Host names (and every subdomain of them) that always mean "this machine / this network".
 _LOCAL_HOST_NAMES = (
-    "localhost", "local", "localdomain", "internal", "lan", "home.arpa", "test",
+    "localhost", "local", "localdomain", "internal", "intranet", "private", "corp", "home", "lan", "home.arpa",
+    "test", "invalid", "example",
     # Herkese açık DNS'te 127.0.0.1'e çözülen yaygın adlar.
     "localtest.me", "lvh.me", "vcap.me", "lacolhost.com", "localho.st", "nip.io", "sslip.io", "xip.io",
 )
 
-_PUBLIC_SUFFIX_SET = frozenset(PUBLIC_SUFFIXES)
+_REGISTRY_SUFFIX_SET = frozenset(REGISTRY_SUFFIXES)
+_GENERIC_SECOND_LEVEL_SET = frozenset(GENERIC_SECOND_LEVEL_LABELS)
 _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+_HOST_LABEL_WITH_UNDERSCORE = re.compile(r"[a-z0-9_-]{1,63}\Z")
+_COUNTRY_CODE = re.compile(r"[a-z]{2}\Z")
 _PORT = re.compile(r"[1-9][0-9]{0,4}\Z")
 _NUMERIC_LABEL = re.compile(r"(?:[0-9]+|0x[0-9a-f]*)\Z")
 _FORBIDDEN_AFTER_SCHEME = ("/", "?", "#", "@", "\\")
@@ -80,6 +93,17 @@ def _ascii_lower_case(text: str) -> str:
 
 def _has_suffix(host: str, suffix: str) -> bool:
     return host == suffix or host.endswith("." + suffix)
+
+
+def _is_public_suffix(host: str, labels: Sequence[str]) -> bool:
+    """Whether a wildcard directly under `labels` would cover names that strangers can register."""
+    if len(labels) < 2:
+        return True  # bir TLD
+    if len(labels) == 2 and labels[0] in _GENERIC_SECOND_LEVEL_SET and _COUNTRY_CODE.match(labels[1]):
+        return True
+    if labels[0] == "blogspot" and len(labels) <= 3:
+        return True  # blogspot.com, blogspot.co.uk, blogspot.de
+    return host in _REGISTRY_SUFFIX_SET or any(_has_suffix(host, suffix) for suffix in HOSTING_SUFFIXES)
 
 
 def parse_origin(text: str) -> Union[ParsedOrigin, str]:
@@ -164,11 +188,10 @@ def parse_origin(text: str) -> Union[ParsedOrigin, str]:
             return "ip-form"
         return ParsedOrigin(scheme, host, port, "ipv4", tuple(octets), False)
     if not all(_HOST_LABEL.match(label) for label in labels):
-        return "host"
+        only_underscores = "_" in host and all(_HOST_LABEL_WITH_UNDERSCORE.match(label) for label in labels)
+        return "underscore" if only_underscores else "host"
 
-    if wildcard and (
-        len(labels) < 2 or host in _PUBLIC_SUFFIX_SET or any(_has_suffix(host, name) for name in _SHARED_NAMESPACES)
-    ):
+    if wildcard and _is_public_suffix(host, labels):
         return "wildcard-suffix"
     return ParsedOrigin(scheme, host, port, "name", None, wildcard)
 
@@ -189,23 +212,30 @@ def _is_local_ipv4(octets: Sequence[int]) -> bool:
         or (first == 172 and 16 <= second <= 31)
         or (first == 192 and second == 168)
         or (first == 100 and 64 <= second <= 127)
+        or (first == 198 and second in (18, 19))  # 198.18.0.0/15 (benchmarking)
     )
 
 
 def _is_local_ipv6(groups: Sequence[int]) -> bool:
     leading_zeros = all(group == 0 for group in groups[:5])
-    if leading_zeros and groups[5] == 0 and groups[6] == 0 and groups[7] <= 1:
-        return True  # :: ve ::1
+    if leading_zeros and groups[5] == 0:
+        return True  # ::/96 — ::, ::1 ve IPv4 uyumlu adresler
     if leading_zeros and groups[5] == 0xFFFF:
         return _is_local_ipv4([groups[6] >> 8, groups[6] & 0xFF, groups[7] >> 8, groups[7] & 0xFF])
-    return (groups[0] & 0xFE00) == 0xFC00 or (groups[0] & 0xFFC0) == 0xFE80
+    if groups[0] == 0x64 and groups[1] == 0xFF9B and all(group == 0 for group in groups[2:6]):
+        return True  # NAT64
+    return (
+        (groups[0] & 0xFE00) == 0xFC00  # fc00::/7 unique local
+        or (groups[0] & 0xFFC0) == 0xFE80  # fe80::/10 link-local
+        or (groups[0] & 0xFFC0) == 0xFEC0  # fec0::/10 site-local (deprecated)
+    )
 
 
 def is_local_origin(origin: ParsedOrigin) -> bool:
     """
     Loopback / private-network classification by address, not by substring:
-    IP literals in loopback, private, link-local or CGNAT ranges, `localhost`-family names,
-    well-known loopback DNS names and single-label intranet names.
+    IP literals in loopback, private, link-local, CGNAT or benchmarking ranges, `localhost`-family
+    and special-use names, well-known loopback DNS names and single-label intranet names.
     """
     if origin.host_kind == "ipv4":
         return _is_local_ipv4(origin.address or ())

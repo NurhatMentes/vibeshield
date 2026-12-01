@@ -1,6 +1,6 @@
 import { ErrorOptions } from '../../types/index.js';
 import { toSingleLine } from './log-format.js';
-import { describeThrowable, redactSensitiveText } from './stack-sanitizer.js';
+import { describeThrowable, sanitizeText } from './stack-sanitizer.js';
 import { generateTrackingId } from './tracking-id.js';
 
 /** How many `error.cause` links are followed when logging. */
@@ -21,7 +21,7 @@ function causeOf(value: unknown): unknown {
   }
 }
 
-/** The thrown value followed by its `cause` chain (bounded, cycle-safe), sanitized. */
+/** The thrown value followed by its `cause` chain (bounded, cycle-safe), sanitized and bounded in size. */
 function describeWithCauses(error: unknown): string {
   const parts = [describeThrowable(error)];
   const seen = new Set<unknown>([error]);
@@ -31,12 +31,15 @@ function describeWithCauses(error: unknown): string {
     parts.push(`Caused by: ${describeThrowable(current)}`);
     current = causeOf(current);
   }
-  return redactSensitiveText(parts.join('\n'));
+  return sanitizeText(parts.join('\n'));
 }
 
 function messageOf(error: unknown): string {
   try {
-    if (error instanceof Error) return String(error.message);
+    if (error instanceof Error) {
+      const message: unknown = error.message;
+      return typeof message === 'string' ? message : describeThrowable(message);
+    }
   } catch {
     // Mesaj okunamıyorsa genel tanıma düşülür.
   }
@@ -49,7 +52,7 @@ function messageOf(error: unknown): string {
  * The server log gets one line: tracking ID, sanitized stack trace and `cause` chain
  * (credentials, paths, IPs and SQL redacted; line breaks escaped so entries cannot be forged).
  * The client gets the tracking ID only. With `maskErrors: false` the client also gets the error
- * message, still passed through the same sanitizer.
+ * message, passed through the same sanitizer and cut to the same length (after redaction).
  */
 export function maskError(error: unknown, options?: ErrorOptions): MaskedErrorBody {
   const trackingId = generateTrackingId('VS-');
@@ -63,7 +66,7 @@ export function maskError(error: unknown, options?: ErrorOptions): MaskedErrorBo
 
   return {
     error: 'Internal Server Error',
-    message: mask ? `An unexpected error occurred. Reference: ${trackingId}` : redactSensitiveText(messageOf(error)),
+    message: mask ? `An unexpected error occurred. Reference: ${trackingId}` : sanitizeText(messageOf(error)),
     trackingId,
   };
 }

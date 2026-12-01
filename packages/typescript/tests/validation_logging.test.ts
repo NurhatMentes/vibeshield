@@ -154,9 +154,9 @@ describe('VibeShield Phase 3.5: Recursive Validation & Logging Engine', () => {
       [12.3456, '12.346'],
       [999.9996, '1000.000'],
       [1234567.891, '1234567.891'],
-      [-1, '0.000'],
-      [Number.NaN, '0.000'],
-      [Number.POSITIVE_INFINITY, '0.000'],
+      [-1, '?'],
+      [Number.NaN, '?'],
+      [Number.POSITIVE_INFINITY, '?'],
     ])('formats %s ms as %s (same text as Python)', (duration, expected) => {
       expect(formatMilliseconds(duration)).toBe(expected);
     });

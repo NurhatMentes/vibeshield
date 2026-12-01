@@ -5,10 +5,13 @@
  * Zero external dependencies.
  *
  * Tasarım notları:
- * - Hem bu kütüphanenin anahtarları (`allowedOrigins`, `allowCredentials`, ...) hem de yaygın
- *   `cors` paketi biçimi (`origin`, `credentials`, `methods`) tanınır; tanınmayan anahtar sessizce
- *   yok sayılmaz, uyarı olarak bildirilir (yanlış yazılmış bir anahtar korumayı devre dışı bırakmasın).
- * - Her değerin türü denetlenir; bozuk yapılandırma `TypeError` fırlatmaz, doğrulama hatası üretir.
+ * - Anahtarlar büyük/küçük harf ve ayraç (`_`, `-`) gözetmeden eşleştirilir; bu kütüphanenin
+ *   adları, `cors` paketi ve yaygın çatıların (Starlette, koa, fastify, flask-cors) aynı anlama
+ *   gelen adları tanınır. CORS ayarına benzeyen ama tanınmayan bir anahtar HATADIR: gerçek CORS
+ *   katmanı onu uygularken doğrulayıcı görmezden gelirse verilen "geçerli" kararı yanıltıcı olur.
+ * - Düzenli ifadeyle verilen origin her zaman hatadır ve hiçbir zaman çalıştırılmaz: çağıranın
+ *   deseninin güvenli olduğu kanıtlanamaz (çapasız desenler, taklit alan adları, ReDoS).
+ * - Her değerin türü denetlenir; bozuk yapılandırma (fırlatan getter, Proxy) istisna sızdırmaz.
  * - Hata iletileri yapılandırmadaki değerleri yankılamaz, girdiyi anahtar ve sıra numarasıyla gösterir.
  *   İletiler Python sürümüyle birebir aynıdır (`test-vectors/cors.json`).
  *
@@ -17,20 +20,17 @@
 
 import { isProductionEnvironment } from '../errors/environment.js';
 import { isLocalOrigin, OriginRejection, ParsedOrigin, parseOrigin, serializeOrigin } from './cors-origin.js';
-import { inspectPatternSource, matchesUnrelatedOrigin, PatternRejection } from './cors-pattern.js';
-
-export type CorsOriginEntry = string | RegExp;
 
 export interface CorsConfig {
-  /** Allowed origins: `https://app.example.com`, `https://*.example.com`, an anchored RegExp, or `*`. */
-  allowedOrigins?: CorsOriginEntry | CorsOriginEntry[] | null;
+  /** Allowed origins: `https://app.example.com`, `https://*.example.com`, or `*`. Regular expressions are refused. */
+  allowedOrigins?: string | string[] | null;
   allowedMethods?: string | string[] | null;
   allowedHeaders?: string | string[] | null;
   exposedHeaders?: string | string[] | null;
   allowCredentials?: boolean | null;
   maxAge?: number | null;
   /** `cors`-package spelling of `allowedOrigins`; `true` means "reflect any origin". */
-  origin?: boolean | CorsOriginEntry | CorsOriginEntry[] | null;
+  origin?: boolean | string | string[] | null;
   /** `cors`-package spelling of `allowCredentials`. */
   credentials?: boolean | null;
   /** `cors`-package spelling of `allowedMethods`. */
@@ -60,7 +60,6 @@ export interface CorsPolicy {
   allowAnyOrigin: boolean;
   exactOrigins: ReadonlySet<string>;
   wildcardOrigins: ReadonlyArray<CorsWildcardOrigin>;
-  originPatterns: ReadonlyArray<(origin: string) => boolean>;
   allowCredentials: boolean;
   allowedMethods: ReadonlyArray<string>;
   allowedHeaders: ReadonlyArray<string>;
@@ -74,20 +73,30 @@ export interface CompiledCorsConfig {
   policy: CorsPolicy | null;
 }
 
-type OptionName = 'allowedOrigins' | 'allowCredentials' | 'allowedMethods' | 'allowedHeaders' | 'exposedHeaders' | 'maxAge';
+type OptionName = 'allowedOrigins' | 'allowCredentials' | 'allowedMethods' | 'allowedHeaders' | 'exposedHeaders' | 'maxAge' | 'originPattern';
 
-/** Every accepted spelling of each option; the first one found in the config wins. */
+/**
+ * Accepted spellings of each option, written without case and separators
+ * (`allowed_origins`, `Allowed-Origins` and `allowedOrigins` are all `allowedorigins`).
+ */
 const OPTION_ALIASES: Readonly<Record<OptionName, ReadonlyArray<string>>> = {
-  allowedOrigins: ['allowedOrigins', 'allowed_origins', 'allow_origins', 'origin', 'origins'],
-  allowCredentials: ['allowCredentials', 'allow_credentials', 'credentials', 'supports_credentials'],
-  allowedMethods: ['allowedMethods', 'allowed_methods', 'allow_methods', 'methods'],
-  allowedHeaders: ['allowedHeaders', 'allowed_headers', 'allow_headers'],
-  exposedHeaders: ['exposedHeaders', 'exposed_headers', 'expose_headers'],
-  maxAge: ['maxAge', 'max_age'],
+  allowedOrigins: ['allowedorigins', 'alloworigins', 'allowedorigin', 'alloworigin', 'origin', 'origins', 'corsallowedorigins', 'corsorigins'],
+  allowCredentials: ['allowcredentials', 'credentials', 'supportscredentials', 'corsallowcredentials', 'corssupportscredentials'],
+  allowedMethods: ['allowedmethods', 'allowmethods', 'methods', 'corsallowmethods', 'corsmethods'],
+  allowedHeaders: ['allowedheaders', 'allowheaders', 'corsallowheaders'],
+  exposedHeaders: ['exposedheaders', 'exposeheaders', 'corsexposeheaders'],
+  maxAge: ['maxage', 'corsmaxage', 'corspreflightmaxage'],
+  originPattern: ['alloworiginregex', 'allowedoriginregex', 'originregex', 'allowedoriginpatterns', 'corsallowedoriginregexes', 'corsoriginregex'],
 };
 
-/** `cors`-package options that do not affect the policy; accepted without a warning. */
-const IGNORED_OPTIONS: ReadonlySet<string> = new Set(['preflightContinue', 'optionsSuccessStatus']);
+/** Options of other CORS layers that do not change which origin may read what; accepted silently. */
+const IGNORED_OPTIONS: ReadonlySet<string> = new Set([
+  'preflightcontinue', 'optionssuccessstatus', 'keepheadersonerror', 'hideoptionsroute', 'strictpreflight', 'preflight',
+  'varyheader', 'alwayssend', 'automaticoptions', 'interceptexceptions',
+]);
+
+/** An unknown key that contains one of these is a CORS setting this validator does not understand. */
+const CORS_LOOKING_FRAGMENTS: ReadonlyArray<string> = ['origin', 'credential', 'method', 'header', 'age'];
 
 const OPTION_BY_KEY: ReadonlyMap<string, OptionName> = new Map(
   (Object.keys(OPTION_ALIASES) as OptionName[]).flatMap((option) =>
@@ -111,10 +120,18 @@ const DESTRUCTIVE_METHODS: ReadonlyArray<string> = ['DELETE', 'PATCH'];
 
 export const MAX_SAFE_MAX_AGE = 86400; // 24 hours
 const MAX_ORIGINS_WITHOUT_WARNING = 20;
+/** Hard limits: a larger list is a configuration mistake (or an attempt to slow the validator down). */
+export const MAX_ORIGINS = 1000;
+export const MAX_LIST_NAMES = 200;
 
 /** RFC 9110 `token`: the only characters allowed in method and header names. */
 const HTTP_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const PRINTABLE_KEY = /^[A-Za-z0-9_.-]{1,64}$/;
+const KEY_SEPARATORS = /[_-]/g;
+
+const PATTERN_ORIGIN_MESSAGE =
+  'Regular-expression origins cannot be verified. List exact origins or use a subdomain wildcard such as https://*.example.com.';
+export const UNREADABLE_CONFIG_MESSAGE = 'CORS configuration could not be read.';
 
 const ORIGIN_MESSAGES: Readonly<Record<OriginRejection, string>> = {
   whitespace: 'must not contain whitespace or control characters.',
@@ -122,22 +139,21 @@ const ORIGIN_MESSAGES: Readonly<Record<OriginRejection, string>> = {
   scheme: 'must start with http:// or https://.',
   path: 'must be scheme://host[:port] without a path, query, fragment or credentials.',
   host: 'has an invalid host name.',
+  underscore: 'has an underscore in its host name; host names may only contain letters, digits and hyphens.',
   port: 'has an invalid port (expected 1-65535 without leading zeros).',
   'ip-form': 'uses a non-canonical IP address; browsers never send that form.',
   'wildcard-position': 'may use "*" only as the whole first label, as in "https://*.example.com".',
-  'wildcard-suffix': 'is a subdomain wildcard over a top-level domain or public suffix; anyone can register a matching domain.',
-};
-
-const PATTERN_MESSAGES: Readonly<Record<PatternRejection, string>> = {
-  unanchored: 'is a pattern that is not anchored with ^ and $; it matches look-alike domains.',
-  'unescaped-dot': 'is a pattern with an unescaped "." that matches any character; write "\\." for a literal dot.',
-  wildcard: 'is a pattern that lets an arbitrary prefix or suffix match; a repeated character class must be a whole label followed by "\\.".',
-  'matches-unrelated': 'is a pattern that matches unrelated origins.',
-  malformed: 'is a pattern that cannot be inspected.',
+  'wildcard-suffix':
+    'is a subdomain wildcard over a top-level domain, public suffix or shared hosting domain; anyone can register a matching host.',
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof RegExp);
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && !isRegularExpression(value);
+}
+
+/** True for RegExp objects of any realm and for subclasses; nothing of the object is called. */
+function isRegularExpression(value: unknown): boolean {
+  return value instanceof RegExp || Object.prototype.toString.call(value) === '[object RegExp]';
 }
 
 function trimOptionalWhitespace(text: string): string {
@@ -155,6 +171,10 @@ function asciiCase(text: string, upper: boolean): string {
     : text.replace(/[A-Z]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32));
 }
 
+function normaliseKey(key: string): string {
+  return asciiCase(key, false).replace(KEY_SEPARATORS, '');
+}
+
 /** Collects findings and resolves which key the user wrote for each option. */
 class ConfigReader {
   readonly errors: string[] = [];
@@ -163,19 +183,33 @@ class ConfigReader {
 
   constructor(private readonly config: Record<string, unknown>) {
     for (const key of Object.keys(config)) {
-      const option = OPTION_BY_KEY.get(key);
+      const normalised = normaliseKey(key);
+      const option = OPTION_BY_KEY.get(normalised);
+      const shown = PRINTABLE_KEY.test(key) ? `"${key}"` : null;
       if (option === undefined) {
-        if (IGNORED_OPTIONS.has(key)) continue;
-        this.warnings.push(
-          PRINTABLE_KEY.test(key)
-            ? `Unknown CORS option "${key}" is ignored; check the spelling.`
-            : 'An unrecognised CORS option is ignored; check the spelling.',
-        );
+        if (IGNORED_OPTIONS.has(normalised)) continue;
+        if (CORS_LOOKING_FRAGMENTS.some((fragment) => normalised.includes(fragment))) {
+          this.errors.push(
+            shown === null
+              ? 'An option that looks like a CORS setting is not understood; it cannot be validated. Use the documented option names.'
+              : `Option ${shown} looks like a CORS setting but is not understood; it cannot be validated. Use the documented option names.`,
+          );
+        } else {
+          this.warnings.push(
+            shown === null
+              ? 'An unrecognised CORS option is ignored; check the spelling.'
+              : `Unknown CORS option ${shown} is ignored; check the spelling.`,
+          );
+        }
         continue;
       }
       const existing = this.keys.get(option);
       if (existing !== undefined) {
-        this.errors.push(`"${existing}" and "${key}" set the same CORS option; keep only one.`);
+        this.errors.push(
+          shown === null || !PRINTABLE_KEY.test(existing)
+            ? 'Two keys set the same CORS option; keep only one.'
+            : `"${existing}" and ${shown} set the same CORS option; keep only one.`,
+        );
         continue;
       }
       this.keys.set(option, key);
@@ -184,7 +218,8 @@ class ConfigReader {
 
   /** The key the user wrote for this option, or the canonical name when it is absent. */
   keyOf(option: OptionName): string {
-    return this.keys.get(option) ?? option;
+    const key = this.keys.get(option);
+    return key !== undefined && PRINTABLE_KEY.test(key) ? key : option;
   }
 
   valueOf(option: OptionName): unknown {
@@ -221,13 +256,19 @@ function readTokenList(reader: ConfigReader, option: OptionName, kind: 'method' 
     reader.errors.push(`${key} must be a string or a list of strings.`);
     return [];
   }
+  const tooMany = `${key} has more than ${MAX_LIST_NAMES} names.`;
+  if (entries.length > MAX_LIST_NAMES) {
+    reader.errors.push(tooMany);
+    return [];
+  }
 
-  const tokens: string[] = [];
+  const tokens = new Set<string>();
   let invalidName = false;
-  entries.forEach((entry, index) => {
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
     if (typeof entry !== 'string') {
       reader.errors.push(`${key}[${index}] must be a string.`);
-      return;
+      continue;
     }
     for (const piece of entry.split(',')) {
       const name = trimOptionalWhitespace(piece);
@@ -236,21 +277,23 @@ function readTokenList(reader: ConfigReader, option: OptionName, kind: 'method' 
         invalidName = true;
         continue;
       }
-      const normalised = asciiCase(name, kind === 'method');
-      if (!tokens.includes(normalised)) tokens.push(normalised);
+      tokens.add(asciiCase(name, kind === 'method'));
+      if (tokens.size > MAX_LIST_NAMES) {
+        reader.errors.push(tooMany);
+        return [];
+      }
     }
-  });
+  }
   if (invalidName) {
     reader.errors.push(`${key} contains an invalid HTTP ${kind === 'method' ? 'method' : 'header'} name.`);
   }
-  return tokens;
+  return [...tokens];
 }
 
 interface OriginRules {
   allowAnyOrigin: boolean;
   exactOrigins: Set<string>;
   wildcardOrigins: CorsWildcardOrigin[];
-  originPatterns: Array<(origin: string) => boolean>;
 }
 
 function checkParsedOrigin(label: string, origin: ParsedOrigin, credentials: boolean, production: boolean, reader: ConfigReader): boolean {
@@ -276,24 +319,8 @@ function checkParsedOrigin(label: string, origin: ParsedOrigin, credentials: boo
   return accepted;
 }
 
-function checkPattern(label: string, pattern: RegExp, reader: ConfigReader, rules: OriginRules): void {
-  const structural = inspectPatternSource(pattern.source);
-  if (structural !== null) {
-    reader.errors.push(`${label} ${PATTERN_MESSAGES[structural]}`);
-    return;
-  }
-  // `g`/`y` bayrakları `lastIndex` durumu taşır; durumsuz bir kopya ile eşleştirilir.
-  const stateless = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ''));
-  const matches = (origin: string): boolean => stateless.test(origin);
-  if (matchesUnrelatedOrigin(matches)) {
-    reader.errors.push(`${label} ${PATTERN_MESSAGES['matches-unrelated']}`);
-    return;
-  }
-  rules.originPatterns.push(matches);
-}
-
 function readOrigins(reader: ConfigReader, credentials: boolean, production: boolean): OriginRules {
-  const rules: OriginRules = { allowAnyOrigin: false, exactOrigins: new Set(), wildcardOrigins: [], originPatterns: [] };
+  const rules: OriginRules = { allowAnyOrigin: false, exactOrigins: new Set(), wildcardOrigins: [] };
   const key = reader.keyOf('allowedOrigins');
   const value = reader.valueOf('allowedOrigins');
 
@@ -309,31 +336,43 @@ function readOrigins(reader: ConfigReader, credentials: boolean, production: boo
     }
   };
 
+  // `allow_origin_regex` gibi bir anahtar değeri ne olursa olsun (metin, desen) doğrulanamaz.
+  if (reader.valueOf('originPattern') !== undefined) {
+    reader.errors.push(`${reader.keyOf('originPattern')}: ${PATTERN_ORIGIN_MESSAGE}`);
+  }
+
   let entries: unknown[];
   if (value === undefined || value === false) {
     entries = [];
   } else if (value === true) {
     allowEveryOrigin(`${key}: true reflects`);
     return rules;
-  } else if (typeof value === 'string' || value instanceof RegExp) {
+  } else if (typeof value === 'string') {
     entries = [value];
+  } else if (isRegularExpression(value)) {
+    reader.errors.push(`${key}: ${PATTERN_ORIGIN_MESSAGE}`);
+    return rules;
   } else if (Array.isArray(value)) {
     entries = value;
   } else if (typeof value === 'function') {
     reader.errors.push(`${key} is a function; dynamic origin callbacks cannot be validated. Use a list of origins.`);
     return rules;
   } else {
-    reader.errors.push(`${key} must be a string, a regular expression or a list of them.`);
+    reader.errors.push(`${key} must be a string or a list of strings.`);
+    return rules;
+  }
+  if (entries.length > MAX_ORIGINS) {
+    reader.errors.push(`${key} has more than ${MAX_ORIGINS} entries.`);
     return rules;
   }
 
   let wildcard = false;
-  entries.forEach((entry, index) => {
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
     const label = `${key}[${index}]`;
-    if (entry instanceof RegExp) {
-      checkPattern(label, entry, reader, rules);
-    } else if (typeof entry !== 'string') {
-      reader.errors.push(`${label} must be a string or a regular expression.`);
+    if (typeof entry !== 'string') {
+      // Desen nesnesinin hiçbir üyesi okunmaz ya da çağrılmaz.
+      reader.errors.push(isRegularExpression(entry) ? `${label}: ${PATTERN_ORIGIN_MESSAGE}` : `${label} must be a string.`);
     } else if (entry === '*') {
       wildcard = true;
     } else {
@@ -348,7 +387,7 @@ function readOrigins(reader: ConfigReader, credentials: boolean, production: boo
         }
       }
     }
-  });
+  }
 
   if (wildcard) allowEveryOrigin('Wildcard origin "*" allows');
   if (entries.length === 0) {
@@ -412,19 +451,11 @@ function readMaxAge(reader: ConfigReader): number | null {
   return value;
 }
 
-/**
- * Validates a CORS configuration and, when it has no errors, compiles it into a policy.
- * Never throws for malformed input.
- */
-export function compileCorsConfig(config: unknown, options: CorsValidationOptions = {}): CompiledCorsConfig {
-  if (config === undefined || config === null) {
-    return { validation: { valid: false, errors: ['CORS configuration is missing.'], warnings: [] }, policy: null };
-  }
-  if (!isPlainObject(config)) {
-    return { validation: { valid: false, errors: ['CORS configuration must be an object.'], warnings: [] }, policy: null };
-  }
-  const production = typeof options.production === 'boolean' ? options.production : isProductionEnvironment();
+function failed(message: string): CompiledCorsConfig {
+  return { validation: { valid: false, errors: [message], warnings: [] }, policy: null };
+}
 
+function compile(config: Record<string, unknown>, production: boolean): CompiledCorsConfig {
   const reader = new ConfigReader(config);
   const allowCredentials = readCredentials(reader);
   const origins = readOrigins(reader, allowCredentials, production);
@@ -443,6 +474,22 @@ export function compileCorsConfig(config: unknown, options: CorsValidationOption
     validation,
     policy: { ...origins, allowCredentials, allowedMethods, allowedHeaders, exposedHeaders, maxAge },
   };
+}
+
+/**
+ * Validates a CORS configuration and, when it has no errors, compiles it into a policy.
+ * Never throws: a configuration that cannot even be read (a getter or Proxy trap that throws)
+ * yields the single error `CORS configuration could not be read.`
+ */
+export function compileCorsConfig(config: unknown, options: CorsValidationOptions = {}): CompiledCorsConfig {
+  try {
+    if (config === undefined || config === null) return failed('CORS configuration is missing.');
+    if (!isPlainObject(config)) return failed('CORS configuration must be an object.');
+    const production = typeof options?.production === 'boolean' ? options.production : isProductionEnvironment();
+    return compile(config, production);
+  } catch {
+    return failed(UNREADABLE_CONFIG_MESSAGE);
+  }
 }
 
 /**
