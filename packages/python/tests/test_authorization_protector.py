@@ -1,11 +1,9 @@
-import asyncio
 import pytest
 from unittest.mock import MagicMock, patch
 from typing import Any, Dict
 
 from vibeshield.core.auth.authorization_protector import (
     VibeShieldAuthorizationError,
-    PERMISSION_MATRIX,
     check_permission,
     validate_resource_ownership,
     detect_missing_auth_middleware,

@@ -62,6 +62,7 @@ EXPECTED_PUBLIC_NAMES = [
     "sanitize_for_llm",
     "sanitize_shell_input",
     "sanitize_string",
+    "sanitize_url",
     "sanitize_traceback",
     "strip_html_tags",
     "validate_cors_config",
@@ -88,6 +89,14 @@ EXPECTED_PUBLIC_NAMES = [
     "verify_password_async",
     "needs_rehash",
     "process_crypto_fields",
+    # format checkers, exported like their TypeScript counterparts (isEmail, ...)
+    "is_email",
+    "is_uuid",
+    "is_url",
+    "is_ipv4",
+    "is_ipv6",
+    "is_date",
+    "is_phone",
 ]
 
 
@@ -110,6 +119,10 @@ def test_crypto_helpers_are_importable_from_their_domain_package():
         verify_hmac,
         verify_password,
     )
+
+    for function in (decrypt_aes, encrypt_aes, generate_hmac, hash_password, process_crypto_fields, verify_hmac, verify_password):
+        assert callable(function)
+        assert getattr(vibeshield, function.__name__) is function
 
 
 def test_crypto_helpers_are_exported_from_the_package_root():

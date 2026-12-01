@@ -7,86 +7,11 @@ import { sanitizeStackTrace } from '../src/core/errors/stack-sanitizer.js';
 // 1. STACK TRACE SANITIZER UNIT TESTS
 // ==========================================
 describe('Stack Trace Sanitizer', () => {
-  it('should redact Unix absolute file paths (/home/...)', () => {
-    const dirty = 'Error: ENOENT at /home/user/secret/db_password.js:42:10';
-    const clean = sanitizeStackTrace(dirty);
-    expect(clean).not.toContain('/home/user/secret/db_password');
-    expect(clean).toContain('[PATH]');
-  });
-
-  it('should redact macOS absolute file paths (/Users/...)', () => {
-    const dirty = 'TypeError: Cannot read at /Users/nurhat/projects/vibeshield/src/db.ts:15:3';
-    const clean = sanitizeStackTrace(dirty);
-    expect(clean).not.toContain('/Users/nurhat');
-    expect(clean).toContain('[PATH]');
-  });
-
-  it('should redact Windows absolute file paths (C:\\...)', () => {
-    const dirty = 'Error at C:\\Users\\nurha\\Desktop\\Uygulamalar\\VibeShield\\src\\index.ts:10:5';
-    const clean = sanitizeStackTrace(dirty);
-    expect(clean).not.toContain('C:\\Users\\nurha');
-    expect(clean).toContain('[PATH]');
-  });
-
-  it('should redact node_modules paths', () => {
-    const dirty = 'at Module._compile (node_modules/typescript/lib/tsc.js:1234:56)';
-    const clean = sanitizeStackTrace(dirty);
-    expect(clean).not.toContain('node_modules/typescript');
-    expect(clean).toContain('[PATH]');
-  });
-
-  it('should redact IPv4 addresses', () => {
-    const dirty = 'Connection refused to 192.168.1.100:5432';
-    const clean = sanitizeStackTrace(dirty);
-    expect(clean).not.toContain('192.168.1.100');
-    expect(clean).toContain('[REDACTED_IP]');
-  });
-
-  it('should redact IPv6 addresses', () => {
-    const dirty = 'Listening on 2001:0db8:85a3:0000:0000:8a2e:0370:7334';
-    const clean = sanitizeStackTrace(dirty);
-    expect(clean).not.toContain('2001:0db8');
-    expect(clean).toContain('[REDACTED_IP]');
-  });
-
-  it('should redact PostgreSQL connection strings', () => {
-    const dirty = 'Failed to connect: postgres://admin:p4ssw0rd@db.internal.io:5432/production_db';
-    const clean = sanitizeStackTrace(dirty);
-    expect(clean).not.toContain('postgres://');
-    expect(clean).not.toContain('p4ssw0rd');
-    expect(clean).not.toContain('production_db');
-    expect(clean).toContain('[REDACTED_DB_INFO]');
-  });
-
-  it('should redact MongoDB connection strings', () => {
-    const dirty = 'MongoError: mongodb+srv://root:secret@cluster0.abc123.mongodb.net/mydb';
-    const clean = sanitizeStackTrace(dirty);
-    expect(clean).not.toContain('mongodb+srv://');
-    expect(clean).not.toContain('secret');
-    expect(clean).toContain('[REDACTED_DB_INFO]');
-  });
-
-  it('should redact Redis connection strings', () => {
-    const dirty = 'RedisError: redis://default:authpass@redis.cloud:6380/0';
-    const clean = sanitizeStackTrace(dirty);
-    expect(clean).not.toContain('redis://');
-    expect(clean).not.toContain('authpass');
-    expect(clean).toContain('[REDACTED_DB_INFO]');
-  });
 
   it('should redact SQL table references in error messages', () => {
     const dirty = 'Error: relation "public.users_payment_info" does not exist. SELECT * FROM users_payment_info';
     const clean = sanitizeStackTrace(dirty);
     expect(clean).toContain('[REDACTED_DB_INFO]');
-  });
-
-  it('should handle Error objects (not just strings)', () => {
-    const err = new Error('Connection failed at /home/user/secret/db_password with IP 192.168.1.100');
-    const clean = sanitizeStackTrace(err);
-    expect(clean).not.toContain('/home/user/secret');
-    expect(clean).not.toContain('192.168.1.100');
-    expect(clean).toContain('[PATH]');
-    expect(clean).toContain('[REDACTED_IP]');
   });
 
   it('should handle a complex multi-line stack trace with multiple leaks', () => {

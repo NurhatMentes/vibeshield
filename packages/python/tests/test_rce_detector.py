@@ -1,5 +1,4 @@
-import pytest
-from vibeshield.core.scanners.rce_detector import detect_rce_patterns, mask_comments_and_strings
+from vibeshield.core.scanners.rce_detector import detect_rce_patterns
 
 
 class TestRceDetector:

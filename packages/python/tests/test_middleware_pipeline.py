@@ -972,3 +972,14 @@ def test_wsgi_get_request_environ_is_left_alone():
     run_wsgi_app(VibeShieldWSGIMiddleware(app), environ)
     assert seen["wsgi.input"] is original_stream
     assert seen["QUERY_STRING"] == "a=1"
+
+
+def test_an_unknown_logging_key_fails_at_setup():
+    """Same as the TypeScript wrapper: a misspelled key must not silently switch audit logging off."""
+    import pytest
+    from vibeshield import VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware
+
+    for middleware in (VibeShieldASGIMiddleware, VibeShieldWSGIMiddleware):
+        with pytest.raises(TypeError, match="unknown logging option"):
+            middleware(lambda *args: None, logging={"auditt": True})
+        middleware(lambda *args: None, logging={"audit": True, "performance_threshold_ms": 5})

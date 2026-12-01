@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional, Sequence, Tuple, Union
 
-from .ip_literal import format_ipv6, parse_canonical_ipv4, parse_ipv6
+from .ip_classifier import format_ipv6, parse_canonical_ipv4, parse_ipv6
 
 # Rejection codes: whitespace, null, scheme, path, host, underscore, port, ip-form,
 # wildcard-position, wildcard-suffix

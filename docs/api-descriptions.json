@@ -1,0 +1,504 @@
+{
+  "_comment": "One-line English descriptions for docs/api-typescript.md and docs/api-python.md. Keys are TypeScript export names; `python` names the counterpart when it is not the snake_case spelling (a string, a list, or null when there is none). Types and interfaces have no Python counterpart (Python takes and returns plain dicts). Both api-docs tests fail when an export is missing here or an entry points at nothing.",
+  "exports": {
+    "vibeShield": {
+      "description": "Wraps a Next.js App Router route handler with sanitizing, validation, error masking, caching, field encryption and audit logging.",
+      "python": null
+    },
+    "sanitize": {
+      "description": "Deep-sanitizes strings, arrays and objects: strips HTML, neutralizes dangerous protocols, drops NoSQL-operator and prototype keys.",
+      "python": "sanitize"
+    },
+    "sanitizeString": {
+      "description": "Sanitizes a single string with the same rules as `sanitize`."
+    },
+    "sanitizeUrl": {
+      "description": "Sanitizes the query parameters and fragment of an http(s) or relative URL; anything else, or a form that could point to another host, becomes `about:blank`."
+    },
+    "escapeHtml": {
+      "description": "HTML-encodes `& < > \" '` for output into an HTML body or a quoted attribute."
+    },
+    "stripHtmlTags": {
+      "description": "Removes HTML tags in linear time (no backtracking regular expression)."
+    },
+    "VibeShieldSanitizationError": {
+      "description": "Thrown when input cannot be sanitized (circular or too deeply nested)."
+    },
+    "DEFAULT_SKIP_FIELDS": {
+      "description": "Field names whose values the sanitizer never modifies (password fields)."
+    },
+    "VibeShieldCache": {
+      "description": "In-memory LRU response cache with TTL expiry."
+    },
+    "globalCache": {
+      "description": "A process-wide cache to share between handlers through `cache.store`."
+    },
+    "handleError": {
+      "description": "Logs an unhandled error as one sanitized line and returns a masked 500 response with a `VS-XXXXXXXX` tracking ID.",
+      "python": "handle_exception"
+    },
+    "vibeFetch": {
+      "description": "Guarded replacement for `fetch`: DNS-aware SSRF check on the URL and every redirect, timeout and a daily budget."
+    },
+    "VibeShieldFetchError": {
+      "description": "Thrown by `vibeFetch` for a timeout or a redirect it refuses to follow."
+    },
+    "BudgetTracker": {
+      "description": "Daily request and dollar counters for one budget."
+    },
+    "createBudgetTracker": {
+      "description": "Creates a `BudgetTracker` from budget options."
+    },
+    "globalBudgetTracker": {
+      "description": "A process-wide tracker for explicit use (`budget.tracker`)."
+    },
+    "VibeShieldBudgetError": {
+      "description": "Thrown when a daily request or dollar limit is reached."
+    },
+    "sanitizeStackTrace": {
+      "description": "Redacts keys, credentials, connection strings, SQL, IP addresses and file paths from an error or stack trace.",
+      "python": "sanitize_traceback"
+    },
+    "validateJwtSecret": {
+      "description": "Checks a JWT secret for hard-coded values, short length, low entropy and repetitive or sequential patterns."
+    },
+    "enforceJwtSecurity": {
+      "description": "Validates a JWT secret and enforces the policy: throws `VibeShieldJwtSecurityError` in production, returns `{ allowed: false }` (logged once) in development."
+    },
+    "validateCorsConfig": {
+      "description": "Validates a CORS configuration and returns `{ valid, errors, warnings }`; never throws."
+    },
+    "enforceCorsPolicy": {
+      "description": "Startup check for a CORS configuration: throws `VibeShieldCorsError` in production when it is invalid."
+    },
+    "resolveCorsHeaders": {
+      "description": "Returns the CORS response headers for one request origin, or null when the policy is invalid or allows no origin."
+    },
+    "VibeShieldCorsError": {
+      "description": "Thrown by `enforceCorsPolicy` in production when the configuration has errors."
+    },
+    "detectRcePatterns": {
+      "description": "Heuristic source scanner for remote-code-execution patterns (`eval`, `exec`, `child_process`, ...)."
+    },
+    "validateUrl": {
+      "description": "Static SSRF check of a URL (no network): scheme, credentials, host spelling and blocked address ranges."
+    },
+    "enforceSafeUrl": {
+      "description": "Runs `validateUrl` and throws `VibeShieldSSRFError` when the URL is not safe."
+    },
+    "resolveAndValidateUrl": {
+      "description": "Static check, then resolves the host and rejects the URL if any resolved address is blocked."
+    },
+    "VibeShieldSSRFError": {
+      "description": "Thrown when an SSRF check fails; the message holds a fixed reason, never the URL."
+    },
+    "sanitizeShellInput": {
+      "description": "Checks one value that will be passed as a single positional argument to an external program."
+    },
+    "validateSafeCommand": {
+      "description": "Validates a command and its arguments against the command policy and returns the final argument list."
+    },
+    "DEFAULT_COMMAND_POLICIES": {
+      "description": "Default allow-list of programs with their argument policies: ping, nslookup, dig, host, whois."
+    },
+    "VibeShieldCommandInjectionError": {
+      "description": "Thrown when a command or one of its arguments is rejected."
+    },
+    "VibeShieldCommandPolicyError": {
+      "description": "Thrown at setup when a command policy map or a `safeExec` option is invalid."
+    },
+    "safeExec": {
+      "description": "Runs an allow-listed external program with validated arguments, without a shell, with time and output limits."
+    },
+    "VibeShieldExecLimitError": {
+      "description": "Thrown when a program is killed because it ran too long or printed too much."
+    },
+    "VibeShieldExecStartError": {
+      "description": "Thrown when the program could not be started; carries a short `code`."
+    },
+    "safeJsonParse": {
+      "description": "Parses JSON with size and depth limits, without `__proto__` keys and non-finite numbers."
+    },
+    "detectUnsafeDeserialization": {
+      "description": "Heuristic, line-based source scanner for unsafe deserialization calls."
+    },
+    "VibeShieldDeserializationError": {
+      "description": "Thrown when a JSON body or payload violates the safe-parsing limits."
+    },
+    "enforceSafeJson": {
+      "description": "Parses an HTTP request body with the safe JSON limits and requires a JSON object."
+    },
+    "validateSchema": {
+      "description": "Validates data against a strict schema (no coercion, unknown fields rejected) and returns the whitelisted copy."
+    },
+    "assertValidSchema": {
+      "description": "Throws `VibeShieldSchemaError` when a schema cannot be enforced exactly as written."
+    },
+    "VibeShieldSchemaError": {
+      "description": "Thrown for a schema that cannot be enforced (unknown type or format, misplaced rule, typo in a rule name)."
+    },
+    "validateRequest": {
+      "description": "Validates the body, query and route params of a request against separate schemas (Express middleware or Next.js wrapper)."
+    },
+    "validateQueryPairs": {
+      "description": "Validates already parsed query pairs against a schema, coercing values to the declared `number` / `boolean` types."
+    },
+    "isJsonContentType": {
+      "description": "True for `application/json` and any `application/...+json` content type."
+    },
+    "isEmail": {
+      "description": "Strict e-mail format check used by `format: 'email'`."
+    },
+    "isUuid": {
+      "description": "UUID check in 8-4-4-4-12 form, any version (nil and v7 included)."
+    },
+    "isUrl": {
+      "description": "http/https URL check without credentials, whitespace or control characters."
+    },
+    "isIpv4": {
+      "description": "Dotted-decimal IPv4 check; leading zeros are rejected."
+    },
+    "isIpv6": {
+      "description": "IPv6 check; compressed forms and an embedded IPv4 tail are accepted."
+    },
+    "isDate": {
+      "description": "`YYYY-MM-DD` or ISO date-time check; days that do not exist in the calendar are rejected."
+    },
+    "isPhone": {
+      "description": "Phone number check: 7 to 15 digits with an optional leading `+`."
+    },
+    "VibeShieldAuthorizationError": {
+      "description": "Thrown by the authorization helpers; carries the HTTP status (401 or 403)."
+    },
+    "checkPermission": {
+      "description": "Role and permission check against a permission matrix (the default matrix when none is given)."
+    },
+    "validateResourceOwnership": {
+      "description": "True when the user owns the resource (or is an admin); false when the owner cannot be determined."
+    },
+    "detectMissingAuthMiddleware": {
+      "description": "Heuristic source scanner for route definitions without an auth middleware."
+    },
+    "createPermissionMatrix": {
+      "description": "Builds a permission matrix from role -> resource -> actions, merged over the defaults."
+    },
+    "requireAuth": {
+      "description": "Authentication and authorization guard for Express middleware chains and Next.js route handlers (answers 401 / 403)."
+    },
+    "requireRole": {
+      "description": "Guard that allows only the listed roles."
+    },
+    "requirePermission": {
+      "description": "Guard that allows only users holding the listed permissions."
+    },
+    "requireOwnership": {
+      "description": "IDOR guard: the resource owner is resolved by your server code, never read from the request."
+    },
+    "validatePassword": {
+      "description": "Checks a password against the policy (length, common passwords, context, entropy) and scores it from 0 to 100."
+    },
+    "calculateShannonEntropy": {
+      "description": "Shannon entropy of a string in bits per character."
+    },
+    "generatePasswordPolicyReport": {
+      "description": "Human-readable report of a password check."
+    },
+    "COMMON_PASSWORDS": {
+      "description": "The embedded set of common passwords the policy rejects."
+    },
+    "validatePasswordMiddleware": {
+      "description": "Express middleware or Next.js wrapper that validates the `password` field of a request body.",
+      "python": "validate_password_policy"
+    },
+    "detectPromptInjection": {
+      "description": "Scores user input for prompt-injection phrasing (English and Turkish) and returns the findings."
+    },
+    "sanitizeForLLM": {
+      "description": "Wraps untrusted text for a prompt: neutralizes role markers and forged delimiters, and reports whether the text may be used."
+    },
+    "detectPromptLeak": {
+      "description": "Checks model output for canary tokens (and first-person disclosure phrases)."
+    },
+    "detectJailbreak": {
+      "description": "Detects jailbreak personas and modes in user input."
+    },
+    "generateCanaryToken": {
+      "description": "Generates a random canary token to put into a server-built system prompt."
+    },
+    "appendCanary": {
+      "description": "Appends a canary line to a system prompt built by server code."
+    },
+    "PromptShield": {
+      "description": "Configurable prompt shield with custom thresholds, limits and patterns."
+    },
+    "promptShieldMiddleware": {
+      "description": "Express middleware or Next.js wrapper that blocks prompt injection and attaches a per-request canary."
+    },
+    "VibeShieldCryptoError": {
+      "description": "The single error type of the crypto helpers; carries a short `code`."
+    },
+    "encryptAES": {
+      "description": "Encrypts a value with AES-256-GCM (fresh salt and IV per call) and returns a `vs2:` string."
+    },
+    "decryptAES": {
+      "description": "Decrypts a `vs2:` string produced by `encryptAES` and restores the original value and type."
+    },
+    "generateHMAC": {
+      "description": "HMAC-SHA256 signature of the data as 64 lower-case hex characters."
+    },
+    "verifyHMAC": {
+      "description": "Constant-time verification of a `generateHMAC` signature."
+    },
+    "hashPassword": {
+      "description": "Hashes a password with PBKDF2-HMAC-SHA512 and a random salt."
+    },
+    "hashPasswordAsync": {
+      "description": "Non-blocking `hashPassword`."
+    },
+    "verifyPassword": {
+      "description": "Verifies a password against a stored hash in constant time."
+    },
+    "verifyPasswordAsync": {
+      "description": "Non-blocking `verifyPassword`."
+    },
+    "needsRehash": {
+      "description": "True when a stored hash should be replaced after the next login: legacy format, fewer iterations, or not a valid hash."
+    },
+    "processCryptoFields": {
+      "description": "Recursively encrypts or decrypts the named fields of a JSON-like value and returns a new structure."
+    },
+    "AuthOptions": {
+      "description": "Options of `requireAuth`: user lookup, roles, permissions and ownership resolution."
+    },
+    "PromptShieldMiddlewareOptions": {
+      "description": "Options of `promptShieldMiddleware`: threshold, fields, blocking and detection callback."
+    },
+    "CanaryToken": {
+      "description": "A canary token string."
+    },
+    "CustomPattern": {
+      "description": "A custom prompt-shield rule: a phrase string, or an object with a pattern, score and label."
+    },
+    "CustomPatterns": {
+      "description": "Custom rules grouped by category."
+    },
+    "PatternItem": {
+      "description": "Object form of a custom prompt-shield rule."
+    },
+    "PayloadScanOptions": {
+      "description": "Options for scanning a structured payload with the prompt shield."
+    },
+    "PromptCategory": {
+      "description": "Rule categories of the prompt shield."
+    },
+    "PromptRiskLevel": {
+      "description": "Risk level of a prompt scan: low, medium, high or critical."
+    },
+    "PromptShieldOptions": {
+      "description": "Thresholds, length limit and custom patterns of the prompt shield."
+    },
+    "PromptShieldResult": {
+      "description": "Result of a prompt scan: safe flag, score, risk level, threats and summary."
+    },
+    "PromptThreat": {
+      "description": "One finding of a prompt scan: category, rule label and score."
+    },
+    "SanitizeForLLMResult": {
+      "description": "Result of `sanitizeForLLM`: ok flag, boundary-wrapped text, boundary token, neutralized rule labels and truncation flag."
+    },
+    "PasswordContext": {
+      "description": "Personal data (username, e-mail, name) a password must not contain."
+    },
+    "PasswordPolicyOptions": {
+      "description": "Options of the password policy."
+    },
+    "PasswordValidationResult": {
+      "description": "Result of `validatePassword`: validity, score, entropy, strength, errors and warnings."
+    },
+    "UserContext": {
+      "description": "The caller as the authorization helpers see it: id, role and optional permissions."
+    },
+    "BytesInput": {
+      "description": "Secret or data accepted by the crypto helpers: UTF-8 text or raw bytes."
+    },
+    "CryptoErrorCode": {
+      "description": "Short error codes of `VibeShieldCryptoError`."
+    },
+    "DecryptOptions": {
+      "description": "Options of `decryptAES`."
+    },
+    "EncryptOptions": {
+      "description": "Options of `encryptAES`."
+    },
+    "FieldCryptoOptions": {
+      "description": "Options of `processCryptoFields`."
+    },
+    "HashPasswordOptions": {
+      "description": "Options of `hashPassword`."
+    },
+    "ArgumentKind": {
+      "description": "What a positional argument or an option value must look like."
+    },
+    "CommandPolicy": {
+      "description": "Argument policy of one allowed command."
+    },
+    "CommandPolicyMap": {
+      "description": "Allowed commands and their policies."
+    },
+    "DefaultFlag": {
+      "description": "An option added in front of the arguments when the caller did not pass it."
+    },
+    "ExecResult": {
+      "description": "Result of `safeExec`: stdout, stderr and the exit code (null when ended by a signal)."
+    },
+    "ExecStartErrorCode": {
+      "description": "Why a program could not be started."
+    },
+    "FlagWithValue": {
+      "description": "An option that consumes the next argument as its value."
+    },
+    "PatternSpec": {
+      "description": "A portable pattern written as text (`{ pattern }`)."
+    },
+    "SafeExecOptions": {
+      "description": "Options of `safeExec`: timeout, output limit, working directory and environment."
+    },
+    "SafeJsonOptions": {
+      "description": "Limits of `safeJsonParse`: depth and byte size."
+    },
+    "CorsConfig": {
+      "description": "CORS configuration object accepted by the validator and the resolver."
+    },
+    "CorsSecurityCheckResult": {
+      "description": "Result of `enforceCorsPolicy`."
+    },
+    "CorsValidationOptions": {
+      "description": "Options of the CORS validator, such as `production`."
+    },
+    "CorsValidationResult": {
+      "description": "Result of `validateCorsConfig`: valid, errors and warnings."
+    },
+    "ResolveCorsOptions": {
+      "description": "Options of `resolveCorsHeaders`, such as `preflight`."
+    },
+    "FieldSchema": {
+      "description": "Rules for one field of a schema."
+    },
+    "FieldType": {
+      "description": "Field types a schema can declare."
+    },
+    "FormatName": {
+      "description": "Format names a schema can declare."
+    },
+    "RequestSource": {
+      "description": "Where a validated value came from: body, query or params."
+    },
+    "RequestValidationError": {
+      "description": "One validation error with its source, field path and message."
+    },
+    "SchemaDefinition": {
+      "description": "A schema: field name to field rules."
+    },
+    "SourceSchemas": {
+      "description": "Separate schemas for the body, query and params of a request."
+    },
+    "ValidatedSources": {
+      "description": "The validated body, query and params, never merged."
+    },
+    "ValidateSchemaOptions": {
+      "description": "Options of `validateSchema`."
+    },
+    "ValidationError": {
+      "description": "One schema error with its field path and message (never the submitted value)."
+    },
+    "ValidationResult": {
+      "description": "Result of `validateSchema`: validity, errors and the whitelisted copy."
+    },
+    "BudgetOptions": {
+      "description": "Options of a budget: name, daily request limit, dollar limit and cost per token."
+    },
+    "BudgetReservation": {
+      "description": "A slot held by one in-flight budgeted call."
+    },
+    "BudgetTrackerLike": {
+      "description": "The part of a budget tracker that `vibeFetch` uses."
+    },
+    "CacheOptions": {
+      "description": "`cache` options of `vibeShield`."
+    },
+    "CryptoOptions": {
+      "description": "`crypto` options of `vibeShield`."
+    },
+    "ErrorOptions": {
+      "description": "`errors` options of `vibeShield`."
+    },
+    "LoggingOptions": {
+      "description": "`logging` options of `vibeShield`."
+    },
+    "ResolvedUrlValidationResult": {
+      "description": "Result of `resolveAndValidateUrl`: the static verdict plus the canonical URL and the resolved addresses."
+    },
+    "SecurityOptions": {
+      "description": "`security` (sanitizer) options of `vibeShield`."
+    },
+    "SsrfLookupAddress": {
+      "description": "One address returned by a custom DNS lookup."
+    },
+    "SsrfOptions": {
+      "description": "Options of the SSRF checks: allowed hosts, private networks, international hosts and lookup."
+    },
+    "UrlValidationResult": {
+      "description": "Result of `validateUrl`: safe flag, fixed reason and code."
+    },
+    "ValidationRule": {
+      "description": "A rule of a `vibeShield` schema field."
+    },
+    "ValidationSchema": {
+      "description": "Schema accepted by the `validationSchema` and `querySchema` options."
+    },
+    "ValidatorType": {
+      "description": "Field types of a `vibeShield` schema."
+    },
+    "VibeFetchOptions": {
+      "description": "Third argument of `vibeFetch`: budget, SSRF, timeout and redirect options."
+    },
+    "VibeShieldOptions": {
+      "description": "All options of `vibeShield`: security, errors, cache, validation, crypto, logging."
+    },
+    "VibeShieldJwtSecurityError": {
+      "description": "Thrown by `enforceJwtSecurity` for an insecure JWT secret in production (or with `throwOnInsecure`); the message never contains the secret."
+    },
+    "PasswordMiddlewareOptions": {
+      "description": "Options of `validatePasswordMiddleware`: the password field, the context fields and the password policy options."
+    },
+    "JwtSecurityCheckResult": {
+      "description": "Result of `enforceJwtSecurity`: allowed flag, tracking ID and the validation result."
+    },
+    "JwtSecurityOptions": {
+      "description": "Options of `enforceJwtSecurity`, such as `throwOnInsecure`."
+    },
+    "JwtValidationResult": {
+      "description": "Result of `validateJwtSecret`: valid flag, errors, warnings and the estimated strength in bits."
+    },
+    "PasswordStrength": {
+      "description": "Strength label of a password check: very_weak, weak, medium, strong or very_strong."
+    }
+  },
+  "pythonOnly": {
+    "VibeShieldASGIMiddleware": {
+      "description": "ASGI middleware (FastAPI, Starlette): sanitizing, validation, error masking, caching, field encryption and audit logging."
+    },
+    "VibeShieldWSGIMiddleware": {
+      "description": "WSGI middleware (Flask): the same protections as the ASGI middleware."
+    },
+    "protect_flask_app": {
+      "description": "Installs the WSGI middleware on a Flask app and also sanitizes route parameters."
+    },
+    "RAW_BODY_KEY": {
+      "description": "Key under which the middlewares expose the original request bytes (`scope` / `environ`) for webhook signature checks."
+    },
+    "CachedResponse": {
+      "description": "A response stored in the cache: status, headers and body."
+    }
+  }
+}

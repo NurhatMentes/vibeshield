@@ -4,7 +4,6 @@ F2, F3, F5, F7, F8, F10, F11). Senaryolar gerçek FastAPI / Flask uygulamaları,
 ASGI iletileri ve gerçek bir werkzeug sunucusu üzerinden çalışır.
 """
 
-import asyncio
 import io
 import json
 import socket

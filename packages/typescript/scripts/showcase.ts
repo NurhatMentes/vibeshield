@@ -290,6 +290,7 @@ async function runPerformanceBenchmark() {
   console.log(`Performance Speedup:    ${(durationNoCache / durationCache).toFixed(1)}x faster`);
   console.log(`Database Latency Cut:   ${latencyReduction.toFixed(2)}% reduction`);
   console.log(`Database Load Relieved: ${(((queriesNoCache - queriesCache) / queriesNoCache) * 100).toFixed(2)}% fewer queries`);
+  console.log('Note: the handler is a synthetic 2 ms sleep. This shows what a cache hit saves, not the overhead of VibeShield itself, and not a benchmark.');
   console.log('=============================================================\n');
 }
 
@@ -364,4 +365,7 @@ async function main() {
   await runVibeBudgeterShowcase();
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -1,0 +1,7 @@
+# Every change needs a review from the maintainer. Narrow this list when more maintainers join.
+*                         @NurhatMentes
+/SECURITY.md              @NurhatMentes
+/.github/                 @NurhatMentes
+/packages/typescript/src/ @NurhatMentes
+/packages/python/src/     @NurhatMentes
+/test-vectors/            @NurhatMentes

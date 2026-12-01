@@ -1,0 +1,283 @@
+{
+  "description": "Shared sanitizeUrl / sanitize_url vectors, written for http(s) and relative URLs. Both implementations must return `expected` for `input` (options use camelCase names). Anything that is not http/https, cannot be parsed or could resolve to another host as a relative reference is `about:blank`. The path, host and port of an absolute URL are normalised like a browser does (WHATWG URL); the query is cut into `key=value` pairs, unsafe keys dropped, values sanitized, and the original text is kept when nothing changed. Expected values were checked by hand against the WHATWG URL standard.",
+  "cases": [
+    {
+      "input": "https://example.com/api?user=<b>admin</b>&role=user&id[$ne]=1",
+      "expected": "https://example.com/api?user=admin&role=user"
+    },
+    {
+      "input": "https://example.com/api?a=1&b=2",
+      "expected": "https://example.com/api?a=1&b=2"
+    },
+    {
+      "input": "https://example.com/api?a=1&&b=2",
+      "expected": "https://example.com/api?a=1&&b=2"
+    },
+    {
+      "input": "https://example.com/api?a=hello+world&b=%C3%BC",
+      "expected": "https://example.com/api?a=hello+world&b=%C3%BC"
+    },
+    {
+      "input": "https://example.com/api?a=%zz&b=1",
+      "expected": "https://example.com/api?a=%zz&b=1"
+    },
+    {
+      "input": "https://example.com/api?q=<script>alert(1)</script>ok",
+      "expected": "https://example.com/api?q=ok"
+    },
+    {
+      "input": "https://example.com/api?q=O'Brien&r=5 < 10",
+      "expected": "https://example.com/api?q=O'Brien&r=5 < 10"
+    },
+    {
+      "input": "https://example.com/api?$where=1&a=1",
+      "expected": "https://example.com/api?a=1"
+    },
+    {
+      "input": "https://example.com/api?a[__proto__][x]=1&b=2",
+      "expected": "https://example.com/api?b=2"
+    },
+    {
+      "input": "https://example.com/api?a=javascript:alert(1)",
+      "expected": "https://example.com/api?a=unsafe-protocol%3Aalert%281%29"
+    },
+    {
+      "input": "https://example.com/api?a=%3Cb%3Ex%3C%2Fb%3E",
+      "expected": "https://example.com/api?a=x"
+    },
+    {
+      "input": "https://example.com/api?a",
+      "expected": "https://example.com/api?a"
+    },
+    {
+      "input": "https://example.com/api?=v&a=1",
+      "expected": "https://example.com/api?=v&a=1"
+    },
+    {
+      "input": "https://example.com/p#<img src=x onerror=alert(1)>",
+      "expected": "https://example.com/p"
+    },
+    {
+      "input": "https://example.com/p#%3Cb%3Ex%3C%2Fb%3E",
+      "expected": "https://example.com/p#x"
+    },
+    {
+      "input": "https://example.com/p#section-2",
+      "expected": "https://example.com/p#section-2"
+    },
+    {
+      "input": "https://example.com/p#%zz",
+      "expected": "https://example.com/p#%zz"
+    },
+    {
+      "input": "https://example.com/p#a b<i>c</i>",
+      "expected": "https://example.com/p#a%20bc"
+    },
+    {
+      "input": "http://a/p?x=1#",
+      "expected": "http://a/p?x=1"
+    },
+    {
+      "input": "http://a/p?x=<b>1</b>#",
+      "expected": "http://a/p?x=1"
+    },
+    {
+      "input": "http://a/p?#",
+      "expected": "http://a/p"
+    },
+    {
+      "input": "http://a/?",
+      "expected": "http://a/"
+    },
+    {
+      "input": "http://a/#",
+      "expected": "http://a/"
+    },
+    {
+      "input": "http://a/?#f",
+      "expected": "http://a/#f"
+    },
+    {
+      "input": "HTTP://User:Pa ss@EXAMPLE.com:080/a/./b/../c d?q=1",
+      "expected": "http://User:Pa%20ss@example.com/a/c%20d?q=1"
+    },
+    {
+      "input": "http://example.com:80/",
+      "expected": "http://example.com/"
+    },
+    {
+      "input": "https://example.com:443/x",
+      "expected": "https://example.com/x"
+    },
+    {
+      "input": "https://example.com:8443/x",
+      "expected": "https://example.com:8443/x"
+    },
+    {
+      "input": "http:example.com/x",
+      "expected": "http://example.com/x"
+    },
+    {
+      "input": "http:\\\\example.com\\x?y=1",
+      "expected": "http://example.com/x?y=1"
+    },
+    {
+      "input": " \thttp://exa\nmple.com/ ",
+      "expected": "http://example.com/"
+    },
+    {
+      "input": "http://[::1]:8080/p",
+      "expected": "http://[::1]:8080/p"
+    },
+    {
+      "input": "http://example.com:99999/",
+      "expected": "about:blank"
+    },
+    {
+      "input": "http://example.com:abc/",
+      "expected": "about:blank"
+    },
+    {
+      "input": "http://a b/",
+      "expected": "about:blank"
+    },
+    {
+      "input": "https://example.com",
+      "expected": "https://example.com/"
+    },
+    {
+      "input": "https://example.com/%2e%2e/x",
+      "expected": "https://example.com/x"
+    },
+    {
+      "input": "https://example.com/a/%2E/b/.%2e/c",
+      "expected": "https://example.com/a/c"
+    },
+    {
+      "input": "https://example.com/a/../../b",
+      "expected": "https://example.com/b"
+    },
+    {
+      "input": "https://example.com/ü?q=ü#ü",
+      "expected": "https://example.com/%C3%BC?q=ü#ü"
+    },
+    {
+      "input": "https://example.com/a b\"c<d>e`f{g}h",
+      "expected": "https://example.com/a%20b%22c%3Cd%3Ee%60f%7Bg%7Dh"
+    },
+    {
+      "input": "https://example.com/a%20b%zz",
+      "expected": "https://example.com/a%20b%zz"
+    },
+    {
+      "input": "http://127.1/",
+      "expected": "http://127.0.0.1/"
+    },
+    {
+      "input": "http://2130706433/x",
+      "expected": "http://127.0.0.1/x"
+    },
+    {
+      "input": "http://EXAMPLE.com./",
+      "expected": "http://example.com./"
+    },
+    {
+      "input": "http://user@example.com/",
+      "expected": "http://user@example.com/"
+    },
+    {
+      "input": "http://:pw@example.com/",
+      "expected": "http://:pw@example.com/"
+    },
+    {
+      "input": "http://u:p@w@example.com/",
+      "expected": "http://u:p%40w@example.com/"
+    },
+    {
+      "input": "ftp://x/",
+      "expected": "about:blank"
+    },
+    {
+      "input": "javascript:alert(1)",
+      "expected": "about:blank"
+    },
+    {
+      "input": "data:text/html,<b>",
+      "expected": "about:blank"
+    },
+    {
+      "input": "mailto:a@b.c",
+      "expected": "about:blank"
+    },
+    {
+      "input": "//evil.com/x",
+      "expected": "about:blank"
+    },
+    {
+      "input": "/\\evil.com",
+      "expected": "about:blank"
+    },
+    {
+      "input": "/rel?q=<i>a</i>&a[$ne]=1",
+      "expected": "/rel?q=a"
+    },
+    {
+      "input": "a/b?x#y",
+      "expected": "a/b?x#y"
+    },
+    {
+      "input": "a\u0001b?x",
+      "expected": "about:blank"
+    },
+    {
+      "input": "/p?x=<b>&y=2#<u>f</u>",
+      "expected": "/p?x=&y=2#f"
+    },
+    {
+      "input": "",
+      "expected": ""
+    },
+    {
+      "input": "?q=<b>x</b>",
+      "expected": "?q=x"
+    },
+    {
+      "input": "#<b>x</b>",
+      "expected": "#x"
+    },
+    {
+      "input": "https://example.com/api?q=<b>x</b>",
+      "options": {
+        "xss": "escape"
+      },
+      "expected": "https://example.com/api?q=%26lt%3Bb%26gt%3Bx%26lt%3B%2Fb%26gt%3B"
+    },
+    {
+      "input": "https://example.com/p#<b>x</b>",
+      "options": {
+        "xss": "escape"
+      },
+      "expected": "https://example.com/p#%26lt%3Bb%26gt%3Bx%26lt%3B%2Fb%26gt%3B"
+    },
+    {
+      "input": "https://example.com/api?q=<b>x</b>",
+      "options": {
+        "xss": "off"
+      },
+      "expected": "https://example.com/api?q=<b>x</b>"
+    },
+    {
+      "input": "https://example.com/api?password=<b>x</b>&newPassword=<i>y</i>",
+      "expected": "https://example.com/api?password=x&newPassword=y"
+    },
+    {
+      "input": "https://example.com/api?name=<b>x</b>",
+      "options": {
+        "skipFields": [
+          "name"
+        ]
+      },
+      "expected": "https://example.com/api?name=x"
+    }
+  ]
+}

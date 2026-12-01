@@ -7,8 +7,8 @@
  * Run with: npx tsx examples/schema-validation-usage.ts
  */
 
-import { validateSchema, SchemaDefinition } from '../src/core/validation/schema-validator.js';
-import { validateRequest } from '../src/adapters/http/request-validator.js';
+import { validateSchema, validateRequest } from '../src/index.js';
+import type { SchemaDefinition } from '../src/index.js';
 
 // Define a strict schema for a user registration payload
 const registrationSchema: SchemaDefinition = {
