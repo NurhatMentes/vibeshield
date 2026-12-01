@@ -8,7 +8,9 @@ from .source_lexer import (
     TOKEN_NUMBER,
     TOKEN_PUNCTUATION,
     TOKEN_STRING,
+    LexedSource,
     lex_source,
+    template_text_view,
     tokenize,
 )
 
@@ -42,6 +44,17 @@ _SCAN_INCOMPLETE_RULE = {
     "suggestion": (
         "The construct that opens on this line is still open at the end of the input, so the code after it could not be "
         "classified reliably. The scan restarted on the next line; review the rest of the file by hand."
+    ),
+}
+
+_SCAN_TEMPLATE_TEXT_RULE = {
+    "id": "scan-template-text",
+    "severity": "high",
+    "description": "Call the detector reports, inside the text of a template literal that spans lines",
+    "suggestion": (
+        "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX "
+        "text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is "
+        "real, check whether the generated code is ever run."
     ),
 }
 
@@ -98,9 +111,14 @@ def _truncate(text: str, limit: int) -> str:
 class ScanContext:
     """Tokens of one source text plus the helpers every rule kind needs."""
 
-    def __init__(self, code: str, language: str) -> None:
+    def __init__(self, code: str, language: str, lexed: Optional[LexedSource] = None) -> None:
+        """``lexed`` is given for the template-text pass; otherwise ``code`` is lexed here."""
         self.language = language
-        lexed = lex_source(code, language)
+        #: True for the context of the template-text pass (see ``scan_template_text``).
+        self.template_text = lexed is not None
+        if lexed is None:
+            lexed = lex_source(code, language)
+        self._lexed = lexed
         self.tokens = tokenize(lexed)
         #: (source offset, token or -1, line, rule)
         self._hits: List[Tuple[int, int, int, Dict[str, Any]]] = []
@@ -177,6 +195,23 @@ class ScanContext:
             return
         self._seen.add(key)
         self._hits.append((self.tokens.pos[token], token, self.tokens.line[token], rule))
+
+    def scan_template_text(self, scan: Callable[["ScanContext"], None]) -> None:
+        """Template-text pass: runs ``scan`` again over a view in which the text of every template literal that spans
+        lines is read as code (``template_text_view``), and reports each line of such text on which ``scan`` found
+        something as one ``scan-template-text`` finding. Two stray backticks pair with each other and turn the
+        code between them into template text; this pass makes that visible. The result is then incomplete."""
+        view = template_text_view(self._lexed)
+        if view is None:
+            return
+        inner = ScanContext(self._lexed.source, self.language, view.lexed)
+        scan(inner)
+        for offset, token, line, _rule in inner._hits:
+            if token < 0 or view.in_text[offset] != 1:
+                continue
+            self._incomplete = True
+            # Şablon metni alıntılanmaz (içinde gizli bir değer olabilir); bulgunun alıntısı boştur.
+            self._hits.append((offset, -1, line, _SCAN_TEMPLATE_TEXT_RULE))
 
     def _excerpt(self, token: int) -> str:
         if token < 0:

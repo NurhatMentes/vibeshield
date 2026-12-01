@@ -18,5 +18,8 @@ export type { DetectionResult, Finding, StaticScanOptions } from './types.js';
  * @throws TypeError when `code` is not a string or an option is invalid.
  */
 export function detectRcePatterns(code: string, options?: StaticScanOptions): DetectionResult {
-  return runScan(code, options, (context) => scanCalls(context, 'rce'));
+  return runScan(code, options, (context) => {
+    scanCalls(context, 'rce');
+    context.scanTemplateText((text) => scanCalls(text, 'rce'));
+  });
 }

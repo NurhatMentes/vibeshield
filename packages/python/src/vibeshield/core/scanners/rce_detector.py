@@ -2,7 +2,7 @@
 from typing import Any, Dict, Optional
 
 from .call_scanner import scan_calls
-from .scan_context import run_scan
+from .scan_context import ScanContext, run_scan
 
 
 def detect_rce_patterns(code: str, *, language: Optional[str] = None, max_length: Optional[int] = None) -> Dict[str, Any]:
@@ -28,4 +28,9 @@ def detect_rce_patterns(code: str, *, language: Optional[str] = None, max_length
     Raises:
         TypeError: ``code`` is not a string or an option is invalid.
     """
-    return run_scan(code, language, max_length, lambda context: scan_calls(context, "rce"))
+    return run_scan(code, language, max_length, _scan)
+
+
+def _scan(context: ScanContext) -> None:
+    scan_calls(context, "rce")
+    context.scan_template_text(lambda text: scan_calls(text, "rce"))

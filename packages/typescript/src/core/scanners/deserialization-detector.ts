@@ -14,5 +14,8 @@ import type { DetectionResult, StaticScanOptions } from './types.js';
  * @throws TypeError when `code` is not a string or an option is invalid.
  */
 export function detectUnsafeDeserialization(code: string, options?: StaticScanOptions): DetectionResult {
-  return runScan(code, options, (context) => scanCalls(context, 'deserialization'));
+  return runScan(code, options, (context) => {
+    scanCalls(context, 'deserialization');
+    context.scanTemplateText((text) => scanCalls(text, 'deserialization'));
+  });
 }

@@ -497,6 +497,21 @@ code after the opening line is still examined. A result holds at most five `scan
 of the input is not scanned.
 A single-line quote that is not closed ends at its line break without a finding.
 
+**Template text that reads as code is reported.** Two stray backticks (in JSX text the lexer does not recognise, in a
+regex it reads as division, in an HTML-like `<!--` comment) pair with each other, and the code between them becomes the
+text of a template literal. So the RCE and deserialization detectors read the text of every JavaScript template literal
+that spans lines a second time, as code (outside `${...}`, with the names bound in the rest of the file), and report each
+line on which they find something as one `scan-template-text` finding (severity `high`, empty excerpt); the result is
+then `safe: false`, `complete: false`. A template that really generates code (`` `function f(x) { return eval(x) }` ``)
+is reported the same way, because the scanner cannot tell it from hidden code. In that second pass a call without
+arguments (`eval()`, which is how prose names a function) and a sink passed as a value (`(eval, exec)` in a sentence) do
+not count. SQL, HTML, GraphQL, CSS and Markdown templates, tagged or not, are not affected; on 300 library files with
+multi-line template literals the pass added one reported file (generated worker code run with `eval: true`). Template
+literals on one line and the missing-auth detector are not part of this pass, and neither are Python triple-quoted
+strings: Python reads a triple quote in code position as the start of a string, so their content is not code for the
+interpreter either, and on 1 435 files of a `site-packages` tree the identifiers the lexer treats as code are exactly
+those of Python's own `tokenize`. Read as code, their docstrings would add doctest examples (`>>> eval(expr)`) as findings.
+
 Scanning time is linear in the input; both suites run hostile input of up to 1 MB through the detectors.
 
 **Rules** (`STATIC_DETECTOR_RULES` in both packages; this table is generated from `test-vectors/static-detector-rules.json`
@@ -659,7 +674,10 @@ real code bases expect fewer detections and more noise than in the tables, as th
   old-style type assertion `<Box>value` in a file that also contains `</Box>` is read as JSX. A regex literal is recognised after an
   `if` / `while` / `for` / `with` head, but directly after any other `)` a `/` is read as division. A stray backtick in a
   position the lexer reads as code opens a template literal: one of them ends in a `scan-incomplete` finding, two of them pair
-  with each other and silently hide the code between them. A single-line quote that is not closed hides the rest of its line.
+  with each other and turn the code between them into template text. When that text spans lines, a sink in it is reported
+  as `scan-template-text` (not under its own rule); when both backticks are on the same line, the code between them is
+  hidden. A sink passed as a value or called without arguments inside such text is not reported, and the missing-auth
+  detector does not look into template text. A single-line quote that is not closed hides the rest of its line.
   Line breaks are `\n`, `\r\n` and `\r`; U+2028 and U+2029 additionally end a `//` comment but do not start a new line number.
 
 #### 🌍 SSRF URL Validator
