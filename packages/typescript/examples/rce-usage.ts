@@ -7,7 +7,7 @@
  * Run with: npx tsx examples/rce-usage.ts
  */
 
-import { detectRcePatterns } from '../src/core/scanners/rce-detector.js';
+import { detectRcePatterns } from '../src/index.js';
 
 console.log('=============================================================');
 console.log('🛡️ VIBESHIELD RCE PATTERN DETECTOR DEMO');
