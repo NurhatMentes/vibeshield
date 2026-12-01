@@ -81,6 +81,11 @@ with `npx vite-node scripts/<script>`, then run both suites); the others are wri
 | `jwt-secret.json`, `password.json` | generated: `scripts/generate-auth-vectors.ts` (it refuses to write a file when the implementation disagrees with a case's stated verdict; `password.json` also pins the embedded password list by SHA-256) |
 | `weak-corpus.json` | hand-written by an independent reviewer: weak JWT secrets and passwords both suites must reject (the few still accepted are listed in `weakCorpusAccepted` of the two files above) |
 | `sanitizer.json`, `sanitize-url.json`, `safe-json.json`, `command-policy.json` | hand-written specifications |
+| `static-detector-rules.json` | hand-written: the rule table of the static detectors and the source of truth for both implementations (after editing it, run `python scripts/sync_static_detector_rules.py` in `packages/python`) |
+| `static-detectors.json` | cases and their `expect` lists are hand-written; the `result` fields are refreshed by `scripts/generate-static-detector-vectors.ts` (it refuses to write the file when the implementation disagrees with an `expect` list) |
+| `static-detectors-heldout.json` | hand-written after the rules were frozen; never used to tune rules. The suites only assert that the `measured` counts do not get worse |
+| `static-detectors-dev-corpus.json` | hand-written; the rules were developed with its results in view. Its `measured` counts are regression floors and ceilings: change them together with the rule change that moves them |
+| `static-detectors-baseline.json` | snapshot of earlier results for every static-detector case and both corpora. The monotonicity tests fail when a finding disappears or its severity drops. Re-snapshot it only for a deliberate, reviewed removal, and say which findings go and why in the commit message |
 
 The data behind the JWT and password rules (word lists, published phrases, frozen Unicode tables, digests of published
 secrets) is generated for both languages by `python scripts/generate_auth_data.py` in `packages/python`; edit its hand-maintained
@@ -91,6 +96,7 @@ Other generated files, each checked by a test that fails when the file is stale:
 - `docs/api-typescript.md` and `docs/api-python.md` (the export lists): `npm run docs:api` in `packages/typescript`,
   `PYTHONPATH=src python scripts/generate_api_docs.py` in `packages/python`. Descriptions live in `docs/api-descriptions.json`:
   add one when you export something new.
+- `core/scanners/rules.ts`, `core/scanners/rules.py` and the rule table in the README section on static detectors: `python scripts/sync_static_detector_rules.py` in `packages/python` copies them from `test-vectors/static-detector-rules.json`.
 - `ai-rules/*` (templates for users of the library): edit `ai-rules/master/rules.md`, then `python ai-rules/generate.py`.
 
 ## Rules

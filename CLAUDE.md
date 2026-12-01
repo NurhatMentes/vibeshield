@@ -85,6 +85,7 @@ with `npx vite-node scripts/<script>`, then run both suites); the others are wri
 | `static-detectors.json` | cases and their `expect` lists are hand-written; the `result` fields are refreshed by `scripts/generate-static-detector-vectors.ts` (it refuses to write the file when the implementation disagrees with an `expect` list) |
 | `static-detectors-heldout.json` | hand-written after the rules were frozen; never used to tune rules. The suites only assert that the `measured` counts do not get worse |
 | `static-detectors-dev-corpus.json` | hand-written; the rules were developed with its results in view. Its `measured` counts are regression floors and ceilings: change them together with the rule change that moves them |
+| `static-detectors-baseline.json` | snapshot of earlier results for every static-detector case and both corpora. The monotonicity tests fail when a finding disappears or its severity drops. Re-snapshot it only for a deliberate, reviewed removal, and say which findings go and why in the commit message |
 
 The data behind the JWT and password rules (word lists, published phrases, frozen Unicode tables, digests of published
 secrets) is generated for both languages by `python scripts/generate_auth_data.py` in `packages/python`; edit its hand-maintained
