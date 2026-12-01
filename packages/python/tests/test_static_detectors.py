@@ -419,6 +419,13 @@ def _hostile(size: int):
         ("declarator lists", _fill("const a = f(1), ", size)),
         ("declarations with an open parenthesis", _fill("const f = (", size)),
         ("option objects", _fill("spawn('a', { shell: x, ", size)),
+        ("multi-line templates", _fill("`\n", size)),
+        ("template text of calls", "`\n" + _fill("eval(x)\n", size)[:size - 4] + "`"),
+        ("template text of open calls", "`\n" + _fill("eval(", size)[:size - 4] + "`"),
+        ("template text with interpolations", "`\n" + _fill("${a}\n", size)[:size - 4] + "`"),
+        ("nested multi-line templates", "`\n${" * (size // 6) + "}`" * (size // 6)),
+        ("stray backticks around calls", _fill("a[0] /`/\neval(x)\n", size)),
+        ("template text with quotes and comments", "`\n" + _fill("x('/* \"\n", size)[:size - 4] + "`"),
     ]
 
 
@@ -439,7 +446,10 @@ def test_linear_time_on_hostile_input(name, source):
             assert len(result["findings"]) <= MAX_SCAN_FINDINGS
 
 
-@pytest.mark.parametrize("name", ["unclosed calls", "unclosed template interpolations", "unclosed f-string fields", "router guards then routes"])
+@pytest.mark.parametrize("name", [
+    "unclosed calls", "unclosed template interpolations", "unclosed f-string fields", "router guards then routes",
+    "template text of open calls", "template text with interpolations", "nested multi-line templates",
+])
 def test_linear_time_on_one_megabyte(name):
     source = dict(_hostile(1_000_000))[name]
     assert 700_000 < len(source) <= DEFAULT_SCAN_MAX_LENGTH

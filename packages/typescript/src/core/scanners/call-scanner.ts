@@ -823,7 +823,8 @@ class CallScanner {
 
   /** `xs.map(eval)`, `map(os.system, cmds)`, `Thread(target=os.system)`: the function itself is handed over. */
   private valueReference(path: string[], i: number, end: number): void {
-    if (this.rules.references.size === 0) return;
+    // Şablon metninde `(test, exec, publish)` gibi düzyazı listeleri olağandır; değer aktarımı orada aranmaz.
+    if (this.rules.references.size === 0 || this.ctx.templateText) return;
     const rule = this.rules.references.get(path.join('.'));
     if (rule === undefined) return;
     const ctx = this.ctx;
@@ -853,6 +854,8 @@ class CallScanner {
   private call(path: string[], at: number, open: number, indirect: boolean): void {
     const candidates = this.rules.calls.get(path.join('.'));
     if (candidates === undefined) return;
+    // Şablon metninde bağımsız değişkensiz bir çağrı (`eval()`) düzyazıdaki bir addır ve hiçbir şey çalıştırmaz.
+    if (this.ctx.templateText && this.ctx.tokens.close[open] === open + 1) return;
     let best: CallRule | null = null;
     for (const candidate of candidates) {
       if (!this.argumentsMatch(candidate, open, indirect)) continue;

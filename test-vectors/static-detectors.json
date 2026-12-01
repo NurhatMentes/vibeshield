@@ -5876,6 +5876,10 @@
    "code": "const ok = a[0] /`/.test\neval(hidden);\nconst s = `fine ${eval(y)}`;\neval(x);",
    "expect": [
     [
+     "scan-template-text",
+     2
+    ],
+    [
      "js-eval",
      3
     ],
@@ -5893,6 +5897,14 @@
     "heuristic": true,
     "complete": false,
     "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 2,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     },
      {
       "rule": "js-eval",
       "line": 3,
@@ -6275,6 +6287,10 @@
    "code": "const ok = a[0] /`/.test\neval(hidden);\nconst no = b[0] /`/.test\neval(x);",
    "expect": [
     [
+     "scan-template-text",
+     2
+    ],
+    [
      "js-eval",
      4
     ]
@@ -6282,8 +6298,16 @@
    "result": {
     "safe": false,
     "heuristic": true,
-    "complete": true,
+    "complete": false,
     "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 2,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     },
      {
       "rule": "js-eval",
       "line": 4,
@@ -6293,6 +6317,580 @@
       "excerpt": "eval(x);"
      }
     ]
+   }
+  },
+  {
+   "name": "stray backticks: regex read as division after a call hides code until the next one",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const n = count(a) /`/g;\nrequire('child_process').exec(input);\nconst m = count(b) /`/g;\n",
+   "expect": [
+    [
+     "scan-template-text",
+     2
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 2,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "stray backticks: JSX text the lexer does not recognise (closing tag written with a space)",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const A = () => <p>Run `npm i\n</p >;\nconst { exec } = require('child_process');\nexec(cmd);\nconst B = () => <p>then `yarn</p >;\n",
+   "expect": [
+    [
+     "scan-template-text",
+     4
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 4,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "stray backticks: JSX text with an inline code span in a file that also hides code",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "export const Help = () => (\n  <div>\n    Install with `npm i\n  </div >\n);\neval(payload);\nexport const More = () => <div>and `npm test</div >;\n",
+   "expect": [
+    [
+     "scan-template-text",
+     6
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 6,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "stray backticks: HTML-like comments (Annex B) are read as code",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "<!-- legacy `include\nnew Function(body)();\n<!-- end `include -->\n",
+   "expect": [
+    [
+     "scan-template-text",
+     2
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 2,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "stray backticks: the hidden code uses a name bound in visible code",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const cp = require('child_process');\nconst r = a[0] /`/.test\ncp.exec(input);\nconst q = b[0] /`/.test\n",
+   "expect": [
+    [
+     "scan-template-text",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 3,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "stray backticks: hidden code with an escaped backtick and a dollar sign",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const r = a[0] /`/.test\nconst price = $amount; const tick = '\\`';\nsetTimeout(code, 10);\nconst q = b[0] /`/.test\n",
+   "expect": [
+    [
+     "scan-template-text",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 3,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "stray backticks: ${ inside the hidden text turns the rest into code and is reported",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const r = a[0] /`/.test\neval(one);\nconst s = '${';\nexec(two);\nconst q = b[0] /`/.test\n",
+   "expect": [
+    [
+     "scan-incomplete",
+     1
+    ],
+    [
+     "js-eval",
+     2
+    ],
+    [
+     "js-child-process-exec",
+     4
+    ],
+    [
+     "scan-incomplete",
+     5
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-incomplete",
+      "line": 1,
+      "severity": "high",
+      "pattern": "Template literal, block comment, JSX text or multi-line string that is never closed",
+      "suggestion": "The construct that opens on this line is still open at the end of the input, so the code after it could not be classified reliably. The scan restarted on the next line; review the rest of the file by hand.",
+      "excerpt": ""
+     },
+     {
+      "rule": "js-eval",
+      "line": 2,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Parse data with JSON.parse or safeJsonParse and map names to functions explicitly.",
+      "excerpt": "eval(one);"
+     },
+     {
+      "rule": "js-child-process-exec",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "child_process.exec/execSync or shelljs.exec with a non-literal command",
+      "suggestion": "exec runs its argument through a shell. Use execFile or spawn with an argument array and a fixed program.",
+      "excerpt": "exec(two);"
+     },
+     {
+      "rule": "scan-incomplete",
+      "line": 5,
+      "severity": "high",
+      "pattern": "Template literal, block comment, JSX text or multi-line string that is never closed",
+      "suggestion": "The construct that opens on this line is still open at the end of the input, so the code after it could not be classified reliably. The scan restarted on the next line; review the rest of the file by hand.",
+      "excerpt": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "stray backticks: a stray backtick inside an interpolation of a real template",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const page = `\n<h1>${ a[0] /`/ }</h1>\n`;\neval(x);\n",
+   "expect": [
+    [
+     "scan-incomplete",
+     1
+    ],
+    [
+     "scan-incomplete",
+     2
+    ],
+    [
+     "scan-incomplete",
+     3
+    ],
+    [
+     "js-eval",
+     4
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-incomplete",
+      "line": 1,
+      "severity": "high",
+      "pattern": "Template literal, block comment, JSX text or multi-line string that is never closed",
+      "suggestion": "The construct that opens on this line is still open at the end of the input, so the code after it could not be classified reliably. The scan restarted on the next line; review the rest of the file by hand.",
+      "excerpt": ""
+     },
+     {
+      "rule": "scan-incomplete",
+      "line": 2,
+      "severity": "high",
+      "pattern": "Template literal, block comment, JSX text or multi-line string that is never closed",
+      "suggestion": "The construct that opens on this line is still open at the end of the input, so the code after it could not be classified reliably. The scan restarted on the next line; review the rest of the file by hand.",
+      "excerpt": ""
+     },
+     {
+      "rule": "scan-incomplete",
+      "line": 3,
+      "severity": "high",
+      "pattern": "Template literal, block comment, JSX text or multi-line string that is never closed",
+      "suggestion": "The construct that opens on this line is still open at the end of the input, so the code after it could not be classified reliably. The scan restarted on the next line; review the rest of the file by hand.",
+      "excerpt": ""
+     },
+     {
+      "rule": "js-eval",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Parse data with JSON.parse or safeJsonParse and map names to functions explicitly.",
+      "excerpt": "eval(x);"
+     }
+    ]
+   }
+  },
+  {
+   "name": "stray backticks: three of them, the first two hide code and the last one is unclosed",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const r = a[0] /`/.test\neval(hidden);\nconst q = b[0] /`/.test\neval(seen);\nconst z = c[0] /`/.test\neval(after);\n",
+   "expect": [
+    [
+     "scan-template-text",
+     2
+    ],
+    [
+     "js-eval",
+     4
+    ],
+    [
+     "scan-incomplete",
+     5
+    ],
+    [
+     "js-eval",
+     6
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 2,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     },
+     {
+      "rule": "js-eval",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Parse data with JSON.parse or safeJsonParse and map names to functions explicitly.",
+      "excerpt": "eval(seen);"
+     },
+     {
+      "rule": "scan-incomplete",
+      "line": 5,
+      "severity": "high",
+      "pattern": "Template literal, block comment, JSX text or multi-line string that is never closed",
+      "suggestion": "The construct that opens on this line is still open at the end of the input, so the code after it could not be classified reliably. The scan restarted on the next line; review the rest of the file by hand.",
+      "excerpt": ""
+     },
+     {
+      "rule": "js-eval",
+      "line": 6,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Parse data with JSON.parse or safeJsonParse and map names to functions explicitly.",
+      "excerpt": "eval(after);"
+     }
+    ]
+   }
+  },
+  {
+   "name": "stray backticks: hidden deserializer call",
+   "detector": "deserialization",
+   "language": "javascript",
+   "code": "const r = a[0] /`/.test\nconst s = require('node-serialize');\ns.unserialize(body);\nconst q = b[0] /`/.test\n",
+   "expect": [
+    [
+     "scan-template-text",
+     2
+    ],
+    [
+     "scan-template-text",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 2,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     },
+     {
+      "rule": "scan-template-text",
+      "line": 3,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "stray backticks: hidden eval in the deserialization detector",
+   "detector": "deserialization",
+   "language": "javascript",
+   "code": "const r = a[0] /`/.test\nconst data = eval('(' + body + ')');\nconst q = b[0] /`/.test\n",
+   "expect": [
+    [
+     "scan-template-text",
+     2
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 2,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "blind spot: two stray backticks on the same line hide the code between them on that line",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const r = a[0] /`/.test; eval(hidden); const q = b[0] /`/.test\n",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "template text that is code is reported (code generation)",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const source = `\nfunction run(input) {\n  return eval(input);\n}\n`;\nnew Worker(source, { eval: true });\n",
+   "expect": [
+    [
+     "scan-template-text",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 3,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "template text: one finding per line, sinks in several templates",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const a = `\nexec(x); exec(y);\n`;\nconst b = `\n  ${head}\n  vm.runInNewContext(code)\n`;\n",
+   "expect": [
+    [
+     "scan-template-text",
+     2
+    ],
+    [
+     "scan-template-text",
+     6
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": false,
+    "findings": [
+     {
+      "rule": "scan-template-text",
+      "line": 2,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     },
+     {
+      "rule": "scan-template-text",
+      "line": 6,
+      "severity": "high",
+      "pattern": "Call the detector reports, inside the text of a template literal that spans lines",
+      "suggestion": "Read as code, this template text contains a call the detector reports. If a backtick before it is stray (in JSX text, a regex, a comment or a string the scanner misread), this is code that was not scanned; if the template is real, check whether the generated code is ever run.",
+      "excerpt": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "negative: multi-line SQL, HTML, GraphQL and CSS templates",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const q = `\n  SELECT id, name FROM users\n  WHERE id = ${id} AND status IN (${statuses.join(', ')})\n  ORDER BY created_at DESC\n`;\nconst html = `\n<div class=\"card\" onclick=\"toggle(this)\">\n  <script src=\"/app.js\"></script>\n  ${name}\n</div>\n`;\nconst query = `\n  query User($id: ID!) {\n    user(id: $id) { name avatar(size: 64) }\n  }\n`;\nconst style = `\n  .box { width: calc(100% - 2px); background: url(\"x.png\"); }\n  @media (max-width: 600px) { .box { display: none; } }\n`;\n",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "negative: tagged templates (sql, css, html, gql)",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const rows = await sql`\n  SELECT * FROM orders\n  WHERE user_id = ${userId}\n`;\nconst Button = styled.button`\n  color: ${(p) => p.color};\n  transform: translate(-50%, -50%) rotate(45deg);\n`;\nconst view = html`\n  <button @click=${() => save(item)}>Save</button>\n`;\nconst Q = gql`\n  mutation Run($input: RunInput!) { run(input: $input) { id } }\n`;\n",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "negative: markdown template with code spans and fences written as escapes",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const readme = `\n# Usage\n\nRun \\`npm i\\` first, then:\n\n\\`\\`\\`sh\nnpx tool --watch\n\\`\\`\\`\n`;\n",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "negative: template text that mentions exec and eval in prose",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const help = `\nDo not eval user input.\nThe exec command runs a shell; avoid it.\nNever call eval() on data, and avoid exec().\nSee the sections on (eval, exec, spawn) below.\n`;\n",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "negative: template text that mentions unserialize and eval in prose (deserialization)",
+   "detector": "deserialization",
+   "language": "javascript",
+   "code": "const note = `\nThis endpoint never calls unserialize() or eval()\non the request body.\n`;\n",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "negative: backticks inside strings, comments and regex literals pair correctly",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const a = 'press ` to open';\nconst b = \"use `npm i`\";\n// a comment with ` one backtick\n/* and ` another\n   across lines */\nconst re = /`+/g;\nconst ok = s.replace(/`/g, '');\nconst A = () => <p>Run `npm i` first</p>;\n",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
    }
   },
   {

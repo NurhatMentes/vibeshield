@@ -25,7 +25,10 @@
  * - Only `\n`, `\r\n` and `\r` count as line breaks for line numbers (U+2028 / U+2029 end a `//`
  *   comment but do not start a new line number).
  * - A construct that is closed by an unrelated later delimiter (a stray backtick in code that is not
- *   JSX, closed by the next template literal) cannot be noticed; the text in between is blank.
+ *   JSX, closed by the next template literal) cannot be noticed; the text in between is blank. For a
+ *   template literal whose text spans lines, `templateTextView` builds a second view in which that text
+ *   is lexed as code, so the detectors can report what it would hide (`scan-template-text`); two stray
+ *   backticks on the same line still hide the code between them.
  *
  * Python tarafı (`source_lexer.py`) bu dosyanın satır satır karşılığıdır; birini değiştiren diğerini de değiştirmeli.
  */
@@ -42,6 +45,16 @@ interface StringSpan {
   after: number;
 }
 
+/** Text of a template literal that spans lines: the runs of text outside `${...}` and escapes. */
+export interface TemplateText {
+  /** Offset of the opening backtick. */
+  open: number;
+  /** Offset of the closing backtick. */
+  close: number;
+  /** Flat `[start, end)` pairs of the text runs, in source order. */
+  segments: number[];
+}
+
 export interface LexedSource {
   readonly source: string;
   readonly language: LexLanguage;
@@ -51,6 +64,8 @@ export interface LexedSource {
   readonly strings: Map<number, StringSpan>;
   /** Offsets at which a multi-line construct opened that was still open at the end of the input. */
   readonly unterminated: number[];
+  /** Closed JavaScript template literals whose text contains a line break, in the order they closed. */
+  readonly templates: TemplateText[];
 }
 
 /** How often lexing restarts after a construct that ran to the end of the input. */
@@ -73,10 +88,24 @@ interface Frame {
   triple: boolean;
   raw: boolean;
   name: string;
+  /** Template literal: `[start, end)` pairs of its text runs, and whether the text holds a line break. */
+  segments: number[];
+  multiline: boolean;
 }
 
 function frame(kind: number, open: number): Frame {
-  return { kind, depth: 0, open, plain: true, quote: '', triple: false, raw: false, name: '' };
+  return { kind, depth: 0, open, plain: true, quote: '', triple: false, raw: false, name: '', segments: [], multiline: false };
+}
+
+const HAS_LINE_BREAK = /[\r\n]/;
+
+/** Adds the text run `[start, end)` to a template frame, joined to the previous run when they touch. */
+function addTemplateText(top: Frame, text: string, start: number, end: number): void {
+  if (end <= start) return;
+  const segments = top.segments;
+  if (segments.length > 0 && segments[segments.length - 1] === start) segments[segments.length - 1] = end;
+  else segments.push(start, end);
+  if (!top.multiline && HAS_LINE_BREAK.test(text)) top.multiline = true;
 }
 
 const NOT_LINE_BREAK = /[^\r\n]/g;
@@ -220,13 +249,25 @@ function earliest(a: number, b: number): number {
   return Math.min(a, b);
 }
 
-type LexPass = (source: string, start: number, out: string[], strings: Map<number, StringSpan>) => number;
+type LexPass = (
+  source: string,
+  start: number,
+  out: string[],
+  strings: Map<number, StringSpan>,
+  templates: TemplateText[]
+) => number;
 
 /**
  * One JavaScript pass over `source.slice(start)`. Returns the offset of the construct that was still
  * open at the end of the input, or -1.
  */
-function lexJavaScriptFrom(source: string, start: number, out: string[], strings: Map<number, StringSpan>): number {
+function lexJavaScriptFrom(
+  source: string,
+  start: number,
+  out: string[],
+  strings: Map<number, StringSpan>,
+  templates: TemplateText[]
+): number {
   const n = source.length;
   const frames: Frame[] = [];
   // Açık her parantez için: bir if/while/for/with başlığı mı?
@@ -279,15 +320,21 @@ function lexJavaScriptFrom(source: string, start: number, out: string[], strings
         i = n;
         continue;
       }
-      out.push(blank(source.slice(i, j)));
+      const run = source.slice(i, j);
+      out.push(blank(run));
+      addTemplateText(top, run, i, j);
       const ch = source[j];
       if (ch === '\\') {
         const e = Math.min(n, j + 2);
-        out.push(blank(source.slice(j, e)));
+        const escaped = source.slice(j, e);
+        out.push(blank(escaped));
+        // Ters bölüyle sürdürülen satır da şablonu çok satırlı yapar.
+        if (!top.multiline && HAS_LINE_BREAK.test(escaped)) top.multiline = true;
         i = e;
       } else if (ch === '`') {
         out.push('`');
         if (top.plain) strings.set(top.open, { start: top.open + 1, end: j, after: j + 1 });
+        if (top.multiline) templates.push({ open: top.open, close: j, segments: top.segments });
         frames.pop();
         lastSig = j;
         i = j + 1;
@@ -299,6 +346,7 @@ function lexJavaScriptFrom(source: string, start: number, out: string[], strings
         i = j + 2;
       } else {
         out.push(' ');
+        addTemplateText(top, '$', j, j + 1);
         i = j + 1;
       }
       continue;
@@ -655,10 +703,11 @@ export function lexSource(source: string, language: LexLanguage): LexedSource {
   const strings = new Map<number, StringSpan>();
   const pieces: string[] = [];
   const unterminated: number[] = [];
+  const templates: TemplateText[] = [];
   let start = 0;
   for (;;) {
     const out: string[] = [];
-    const opener = pass(source, start, out, strings);
+    const opener = pass(source, start, out, strings, templates);
     const text = out.join('');
     if (opener < 0) {
       pieces.push(text);
@@ -671,13 +720,90 @@ export function lexSource(source: string, language: LexLanguage): LexedSource {
     for (const key of Array.from(strings.keys())) {
       if (key >= resume) strings.delete(key);
     }
+    // Yeniden kod olarak taranacak bölgeye uzanan şablon metinleri bırakılır.
+    let kept = 0;
+    for (const item of templates) if (item.close < resume) templates[kept++] = item;
+    templates.length = kept;
     if (unterminated.length > MAX_RECOVERIES || resume >= n) {
       pieces.push(blank(source.slice(resume)));
       break;
     }
     start = resume;
   }
-  return { source, language, code: pieces.join(''), strings, unterminated };
+  return { source, language, code: pieces.join(''), strings, unterminated, templates };
+}
+
+export interface TemplateTextView {
+  /** The code view of the source in which the text of every multi-line template literal is lexed as code. */
+  readonly lexed: LexedSource;
+  /** `1` at every offset that belongs to such template text. */
+  readonly inText: Uint8Array;
+}
+
+/** Index of the first value in `sorted` that is not below `value`. */
+function lowerBound(sorted: number[], value: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid] < value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * Second view of `lexed` for the template-text pass: the text of every JavaScript template literal that
+ * spans lines is lexed on its own, as code, and put in place of its blank text in the code view. The
+ * backticks of such a template become `;`, so text never joins the code around it into one call; the
+ * code inside `${...}` stays as it is. Returns `null` when there is no such template. Linear time:
+ * every text run is lexed once, and an interpolation counts as one character of the text it interrupts.
+ */
+export function templateTextView(lexed: LexedSource): TemplateTextView | null {
+  if (lexed.templates.length === 0) return null;
+  const { source } = lexed;
+  const chars = lexed.code.split('');
+  const strings = new Map(lexed.strings);
+  const inText = new Uint8Array(source.length);
+  const breaks: number[] = [];
+  LINE_BREAK.lastIndex = 0;
+  for (let match = LINE_BREAK.exec(source); match !== null; match = LINE_BREAK.exec(source)) breaks.push(match.index);
+
+  for (const template of lexed.templates) {
+    const { segments } = template;
+    const parts: string[] = [];
+    // Parçadaki her karakterin kaynaktaki yeri; aradaki `${...}` ya da kaçış için -1.
+    const offsets: number[] = [];
+    for (let s = 0; s < segments.length; s += 2) {
+      if (s > 0) {
+        const index = lowerBound(breaks, segments[s - 1]);
+        parts.push(index < breaks.length && breaks[index] < segments[s] ? '\n' : ' ');
+        offsets.push(-1);
+      }
+      parts.push(source.slice(segments[s], segments[s + 1]));
+      for (let k = segments[s]; k < segments[s + 1]; k++) {
+        offsets.push(k);
+        inText[k] = 1;
+      }
+    }
+    const piece = lexSource(parts.join(''), 'javascript');
+    for (let k = 0; k < offsets.length; k++) {
+      if (offsets[k] >= 0) chars[offsets[k]] = piece.code[k];
+    }
+    for (const [key, span] of piece.strings) {
+      const open = offsets[key];
+      const close = offsets[span.end];
+      if (open < 0 || close < 0) continue;
+      strings.set(open, { start: open + (span.start - key), end: close, after: close + (span.after - span.end) });
+    }
+    strings.delete(template.open);
+    chars[template.open] = ';';
+    chars[template.close] = ';';
+  }
+  return {
+    lexed: { source, language: lexed.language, code: chars.join(''), strings, unterminated: [], templates: [] },
+    inText
+  };
 }
 
 export const TOKEN_IDENTIFIER = 0;

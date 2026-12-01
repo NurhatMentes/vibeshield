@@ -441,7 +441,14 @@ describe('static detectors: linear time on hostile input', () => {
     ['nested defs', Array.from({ length: 20000 }, (_, i) => `${' '.repeat(i % 40)}def f${i}():\n${' '.repeat((i % 40) + 1)}eval = ${i}\n`).join('').slice(0, size)],
     ['declarator lists', fill('const a = f(1), ')],
     ['declarations with an open parenthesis', fill('const f = (')],
-    ['option objects', fill("spawn('a', { shell: x, ")]
+    ['option objects', fill("spawn('a', { shell: x, ")],
+    ['multi-line templates', fill('`\n')],
+    ['template text of calls', '`\n' + fill('eval(x)\n').slice(0, size - 4) + '`'],
+    ['template text of open calls', '`\n' + fill('eval(').slice(0, size - 4) + '`'],
+    ['template text with interpolations', '`\n' + fill('${a}\n').slice(0, size - 4) + '`'],
+    ['nested multi-line templates', '`\n${'.repeat(Math.floor(size / 6)) + '}`'.repeat(Math.floor(size / 6))],
+    ['stray backticks around calls', fill('a[0] /`/\neval(x)\n')],
+    ['template text with quotes and comments', '`\n' + fill("x('/* \"\n").slice(0, size - 4) + '`']
   ];
 
   it.each(hostile)('%s', (_name, source) => {
