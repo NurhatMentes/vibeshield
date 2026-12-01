@@ -17,6 +17,7 @@
  */
 
 import { COMMON_PASSWORDS } from './common-passwords.js';
+import { PUBLISHED_PHRASE_LOOKUP } from './published-phrase-lookup.js';
 import {
   buildWordLookup,
   collapseUniformRepeats,
@@ -294,9 +295,15 @@ function measureWordMaterial(chars: ReadonlyArray<string>, plain: WordLookup, le
  * reversed) with decoration: digits and symbols in any amount, filler words, and only a few
  * other letters. Padding a common word never rescues it: `Summer2025!!x`, `ThePassword123!`
  * and `Password4ever!!` are as common as `Summer2025!!`.
- * Four or more different words are a passphrase, not a common password.
+ * Four or more different words are a passphrase, not a common password, unless the passphrase
+ * is a published one (`correct horse battery staple`): that is matched without its separators
+ * and counts as one word, with the same tolerance for decoration.
  */
 function isCommonPassword(chars: ReadonlyArray<string>): boolean {
+  const published = measureWordMaterial(chars.filter(isSkeletonAlphanumeric), PUBLISHED_PHRASE_LOOKUP, PUBLISHED_PHRASE_LOOKUP);
+  if (published.distinctWords >= 1 && published.otherLetters <= Math.min(published.wordLetters - 1, MAX_OTHER_LETTERS)) {
+    return true;
+  }
   for (const candidate of [chars, [...chars].reverse()]) {
     const embedded = measureWordMaterial(candidate, EMBEDDED_WORDS, EMBEDDED_LEET_WORDS);
     if (

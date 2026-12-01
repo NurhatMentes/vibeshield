@@ -13,6 +13,7 @@ import {
   VibeShieldJwtSecurityError,
 } from '../src/core/auth/jwt-security.js';
 import { DICTIONARY_WORDS } from '../src/core/auth/word-dictionary.js';
+import { PUBLISHED_PHRASES } from '../src/core/auth/published-phrases.js';
 import { KNOWN_SECRET_DIGESTS, MATH_CONSTANT_DIGITS } from '../src/core/auth/known-secret-digests.js';
 import * as unicodeTables from '../src/core/auth/unicode-tables.js';
 import { ENVIRONMENT_VARIABLES, isProductionEnvironment } from '../src/core/errors/environment.js';
@@ -75,6 +76,7 @@ describe('JWT Secret Validator', () => {
       expect(sha256OfWords(DEFAULT_SECRET_WORDS)).toBe(VECTORS.wordLists.defaultSecretWordsSha256);
       expect(sha256OfWords(FILLER_WORDS)).toBe(VECTORS.wordLists.fillerWordsSha256);
       expect(sha256OfWords(DICTIONARY_WORDS)).toBe(VECTORS.wordLists.dictionaryWordsSha256);
+      expect(sha256OfWords(PUBLISHED_PHRASES)).toBe(VECTORS.wordLists.publishedPhrasesSha256);
       expect(sha256OfWords(KNOWN_SECRET_DIGESTS)).toBe(VECTORS.wordLists.knownSecretDigestsSha256);
       expect(sha256OfWords(MATH_CONSTANT_DIGITS)).toBe(VECTORS.wordLists.mathConstantDigitsSha256);
     });
@@ -420,6 +422,22 @@ describe('JWT secret review findings', () => {
       const source = ['jwt-validator.ts', 'known-secret-digests.ts'].map((file) => readFileSync(new URL(`../src/core/auth/${file}`, import.meta.url), 'utf8')).join('\n');
       expect(source).not.toContain('09d25e094faa');
       expect(source).not.toContain('SflKxwRJ');
+    });
+  });
+
+  describe('published passphrases', () => {
+    it('rejects every published phrase, repeated to 32 bytes, in several spellings', () => {
+      for (const phrase of PUBLISHED_PHRASES) {
+        const long = `${phrase} ${phrase} ${phrase}`;
+        for (const secret of [long, long.toUpperCase(), long.replace(/ /g, '-'), long.replace(/ /g, ''), `${phrase.replace(/ /g, '_')}_2024_jwt_secret_key!!`]) {
+          expect(validateJwtSecret(secret).valid).toBe(false);
+        }
+      }
+    });
+
+    it('names the reason', () => {
+      const result = validateJwtSecret('CorrectHorseBatteryStaple-2024-!!!-#1');
+      expect(result.errors).toContain(JWT_SECRET_MESSAGES.publicValue);
     });
   });
 

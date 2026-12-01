@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from .common_passwords import COMMON_PASSWORD_WORDS
 from .known_secret_digests import KNOWN_SECRET_DIGESTS, MATH_CONSTANT_DIGITS
+from .published_phrase_lookup import PUBLISHED_PHRASE_LOOKUP, compact_skeleton_of
 from .secret_heuristics import (
     build_word_lookup,
     collapse_uniform_repeats,
@@ -70,7 +71,7 @@ JWT_SECRET_MESSAGES = MappingProxyType({
     "empty": "JWT secret is empty or contains only whitespace.",
     "too_long": "JWT secret exceeds the maximum supported length of 4096 characters.",
     "too_short": "JWT secret is too short. HS256 requires at least 32 bytes (256 bits) of key material.",
-    "public_value": "JWT secret is a published example value or a digest of a common password.",
+    "public_value": "JWT secret is a published example value, a published phrase or a digest of a common password.",
     "encoded_guessable": "JWT secret is an encoding of a guessable value.",
     "default_value": (
         "JWT secret is built from a well-known default or placeholder value. "
@@ -441,9 +442,24 @@ def _is_math_constant(code_points: Sequence[int]) -> bool:
     return len(text) >= _MIN_CONSTANT_DIGITS and any(text in constant for constant in MATH_CONSTANT_DIGITS)
 
 
+def _is_published_phrase(code_points: Sequence[int]) -> bool:
+    """
+    A published passphrase or sentence (matched on the folded text without separators, also in
+    leetspeak) with less than 128 bits of other material around it.
+    """
+    chars = compact_skeleton_of(code_points)
+    covered, words = cover_with_words(chars, PUBLISHED_PHRASE_LOOKUP, PUBLISHED_PHRASE_LOOKUP)
+    if not words:
+        return False
+    residue = [ord(ch) for index, ch in enumerate(chars) if not covered[index]]
+    return estimate_strength_bits(residue) < _MIN_ERROR_FREE_BITS
+
+
 def _is_published_value(code_points: Sequence[int]) -> bool:
     lowered = _ascii_lower_text(code_points)
     if _is_known_digest(lowered):
+        return True
+    if _is_published_phrase(code_points):
         return True
     if any(fragment in lowered for fragment in _PUBLIC_FRAGMENTS):
         return True
@@ -576,7 +592,7 @@ def validate_jwt_secret(secret: Any) -> dict:
     - ``str`` or bytes (``bytes`` / ``bytearray`` / ``memoryview``); any other type is a validation error,
       never an exception
     - at most 4096 characters; at least 32 bytes (UTF-8) of key material
-    - not a published example value and not a digest of a common password
+    - not a published example value, not a published passphrase or sentence, not a digest of a common password
     - recognised words (defaults, placeholders, common passwords, everyday words, also in leetspeak)
       are set aside; what remains must still be worth 128 bits on its own
     - enough variety, no symbol making up more than half, no repeated unit

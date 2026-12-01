@@ -19,6 +19,7 @@
 import { createHash } from 'node:crypto';
 import { COMMON_PASSWORDS } from './common-passwords.js';
 import { KNOWN_SECRET_DIGESTS, MATH_CONSTANT_DIGITS } from './known-secret-digests.js';
+import { compactSkeletonOf, PUBLISHED_PHRASE_LOOKUP } from './published-phrase-lookup.js';
 import {
   buildWordLookup,
   collapseUniformRepeats,
@@ -81,7 +82,7 @@ export const JWT_SECRET_MESSAGES = Object.freeze({
   empty: 'JWT secret is empty or contains only whitespace.',
   tooLong: 'JWT secret exceeds the maximum supported length of 4096 characters.',
   tooShort: 'JWT secret is too short. HS256 requires at least 32 bytes (256 bits) of key material.',
-  publicValue: 'JWT secret is a published example value or a digest of a common password.',
+  publicValue: 'JWT secret is a published example value, a published phrase or a digest of a common password.',
   encodedGuessable: 'JWT secret is an encoding of a guessable value.',
   defaultValue:
     'JWT secret is built from a well-known default or placeholder value. Use a cryptographically random secret.',
@@ -443,9 +444,25 @@ function isMathConstant(codePoints: ReadonlyArray<number>): boolean {
   return digits.length >= MIN_CONSTANT_DIGITS && MATH_CONSTANT_DIGITS.some((constant) => constant.includes(digits));
 }
 
+/**
+ * A published passphrase or sentence (matched on the folded text without separators, also in
+ * leetspeak) with less than 128 bits of other material around it.
+ */
+function isPublishedPhrase(codePoints: ReadonlyArray<number>): boolean {
+  const chars = compactSkeletonOf(codePoints);
+  const { covered, words } = coverWithWords(chars, { plain: PUBLISHED_PHRASE_LOOKUP, leet: PUBLISHED_PHRASE_LOOKUP });
+  if (words.length === 0) return false;
+  const residue: number[] = [];
+  chars.forEach((ch, index) => {
+    if (!covered[index]) residue.push(ch.codePointAt(0) as number);
+  });
+  return estimateStrengthBits(residue) < MIN_ERROR_FREE_BITS;
+}
+
 function isPublishedValue(codePoints: ReadonlyArray<number>): boolean {
   const lowered = asciiLowerText(codePoints);
   if (isKnownDigest(lowered)) return true;
+  if (isPublishedPhrase(codePoints)) return true;
   if (PUBLIC_FRAGMENTS.some((fragment) => lowered.includes(fragment))) return true;
   if (codePoints.every((cp) => cp <= 0xffff) && containsPublishedUuid(codePoints, lowered)) return true;
   if (isMathConstant(codePoints)) return true;
@@ -609,7 +626,7 @@ function estimateTextStrengthBits(codePoints: ReadonlyArray<number>): number {
  * - `string` or bytes (`Buffer`, typed arrays, `DataView`, `ArrayBuffer`); any other type is a
  *   validation error, never a throw
  * - at most 4096 characters; at least 32 bytes (UTF-8) of key material
- * - not a published example value and not a digest of a common password
+ * - not a published example value, not a published passphrase or sentence, not a digest of a common password
  * - recognised words (defaults, placeholders, common passwords, everyday words, also in leetspeak)
  *   are set aside; what remains must still be worth 128 bits on its own
  * - enough variety, no symbol making up more than half, no repeated unit

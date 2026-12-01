@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { isProductionEnvironment } from '../src/core/errors/environment.js';
 import { DEFAULT_SECRET_WORDS, FILLER_WORDS, validateJwtSecret } from '../src/core/auth/jwt-validator.js';
 import { DICTIONARY_WORDS } from '../src/core/auth/word-dictionary.js';
+import { PUBLISHED_PHRASES } from '../src/core/auth/published-phrases.js';
 import { KNOWN_SECRET_DIGESTS, MATH_CONSTANT_DIGITS } from '../src/core/auth/known-secret-digests.js';
 import * as unicodeTables from '../src/core/auth/unicode-tables.js';
 import {
@@ -190,6 +191,15 @@ const JWT_CASES: JwtCase[] = [
   { name: 'digits of pi', secret: '31415926535897932384626433832795028841971693', accept: false },
   { name: 'digits of e with punctuation', secret: '2.71828182845904523536028747135266249', accept: false },
   { name: 'a JWT used as the secret', secret: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhIjoxfQ.Zq7pV2mX9cT4bN8kL1wR6yH3dF5gJ0sA', accept: false },
+
+  // Published passphrases and sentences.
+  { name: 'xkcd passphrase with a suffix', secret: 'correct-horse-battery-staple-is-my-jwt-secret', accept: false },
+  { name: 'xkcd passphrase twice', secret: 'correct horse battery staple correct horse battery staple', accept: false },
+  { name: 'xkcd passphrase, capitalised with decoration', secret: 'CorrectHorseBatteryStaple-2024-!!!-#1', accept: false },
+  { name: 'quotation', secret: 'To be, or not to be: that is the question.', accept: false },
+  { name: 'Turkish saying twice', secret: 'Ne mutlu Türküm diyene! Ne mutlu Türküm diyene!', accept: false },
+  { name: 'Turkish proverb with a year', secret: 'damlaya-damlaya-göl-olur-damlaya-2024', accept: false },
+  { name: 'a published phrase beside a random secret is fine', secret: 'open sesame q83vZ1mXh0F7yT2cKp9LdRw4sNb6JgUeAoPi', accept: true },
 
   // M2: structured, non-random secrets.
   { name: 'doubled hex digits', secret: '00112233445566778899aabbccddeeff', accept: false },
@@ -442,6 +452,22 @@ const PASSWORD_CASES: PasswordCase[] = [
   { name: 'even and odd digits', password: '2468013579Aa!', accept: false },
   { name: 'two short repeated runs are only a warning (L3)', password: 'Kq7aaaTx2bbb', accept: true },
 
+  // Published passphrases and sentences are public, however long they are.
+  { name: 'xkcd passphrase', password: 'correct horse battery staple', accept: false, report: true },
+  { name: 'xkcd passphrase with hyphens', password: 'correct-horse-battery-staple', accept: false },
+  { name: 'xkcd passphrase, capitalised and decorated', password: 'CorrectHorseBatteryStaple1!', accept: false },
+  { name: 'xkcd passphrase with underscores and a year', password: 'Correct_Horse_Battery_Staple_2024', accept: false },
+  { name: 'xkcd passphrase in leetspeak', password: 'c0rrect h0rse b4ttery st4ple', accept: false },
+  { name: 'xkcd passphrase with filler words', password: 'my correct horse battery staple x', accept: false },
+  { name: 'English pangram', password: 'the quick brown fox jumps over the lazy dog', accept: false },
+  { name: 'quotation', password: 'To be, or not to be: that is the question.', accept: false },
+  { name: 'song line', password: 'never gonna give you up', accept: false },
+  { name: 'sentence people type', password: 'this is my password', accept: false },
+  { name: 'Turkish saying', password: 'ne mutlu türküm diyene', accept: false },
+  { name: 'Turkish saying, unaccented and decorated', password: 'Ne Mutlu Turkum Diyene 1923!', accept: false },
+  { name: 'Turkish proverb', password: 'Damlaya damlaya göl olur', accept: false },
+  { name: 'a published phrase inside much other material is not that phrase', password: 'open sesame plum tangle vortex harbor', accept: true },
+
   // M7: length beats composition.
   { name: 'lower-case passphrase of 20+ characters', password: 'plum tangle vortex harbor', accept: true, report: true },
   { name: 'lower-case 19 characters still needs three groups', password: 'plumtanglevortexhar', accept: false },
@@ -512,6 +538,7 @@ const jwtOutput = {
     defaultSecretWordsSha256: sha256OfWords(DEFAULT_SECRET_WORDS),
     fillerWordsSha256: sha256OfWords(FILLER_WORDS),
     dictionaryWordsSha256: sha256OfWords(DICTIONARY_WORDS),
+    publishedPhrasesSha256: sha256OfWords(PUBLISHED_PHRASES),
     knownSecretDigestsSha256: sha256OfWords(KNOWN_SECRET_DIGESTS),
     mathConstantDigitsSha256: sha256OfWords(MATH_CONSTANT_DIGITS),
     // Frozen Unicode tables, as one hash per table over its whitespace-separated tokens.

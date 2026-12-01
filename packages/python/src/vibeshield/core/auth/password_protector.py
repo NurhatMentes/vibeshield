@@ -20,6 +20,7 @@ from types import MappingProxyType
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
 from .common_passwords import COMMON_PASSWORD_WORDS, COMMON_PASSWORDS
+from .published_phrase_lookup import PUBLISHED_PHRASE_LOOKUP
 from .secret_heuristics import (
     LEET_MAPS,
     SymbolRun,
@@ -240,8 +241,14 @@ def _is_common_password(chars: Sequence[str]) -> bool:
     reversed) with decoration: digits and symbols in any amount, filler words, and only a few
     other letters. Padding a common word never rescues it: ``Summer2025!!x``, ``ThePassword123!``
     and ``Password4ever!!`` are as common as ``Summer2025!!``.
-    Four or more different words are a passphrase, not a common password.
+    Four or more different words are a passphrase, not a common password, unless the passphrase
+    is a published one (``correct horse battery staple``): that is matched without its separators
+    and counts as one word, with the same tolerance for decoration.
     """
+    compact = [ch for ch in chars if is_skeleton_alphanumeric(ch)]
+    published = _measure_word_material(compact, PUBLISHED_PHRASE_LOOKUP, PUBLISHED_PHRASE_LOOKUP)
+    if published.distinct_words >= 1 and published.other_letters <= min(published.word_letters - 1, _MAX_OTHER_LETTERS):
+        return True
     for candidate in (list(chars), list(reversed(chars))):
         embedded = _measure_word_material(candidate, _EMBEDDED_WORDS, _EMBEDDED_LEET_WORDS)
         if (
