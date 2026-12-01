@@ -3,8 +3,8 @@
  "measured": {
   "javascript_vulnerable": {
    "n": 150,
-   "reported": 120,
-   "reportedHighOrCritical": 109
+   "reported": 121,
+   "reportedHighOrCritical": 110
   },
   "javascript_benign": {
    "n": 151,
@@ -14,7 +14,7 @@
   "python_vulnerable": {
    "n": 150,
    "reported": 128,
-   "reportedHighOrCritical": 112
+   "reportedHighOrCritical": 113
   },
   "python_benign": {
    "n": 150,

@@ -581,8 +581,8 @@ rules have seen and say nothing about unseen code.
 
 | Development set | Vulnerable snippets reported | ... at `high` / `critical` | Benign snippets reported | ... at `high` / `critical` |
 |-----------------|------------------------------|----------------------------|--------------------------|----------------------------|
-| JavaScript / TypeScript | 120 of 150 | 109 of 150 | 27 of 151 | 12 of 151 |
-| Python | 128 of 150 | 112 of 150 | 34 of 150 | 15 of 150 |
+| JavaScript / TypeScript | 121 of 150 | 110 of 150 | 27 of 151 | 12 of 151 |
+| Python | 128 of 150 | 113 of 150 | 34 of 150 | 15 of 150 |
 
 *Library code.* An independent reviewer ran an earlier revision of this branch over 300 files sampled from a `node_modules` tree
 and 300 from a Python `site-packages` tree, code that is assumed benign: 14 of 300 JavaScript files were reported (7 at `high` /
@@ -598,19 +598,29 @@ real code bases expect fewer detections and more noise than in the tables, as th
 
 **Known blind spots** (each one is a case in `test-vectors/static-detectors.json`, so the list is checked by running):
 
-- **No data flow.** `const run = getRunner(); run(userInput)`, `{ run: require('child_process').exec }`,
-  `serializers[fmt].loads(blob)`, member names held in a variable (`window[name](arg)`; `getattr(os, name)` is only reported
-  by `py-dynamic-attribute`) and identifier escapes (`\u0065val`, `getattr(os, 'sys\x74em')`) are not found. A member name
-  written as string literals is followed, also when the literals are joined with `+`: `cp['exec'](cmd)`,
-  `globalThis['ev' + 'al'](x)`, `const { ['exec']: run } = require('child_process')`, `getattr(os, 'sys' + 'tem')(cmd)`,
-  `vars(os)['system'](cmd)` and `os.__dict__['system'](cmd)` are reported like the dotted call. A quoted key in destructuring
-  (`const { 'exec': run } = require('child_process')`) and a subscript of `__builtins__` or `globals()`
-  (`__builtins__['eval'](x)`, `globals()['eval'](x)`) are not. A variable is "non-literal" whether it holds user input
-  or a constant, so `spawn(process.execPath, [script])` is reported as `critical` and `subprocess.run(['git', *args])` as `warning`.
-- **Options held elsewhere.** A `shell` property written directly in the options object of the call is reported unless its value
-  is the literal `false`, `0`, `null` or `undefined`. `spawn('ls', [dir], opts)` with `opts = { shell: true }`, `{ ...opts }` and
-  `subprocess.run(cmd, **options)` are not recognised as shell execution (the calls are still reported by the rule for the
-  command itself).
+- **Little data flow.** Only a constant of the same scope is followed (next point). `const run = getRunner(); run(userInput)`,
+  `{ run: require('child_process').exec }`, `serializers[fmt].loads(blob)`, member names held in a variable of unknown origin
+  (`window[name](arg)`; `getattr(obj, name)` with such a name is only reported by `py-dynamic-attribute`) and identifier
+  escapes (`\u0065val`, `getattr(os, 'sys\x74em')`) are not found. A member name written as string literals is followed, also
+  when the literals are joined with `+`: `cp['exec'](cmd)`, `globalThis['ev' + 'al'](x)`,
+  `const { ['exec']: run } = require('child_process')`, `const { 'exec': run } = require('child_process')`,
+  `getattr(os, 'sys' + 'tem')(cmd)`, `vars(os)['system'](cmd)` and `os.__dict__['system'](cmd)` are reported like the dotted call.
+  A subscript of `__builtins__` or `globals()` (`__builtins__['eval'](x)`, `globals()['eval'](x)`) is not. A variable is
+  "non-literal" whether it holds user input or a constant, so `spawn(process.execPath, [script])` is reported as `critical` and
+  `subprocess.run(['git', *args])` as `warning`.
+- **Constants only in their own scope.** A name assigned exactly once in a scope (a JavaScript block, a Python function body
+  or the module), outside a branch, with a constant value (string literals, a number, `true` / `False` / `None`, an object or
+  dict literal, `dict(...)`, or another such constant, for up to four steps) is resolved at a later use in the same scope:
+  `const opts = { shell: true }; spawn(cmd, args, opts)`, `{ ...opts }`, `kw = {'shell': True}; subprocess.run(cmd, **kw)`,
+  `use_shell = True; subprocess.run(cmd, shell=use_shell)`, `const m = 'exec'; cp[m](cmd)` and
+  `name = 'system'; getattr(os, name)(c)` are reported like the inline form, on the line of the call; `{ shell: false }` and
+  `shell=False` held in a constant stay clean. Anything else keeps the result of an unknown value (a `shell` option of unknown
+  value counts as set, a member name of unknown value is not followed): a name assigned twice anywhere in the scope (also later,
+  or in a nested block), assigned under an `if`, bound as a parameter or loop variable, changed through a member
+  (`opts.shell = x`, `kw['shell'] = x`), or set from a call (`opts = getOptions()`). The constant is not
+  followed into a nested block or function (`const m = 'exec'; if (x) { cp[m](cmd) }` and a module-level `kw` used inside a
+  `def` are not found; an arrow function without braces belongs to the enclosing block), nor across calls or files. At most
+  512 constants are remembered per scope.
 - **Names without a visible origin.** A bare `run(...)`, `system(...)`, `fork(...)`, `popen(...)`, `loads(...)` or `unserialize(...)` is only
   matched when the file shows where the name comes from (import, `require`, alias) or it is written with its module
   (`os.system`). A module name built at run time (`require('node-' + 'serialize')`) is not followed.
