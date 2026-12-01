@@ -582,7 +582,7 @@ rules have seen and say nothing about unseen code.
 | Development set | Vulnerable snippets reported | ... at `high` / `critical` | Benign snippets reported | ... at `high` / `critical` |
 |-----------------|------------------------------|----------------------------|--------------------------|----------------------------|
 | JavaScript / TypeScript | 120 of 150 | 109 of 150 | 27 of 151 | 12 of 151 |
-| Python | 127 of 150 | 111 of 150 | 34 of 150 | 15 of 150 |
+| Python | 128 of 150 | 112 of 150 | 34 of 150 | 15 of 150 |
 
 *Library code.* An independent reviewer ran an earlier revision of this branch over 300 files sampled from a `node_modules` tree
 and 300 from a Python `site-packages` tree, code that is assumed benign: 14 of 300 JavaScript files were reported (7 at `high` /
@@ -598,10 +598,15 @@ real code bases expect fewer detections and more noise than in the tables, as th
 
 **Known blind spots** (each one is a case in `test-vectors/static-detectors.json`, so the list is checked by running):
 
-- **No data flow.** `const run = getRunner(); run(userInput)`, `{ run: require('child_process').exec }`, `getattr(os, 'sys' + 'tem')`,
-  `serializers[fmt].loads(blob)`, computed member names (`globalThis['ev' + 'al']`, `window[name](arg)`) and identifier
-  escapes (`\u0065val`) are not found. A variable is "non-literal" whether it holds user input or a constant, so
-  `spawn(process.execPath, [script])` is reported as `critical` and `subprocess.run(['git', *args])` as `warning`.
+- **No data flow.** `const run = getRunner(); run(userInput)`, `{ run: require('child_process').exec }`,
+  `serializers[fmt].loads(blob)`, member names held in a variable (`window[name](arg)`; `getattr(os, name)` is only reported
+  by `py-dynamic-attribute`) and identifier escapes (`\u0065val`, `getattr(os, 'sys\x74em')`) are not found. A member name
+  written as string literals is followed, also when the literals are joined with `+`: `cp['exec'](cmd)`,
+  `globalThis['ev' + 'al'](x)`, `const { ['exec']: run } = require('child_process')`, `getattr(os, 'sys' + 'tem')(cmd)`,
+  `vars(os)['system'](cmd)` and `os.__dict__['system'](cmd)` are reported like the dotted call. A quoted key in destructuring
+  (`const { 'exec': run } = require('child_process')`) and a subscript of `__builtins__` or `globals()`
+  (`__builtins__['eval'](x)`, `globals()['eval'](x)`) are not. A variable is "non-literal" whether it holds user input
+  or a constant, so `spawn(process.execPath, [script])` is reported as `critical` and `subprocess.run(['git', *args])` as `warning`.
 - **Options held elsewhere.** A `shell` property written directly in the options object of the call is reported unless its value
   is the literal `false`, `0`, `null` or `undefined`. `spawn('ls', [dir], opts)` with `opts = { shell: true }`, `{ ...opts }` and
   `subprocess.run(cmd, **options)` are not recognised as shell execution (the calls are still reported by the rule for the

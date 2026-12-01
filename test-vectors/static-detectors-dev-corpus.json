@@ -13,8 +13,8 @@
   },
   "python_vulnerable": {
    "n": 150,
-   "reported": 127,
-   "reportedHighOrCritical": 111
+   "reported": 128,
+   "reportedHighOrCritical": 112
   },
   "python_benign": {
    "n": 150,

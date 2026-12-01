@@ -30,6 +30,10 @@ _LITERAL_PUNCTUATION = frozenset((",", "+", "[", "]", "(", ")"))
 _JS_FALSE_VALUES = frozenset(("false", "null", "undefined", "0"))
 _PY_FALSE_VALUES = frozenset(("False", "None", "0"))
 _NOT_A_FUNCTION_VALUE = frozenset(("undefined", "null", "true", "false"))
+#: Python built-ins that reach a member by a name: ``getattr(os, 'system')``, ``vars(os)['system']``.
+_PY_MEMBER_LOOKUPS = frozenset(("getattr", "vars"))
+#: A member name written as a string literal; anything else (escapes, dots, spaces) is not followed.
+_MEMBER_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 #: Keywords after which ``(`` starts a parenthesised expression, not a call.
 _JS_KEYWORDS_BEFORE_GROUP = frozenset(("await", "return", "new", "typeof", "void", "delete", "throw", "yield", "case", "in", "of", "else", "do"))
 _PY_KEYWORDS_BEFORE_GROUP = frozenset((
@@ -288,9 +292,10 @@ class _CallScanner:
         return text[i - 1] != ")" and text[i - 1] != "]"
 
     def _parse_chain(self, i: int) -> Optional[_Chain]:
-        """Reads a chain that starts at token ``i``: a name, ``require('x')``, ``__import__('x')`` or a
-        parenthesised expression whose last comma element is a chain (``(eval)``, ``(0, eval)``,
-        ``(await import('x'))``), followed by member accesses. Returns None when ``i`` does not start one."""
+        """Reads a chain that starts at token ``i``: a name, ``require('x')``, ``__import__('x')``, Python
+        ``getattr(x, 'name')`` / ``vars(x)['name']`` or a parenthesised expression whose last comma element is a
+        chain (``(eval)``, ``(0, eval)``, ``(await import('x'))``), followed by member accesses (also ``['name']`` in
+        JavaScript and ``.__dict__['name']`` in Python). Returns None when ``i`` does not start one."""
         ctx = self.ctx
         tokens = ctx.tokens
         text, close = tokens.text, tokens.close
@@ -326,6 +331,13 @@ class _CallScanner:
                     self._import_hit(name, i)
                     path = [name]
                     j = i + 4
+                    resolved = True
+            elif word in _PY_MEMBER_LOOKUPS and is_punct(i + 1, "(") and word not in self.bindings:
+                member = self._member_lookup(i)
+                if member is not None:
+                    # `getattr` çağrısının kendi kuralı (değişken adlı `getattr`) da değerlendirilir.
+                    self._call([word], i, i + 1, False)
+                    path, j = member
                     resolved = True
             else:
                 name_at = -1
@@ -365,10 +377,78 @@ class _CallScanner:
             elif js and is_punct(j, "?") and is_punct(j + 1, ".") and is_punct(j + 2, "[") and is_string(j + 3) and is_punct(j + 4, "]"):
                 path = path + [text[j + 3]]
                 j += 5
+            elif is_punct(j, "[") and (js or (len(path) >= 2 and path[-1] == "__dict__")):
+                # `x['ev' + 'al']`; Python: `os.__dict__['system']` is `os.system`.
+                name = self._subscript_name(j)
+                if name is None:
+                    break
+                path = (path if js else path[:-1]) + [name]
+                j = close[j] + 1
             else:
                 break
             extra += 1
         return path, j, resolved, 2 if resolved else written + extra
+
+    def _literal_name(self, start: int, end: int) -> Optional[str]:
+        """Joins a member name written as string literals in ``[start, end)``: ``'system'``, ``'sys' + 'tem'``
+        and, in Python, ``'sys' 'tem'``. Returns None for anything else or when the result is not a plain name."""
+        ctx = self.ctx
+        tokens = ctx.tokens
+        kind, text = tokens.kind, tokens.text
+        if start >= end or end - start > _MAX_GROUP_TOKENS:
+            return None
+        parts: List[str] = []
+        k = start
+        while True:
+            if kind[k] != TOKEN_STRING:
+                return None
+            parts.append(text[k])
+            k += 1
+            if k >= end:
+                break
+            if ctx.is_punct(k, "+"):
+                k += 1
+            elif self.js:
+                return None
+            if k >= end:
+                return None
+        name = "".join(parts)
+        return name if _MEMBER_NAME.fullmatch(name) is not None else None
+
+    def _subscript_name(self, open_at: int) -> Optional[str]:
+        """Name inside the brackets that open at ``open_at`` (``['exec']``, ``['ex' + 'ec']``), or None."""
+        closing = self.ctx.tokens.close[open_at]
+        if closing < 0:
+            return None
+        return self._literal_name(open_at + 1, closing)
+
+    def _member_lookup(self, i: int) -> Optional[Tuple[List[str], int]]:
+        """Python ``getattr(x, 'name')`` (with or without a default) and ``vars(x)['name']`` starting at token
+        ``i``: the path of ``x.name`` and the token after the expression, or None when the name is not a literal."""
+        ctx = self.ctx
+        tokens = ctx.tokens
+        text, close = tokens.text, tokens.close
+        open_at = i + 1
+        closing = close[open_at]
+        if closing < 0 or closing - open_at > _MAX_GROUP_TOKENS or not (ctx.is_id(open_at + 1) or ctx.is_punct(open_at + 1, "(")):
+            return None
+        inner = self._parse_chain(open_at + 1)
+        if inner is None:
+            return None
+        inner_end = inner[1]
+        if text[i] == "getattr":
+            if not ctx.is_punct(inner_end, ","):
+                return None
+            name = self._literal_name(inner_end + 1, self._next_comma(inner_end + 1, closing))
+            end = closing + 1
+        else:
+            if inner_end != closing or not ctx.is_punct(closing + 1, "["):
+                return None
+            name = self._subscript_name(closing + 1)
+            end = close[closing + 1] + 1
+        if name is None:
+            return None
+        return self._resolve(inner) + [name], end
 
     def _resolve(self, chain: _Chain) -> List[str]:
         path = chain[0]
@@ -728,6 +808,13 @@ class _CallScanner:
                     local = text[k + 2] if ctx.is_id(k + 2) else None
                 if local is not None:
                     names.append((local, member))
+            elif ctx.is_punct(k, "["):
+                # `{ ['exec']: run }`: hesaplanan anahtar yalnızca sabit bir adsa izlenir.
+                computed = self._subscript_name(k)
+                after = ctx.tokens.close[k] + 1
+                if computed is None or not ctx.is_punct(after, ":") or not ctx.is_id(after + 1):
+                    return None
+                names.append((text[after + 1], computed))
             else:
                 return None
             k = entry_end + 1
