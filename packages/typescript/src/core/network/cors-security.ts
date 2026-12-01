@@ -11,7 +11,7 @@
 import { isProductionEnvironment } from '../errors/environment.js';
 import { generateTrackingId } from '../errors/tracking-id.js';
 import { parseOrigin, serializeOrigin } from './cors-origin.js';
-import { compileCorsConfig, CorsConfig, CorsPolicy, CorsValidationOptions, CorsValidationResult } from './cors-validator.js';
+import { compileCorsConfig, CompiledCorsConfig, CorsConfig, CorsPolicy, CorsValidationOptions, CorsValidationResult } from './cors-validator.js';
 
 export interface CorsSecurityCheckResult {
   allowed: boolean;
@@ -48,7 +48,7 @@ export class VibeShieldCorsError extends Error {
  * @returns {CorsSecurityCheckResult} Security check result with tracking ID
  */
 export function enforceCorsPolicy(config: CorsConfig | null | undefined, options: CorsValidationOptions = {}): CorsSecurityCheckResult {
-  const production = typeof options.production === 'boolean' ? options.production : isProductionEnvironment();
+  const production = typeof options?.production === 'boolean' ? options.production : isProductionEnvironment();
   const trackingId = generateTrackingId('VS-CORS-');
   const { validation } = compileCorsConfig(config, { production });
 
@@ -65,7 +65,67 @@ export function enforceCorsPolicy(config: CorsConfig | null | undefined, options
   return { allowed: validation.valid, trackingId, validation };
 }
 
-function isOriginAllowed(policy: CorsPolicy, requestOrigin: string): string | null {
+// ---------------------------------------------------------------------------
+// Compiled-policy cache
+// ---------------------------------------------------------------------------
+
+interface CachedPolicy {
+  production: boolean;
+  /** Shallow snapshot of the configuration: keys, values and the elements of its lists. */
+  snapshot: unknown[];
+  compiled: CompiledCorsConfig;
+}
+
+/** Lists longer than this are invalid anyway; their elements are not snapshotted. */
+const MAX_SNAPSHOT_LIST = 1024;
+const POLICY_CACHE = new WeakMap<object, CachedPolicy[]>();
+
+function snapshotOf(config: object): unknown[] {
+  const snapshot: unknown[] = [];
+  for (const key of Object.keys(config)) {
+    const value = (config as Record<string, unknown>)[key];
+    snapshot.push(key, value);
+    if (Array.isArray(value)) {
+      snapshot.push(value.length);
+      if (value.length <= MAX_SNAPSHOT_LIST) for (let index = 0; index < value.length; index++) snapshot.push(value[index]);
+    }
+  }
+  return snapshot;
+}
+
+function sameSnapshot(left: unknown[], right: unknown[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) if (!Object.is(left[index], right[index])) return false;
+  return true;
+}
+
+/**
+ * Compiles a configuration once per object. Her istekte yeniden doğrulamak yerine yapılandırma
+ * nesnesinin sığ bir görüntüsü karşılaştırılır; anahtarlar, değerler ya da liste öğeleri
+ * değiştiyse politika yeniden derlenir (eski politika asla kullanılmaz).
+ */
+function compiledPolicy(config: unknown, production: boolean): CompiledCorsConfig {
+  if (typeof config !== 'object' || config === null) return compileCorsConfig(config, { production });
+  let snapshot: unknown[];
+  try {
+    snapshot = snapshotOf(config);
+  } catch {
+    return compileCorsConfig(config, { production }); // okunamayan yapılandırma: tek hata, önbellek yok
+  }
+  let entries = POLICY_CACHE.get(config);
+  if (entries === undefined) {
+    entries = [];
+    POLICY_CACHE.set(config, entries);
+  }
+  const cached = entries.find((entry) => entry.production === production);
+  if (cached !== undefined && sameSnapshot(cached.snapshot, snapshot)) return cached.compiled;
+  const compiled = compileCorsConfig(config, { production });
+  const fresh: CachedPolicy = { production, snapshot, compiled };
+  POLICY_CACHE.set(config, [...entries.filter((entry) => entry.production !== production), fresh]);
+  return compiled;
+}
+
+function allowedOrigin(policy: CorsPolicy, requestOrigin: string): string | null {
   const parsed = parseOrigin(requestOrigin);
   if (!parsed.ok || parsed.origin.wildcard) return null;
   const { origin } = parsed;
@@ -79,16 +139,22 @@ function isOriginAllowed(policy: CorsPolicy, requestOrigin: string): string | nu
     );
     if (underWildcard) return canonical;
   }
-  return policy.originPatterns.some((matches) => matches(canonical)) ? canonical : null;
+  return null;
 }
 
 /**
- * Returns the CORS response headers for a request, or `null` when the origin is not allowed
- * (also for a missing/malformed `Origin` and for a configuration that fails validation).
+ * Returns the CORS response headers for a request.
  *
- * The allowed origin is matched on its parsed form (exact match, validated subdomain wildcard
- * on the host, or an inspected pattern); an origin that is not allowed is never reflected.
- * `Vary: Origin` is included whenever the answer depends on the request origin.
+ * - Allowed origin: `Access-Control-Allow-Origin` (the canonical origin, never the raw header),
+ *   `Vary: Origin`, plus credentials / exposed headers and, with `preflight: true`, the preflight headers.
+ * - Refused, malformed or missing origin while the policy lists origins: `{ Vary: 'Origin' }` only,
+ *   so a shared cache never serves this answer to another origin.
+ * - Invalid configuration, or a policy that allows no origin at all: `null`.
+ *
+ * The origin is matched on its parsed form (exact match, or a validated subdomain wildcard on the
+ * host); nothing is matched by substring and no caller-supplied pattern is ever evaluated.
+ * The configuration is compiled once per object; create a new object to change it wholesale
+ * (changed keys, values and list elements are detected).
  *
  * @param requestOrigin - Value of the request's `Origin` header
  * @param config - The CORS configuration
@@ -99,23 +165,28 @@ export function resolveCorsHeaders(
   config: CorsConfig | null | undefined,
   options: ResolveCorsOptions = {},
 ): Record<string, string> | null {
-  const { policy } = compileCorsConfig(config, options);
-  if (policy === null || typeof requestOrigin !== 'string') return null;
+  const production = typeof options?.production === 'boolean' ? options.production : isProductionEnvironment();
+  const { policy } = compiledPolicy(config, production);
+  if (policy === null) return null;
 
   const headers: Record<string, string> = {};
   if (policy.allowAnyOrigin) {
+    if (typeof requestOrigin !== 'string') return null;
     // Doğrulama, "her origin" ile kimlik bilgisinin birlikte kullanılmasını zaten reddeder.
     headers['Access-Control-Allow-Origin'] = '*';
   } else {
-    const allowedOrigin = isOriginAllowed(policy, requestOrigin);
-    if (allowedOrigin === null) return null;
-    headers['Access-Control-Allow-Origin'] = allowedOrigin;
+    const origin = typeof requestOrigin === 'string' ? allowedOrigin(policy, requestOrigin) : null;
+    if (origin === null) {
+      const originDependent = policy.exactOrigins.size > 0 || policy.wildcardOrigins.length > 0;
+      return originDependent ? { Vary: 'Origin' } : null;
+    }
+    headers['Access-Control-Allow-Origin'] = origin;
     headers['Vary'] = 'Origin';
     if (policy.allowCredentials) headers['Access-Control-Allow-Credentials'] = 'true';
   }
   if (policy.exposedHeaders.length > 0) headers['Access-Control-Expose-Headers'] = policy.exposedHeaders.join(', ');
 
-  if (options.preflight === true) {
+  if (options?.preflight === true) {
     if (policy.allowedMethods.length > 0) headers['Access-Control-Allow-Methods'] = policy.allowedMethods.join(', ');
     if (policy.allowedHeaders.length > 0) headers['Access-Control-Allow-Headers'] = policy.allowedHeaders.join(', ');
     if (policy.maxAge !== null) headers['Access-Control-Max-Age'] = String(policy.maxAge);

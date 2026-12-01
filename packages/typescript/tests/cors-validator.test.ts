@@ -2,8 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { validateCorsConfig, CorsConfig } from '../src/core/network/cors-validator.js';
 import { enforceCorsPolicy, resolveCorsHeaders, VibeShieldCorsError } from '../src/core/network/cors-security.js';
-import { PUBLIC_SUFFIXES } from '../src/core/network/cors-origin.js';
-import { UNRELATED_ORIGIN_PROBES } from '../src/core/network/cors-pattern.js';
+import { GENERIC_SECOND_LEVEL_LABELS, HOSTING_SUFFIXES, REGISTRY_SUFFIXES } from '../src/core/network/cors-origin.js';
 import { isProductionEnvironment } from '../src/core/errors/environment.js';
 import { decodeVectorValue } from '../scripts/vector-codec.js';
 import { EnvironmentHandle, useEnvironment } from './support/environment.js';
@@ -30,9 +29,14 @@ describe('CORS shared vectors (test-vectors/cors.json)', () => {
     expect(headers).toEqual(entry.expected);
   });
 
-  it('embeds the same public-suffix list and probes as the vectors', () => {
-    expect([...PUBLIC_SUFFIXES]).toEqual(VECTORS.publicSuffixes);
-    expect([...UNRELATED_ORIGIN_PROBES]).toEqual(VECTORS.unrelatedOriginProbes);
+  it('F5: embeds the same suffix lists as the vectors (and so as the Python package)', () => {
+    expect([...REGISTRY_SUFFIXES]).toEqual(VECTORS.registrySuffixes);
+    expect([...GENERIC_SECOND_LEVEL_LABELS]).toEqual(VECTORS.genericSecondLevelLabels);
+    expect([...HOSTING_SUFFIXES]).toEqual(VECTORS.hostingSuffixes);
+  });
+
+  it.each(VECTORS.environment as any[])('F20 environment: $env', (entry: any) => {
+    expect(isProductionEnvironment(entry.env)).toBe(entry.production);
   });
 
   it('never echoes a configured origin, header or method value in a message', () => {
@@ -399,7 +403,7 @@ describe('CORS Config Validator', () => {
     for (const origin of ['*.com', '*.co.uk', 'https://*.com.tr', 'https://*.github.io', '*.vercel.app']) {
       const result = validateCorsConfig({ allowedOrigins: [origin], allowCredentials: true });
       expect(result.valid, origin).toBe(false);
-      expect(result.errors[0]).toContain('top-level domain or public suffix');
+      expect(result.errors[0]).toContain('top-level domain, public suffix or shared hosting domain');
     }
     const withCredentials = validateCorsConfig({ allowedOrigins: ['https://*.example.com'], allowCredentials: true });
     expect(withCredentials.valid).toBe(false);
@@ -424,6 +428,7 @@ describe('CORS Config Validator', () => {
     const cases: unknown[] = [
       { allowedOrigins: '*' },
       { allowedOrigins: [/example\.com$/] },
+      { allowedOrigins: /example\.com$/ },
       { allowedOrigins: [true] },
       { allowedOrigins: [null, undefined, 1, {}, []] },
       { allowedOrigins: ['https://example.com'], exposedHeaders: [undefined] },
@@ -441,8 +446,8 @@ describe('CORS Config Validator', () => {
     }
     environment.set({ NODE_ENV: 'production' });
     expect(validateCorsConfig(malformed({ allowedOrigins: '*' })).valid).toBe(false);
-    expect(validateCorsConfig({ allowedOrigins: [/example\.com$/] }).errors[0]).toContain('not anchored');
-    expect(validateCorsConfig(malformed({ allowedOrigins: [true] })).errors).toEqual(['allowedOrigins[0] must be a string or a regular expression.']);
+    expect(validateCorsConfig(malformed({ allowedOrigins: [/example\.com$/] })).errors[0]).toContain('Regular-expression origins cannot be verified');
+    expect(validateCorsConfig(malformed({ allowedOrigins: [true] })).errors).toEqual(['allowedOrigins[0] must be a string.']);
     expect(validateCorsConfig(malformed({ allowedOrigins: ['https://example.com'], exposedHeaders: [undefined] })).errors).toEqual([
       'exposedHeaders[0] must be a string.',
     ]);
@@ -475,12 +480,6 @@ describe('CORS Config Validator', () => {
     expect(validateCorsConfig({ allowedOrigins: ['*'] }, { production: false }).valid).toBe(true);
   });
 
-  it('inspects RegExp origins in linear time', () => {
-    const hostile = new RegExp(`^https://${'(a+)+'.repeat(50)}\\.example\\.com$`);
-    const started = performance.now();
-    validateCorsConfig({ allowedOrigins: [hostile, new RegExp(`^${'a'.repeat(100_000)}$`)] });
-    expect(performance.now() - started).toBeLessThan(1000);
-  });
 });
 
 // ==========================================
@@ -632,8 +631,9 @@ describe('resolveCorsHeaders', () => {
       'Access-Control-Allow-Origin': 'https://app.example.com',
       Vary: 'Origin',
     });
-    expect(resolveCorsHeaders('https://evil.example', config, production)).toBeNull();
-    expect(resolveCorsHeaders(undefined, config, production)).toBeNull();
+    // F17: reddedilen ya da eksik origin için yalnızca `Vary: Origin` döner.
+    expect(resolveCorsHeaders('https://evil.example', config, production)).toEqual({ Vary: 'Origin' });
+    expect(resolveCorsHeaders(undefined, config, production)).toEqual({ Vary: 'Origin' });
   });
 
   it('never matches by substring or suffix of the raw string', () => {
@@ -647,9 +647,9 @@ describe('resolveCorsHeaders', () => {
       'https://tenant.example.org',
       'http://x.tenant.example.org',
     ]) {
-      expect(resolveCorsHeaders(origin, config, production), origin).toBeNull();
+      expect(resolveCorsHeaders(origin, config, production), origin).toEqual({ Vary: 'Origin' });
     }
-    expect(resolveCorsHeaders('https://x.tenant.example.org', config, production)).not.toBeNull();
+    expect(resolveCorsHeaders('https://x.tenant.example.org', config, production)).toHaveProperty('Access-Control-Allow-Origin', 'https://x.tenant.example.org');
   });
 
   it('T15: the test environment helper restores an unset variable as unset', () => {
@@ -670,7 +670,7 @@ describe('resolveCorsHeaders', () => {
   });
 
   it('never reflects a header-injection attempt', () => {
-    expect(resolveCorsHeaders('https://app.example.com\r\nSet-Cookie: a=b', config, production)).toBeNull();
+    expect(resolveCorsHeaders('https://app.example.com\r\nSet-Cookie: a=b', config, production)).toEqual({ Vary: 'Origin' });
     const headers = resolveCorsHeaders('https://app.example.com', malformed({ ...config, allowedHeaders: ['X-A\r\nX-B: 1'] }), {
       production: true,
       preflight: true,
@@ -693,15 +693,6 @@ describe('resolveCorsHeaders', () => {
     expect(resolveCorsHeaders('https://app.example.com', invalid, { production: false })).toBeNull();
   });
 
-  it('is not affected by the lastIndex state of a global RegExp', () => {
-    const pattern = /^https:\/\/[a-z]+\.example\.com$/g;
-    const patternConfig = { allowedOrigins: [pattern] };
-    for (let i = 0; i < 4; i++) {
-      expect(resolveCorsHeaders('https://shop.example.com', patternConfig, production)).not.toBeNull();
-    }
-    expect(pattern.lastIndex).toBe(0);
-  });
-
   it('works with a real Request/Response pair', async () => {
     const handler = (request: Request): Response => {
       const cors = resolveCorsHeaders(request.headers.get('origin'), config, production);
@@ -712,5 +703,6 @@ describe('resolveCorsHeaders', () => {
     expect(allowed.headers.get('vary')).toBe('Origin');
     const refused = handler(new Request('https://api.example.com/data', { headers: { Origin: 'https://evil.example' } }));
     expect(refused.headers.get('access-control-allow-origin')).toBeNull();
+    expect(refused.headers.get('vary')).toBe('Origin');
   });
 });

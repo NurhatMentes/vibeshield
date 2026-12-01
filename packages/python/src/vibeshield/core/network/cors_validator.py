@@ -5,11 +5,13 @@ Detects insecure CORS configurations commonly produced by AI code generators.
 Standard library only.
 
 Tasarım notları:
-- Hem bu kütüphanenin anahtarları (`allowedOrigins` / `allowed_origins`, `allowCredentials`, ...)
-  hem de yaygın `cors` paketi biçimi (`origin`, `credentials`, `methods`) ve çatıların kullandığı
-  adlar (`allow_origins`, ...) tanınır; tanınmayan anahtar sessizce yok sayılmaz, uyarı olarak
-  bildirilir (yanlış yazılmış bir anahtar korumayı devre dışı bırakmasın).
-- Her değerin türü denetlenir; bozuk yapılandırma `TypeError` fırlatmaz, doğrulama hatası üretir.
+- Anahtarlar büyük/küçük harf ve ayraç (`_`, `-`) gözetmeden eşleştirilir; bu kütüphanenin
+  adları, `cors` paketi ve yaygın çatıların (Starlette, koa, fastify, flask-cors) aynı anlama
+  gelen adları tanınır. CORS ayarına benzeyen ama tanınmayan bir anahtar HATADIR: gerçek CORS
+  katmanı onu uygularken doğrulayıcı görmezden gelirse verilen "geçerli" kararı yanıltıcı olur.
+- Düzenli ifadeyle verilen origin her zaman hatadır ve hiçbir zaman çalıştırılmaz: çağıranın
+  deseninin güvenli olduğu kanıtlanamaz (çapasız desenler, taklit alan adları, ReDoS).
+- Her değerin türü denetlenir; bozuk yapılandırma (`__getitem__` fırlatan Mapping) istisna sızdırmaz.
 - Hata iletileri yapılandırmadaki değerleri yankılamaz, girdiyi anahtar ve sıra numarasıyla gösterir.
   İletiler TypeScript sürümüyle birebir aynıdır (`test-vectors/cors.json`).
 """
@@ -17,24 +19,31 @@ Tasarım notları:
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from ..errors.environment import is_production_environment
 from .cors_origin import ParsedOrigin, is_local_origin, parse_origin, serialize_origin
-from .cors_pattern import inspect_pattern_source, matches_unrelated_origin
 
-# Every accepted spelling of each option; the first one found in the config wins.
+# Accepted spellings of each option, written without case and separators
+# (`allowed_origins`, `Allowed-Origins` and `allowedOrigins` are all `allowedorigins`).
 OPTION_ALIASES: Dict[str, Tuple[str, ...]] = {
-    "allowedOrigins": ("allowedOrigins", "allowed_origins", "allow_origins", "origin", "origins"),
-    "allowCredentials": ("allowCredentials", "allow_credentials", "credentials", "supports_credentials"),
-    "allowedMethods": ("allowedMethods", "allowed_methods", "allow_methods", "methods"),
-    "allowedHeaders": ("allowedHeaders", "allowed_headers", "allow_headers"),
-    "exposedHeaders": ("exposedHeaders", "exposed_headers", "expose_headers"),
-    "maxAge": ("maxAge", "max_age"),
+    "allowedOrigins": ("allowedorigins", "alloworigins", "allowedorigin", "alloworigin", "origin", "origins", "corsallowedorigins", "corsorigins"),
+    "allowCredentials": ("allowcredentials", "credentials", "supportscredentials", "corsallowcredentials", "corssupportscredentials"),
+    "allowedMethods": ("allowedmethods", "allowmethods", "methods", "corsallowmethods", "corsmethods"),
+    "allowedHeaders": ("allowedheaders", "allowheaders", "corsallowheaders"),
+    "exposedHeaders": ("exposedheaders", "exposeheaders", "corsexposeheaders"),
+    "maxAge": ("maxage", "corsmaxage", "corspreflightmaxage"),
+    "originPattern": ("alloworiginregex", "allowedoriginregex", "originregex", "allowedoriginpatterns", "corsallowedoriginregexes", "corsoriginregex"),
 }
 
-# `cors`-package options that do not affect the policy; accepted without a warning.
-_IGNORED_OPTIONS = frozenset({"preflightContinue", "optionsSuccessStatus"})
+# Options of other CORS layers that do not change which origin may read what; accepted silently.
+_IGNORED_OPTIONS = frozenset({
+    "preflightcontinue", "optionssuccessstatus", "keepheadersonerror", "hideoptionsroute", "strictpreflight", "preflight",
+    "varyheader", "alwayssend", "automaticoptions", "interceptexceptions",
+})
+
+# An unknown key that contains one of these is a CORS setting this validator does not understand.
+_CORS_LOOKING_FRAGMENTS = ("origin", "credential", "method", "header", "age")
 
 _OPTION_BY_KEY = {alias: option for option, aliases in OPTION_ALIASES.items() for alias in aliases}
 
@@ -55,12 +64,21 @@ DESTRUCTIVE_METHODS = ("DELETE", "PATCH")
 
 MAX_SAFE_MAX_AGE = 86400  # 24 hours
 _MAX_ORIGINS_WITHOUT_WARNING = 20
+# Hard limits: a larger list is a configuration mistake (or an attempt to slow the validator down).
+MAX_ORIGINS = 1000
+MAX_LIST_NAMES = 200
 
 # RFC 9110 `token`: the only characters allowed in method and header names.
 _HTTP_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
 _PRINTABLE_KEY = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
 _ASCII_UPPER = {code: code - 32 for code in range(ord("a"), ord("z") + 1)}
 _ASCII_LOWER = {code: code + 32 for code in range(ord("A"), ord("Z") + 1)}
+_KEY_NORMALISATION = {**_ASCII_LOWER, ord("_"): None, ord("-"): None}
+
+_PATTERN_ORIGIN_MESSAGE = (
+    "Regular-expression origins cannot be verified. List exact origins or use a subdomain wildcard such as https://*.example.com."
+)
+UNREADABLE_CONFIG_MESSAGE = "CORS configuration could not be read."
 
 _ORIGIN_MESSAGES = {
     "whitespace": "must not contain whitespace or control characters.",
@@ -68,18 +86,11 @@ _ORIGIN_MESSAGES = {
     "scheme": "must start with http:// or https://.",
     "path": "must be scheme://host[:port] without a path, query, fragment or credentials.",
     "host": "has an invalid host name.",
+    "underscore": "has an underscore in its host name; host names may only contain letters, digits and hyphens.",
     "port": "has an invalid port (expected 1-65535 without leading zeros).",
     "ip-form": "uses a non-canonical IP address; browsers never send that form.",
     "wildcard-position": 'may use "*" only as the whole first label, as in "https://*.example.com".',
-    "wildcard-suffix": "is a subdomain wildcard over a top-level domain or public suffix; anyone can register a matching domain.",
-}
-
-_PATTERN_MESSAGES = {
-    "unanchored": "is a pattern that is not anchored with ^ and $; it matches look-alike domains.",
-    "unescaped-dot": 'is a pattern with an unescaped "." that matches any character; write "\\." for a literal dot.',
-    "wildcard": 'is a pattern that lets an arbitrary prefix or suffix match; a repeated character class must be a whole label followed by "\\.".',
-    "matches-unrelated": "is a pattern that matches unrelated origins.",
-    "malformed": "is a pattern that cannot be inspected.",
+    "wildcard-suffix": "is a subdomain wildcard over a top-level domain, public suffix or shared hosting domain; anyone can register a matching host.",
 }
 
 _ABSENT = object()
@@ -93,7 +104,6 @@ class CorsPolicy:
     exact_origins: frozenset
     # (scheme, host, port): any host below `host` with the same scheme and port.
     wildcard_origins: Tuple[Tuple[str, str, Optional[int]], ...]
-    origin_patterns: Tuple[Callable[[str], bool], ...]
     allow_credentials: bool
     allowed_methods: Tuple[str, ...]
     allowed_headers: Tuple[str, ...]
@@ -101,8 +111,9 @@ class CorsPolicy:
     max_age: Optional[int]
 
 
-def _trim_optional_whitespace(text: str) -> str:
-    return text.strip(" \t")
+def _is_regular_expression(value: Any) -> bool:
+    """True for compiled patterns (text or bytes); nothing of the object is called."""
+    return isinstance(value, re.Pattern)
 
 
 class _ConfigReader:
@@ -114,28 +125,44 @@ class _ConfigReader:
         self._config = config
         self._keys: Dict[str, Any] = {}
         for key in config:
-            option = _OPTION_BY_KEY.get(key) if isinstance(key, str) else None
+            is_text = isinstance(key, str)
+            normalised = key.translate(_KEY_NORMALISATION) if is_text else ""
+            option = _OPTION_BY_KEY.get(normalised) if is_text else None
+            shown = f'"{key}"' if is_text and _PRINTABLE_KEY.match(key) else None
             if option is None:
-                if isinstance(key, str) and key in _IGNORED_OPTIONS:
+                if normalised in _IGNORED_OPTIONS:
                     continue
-                if isinstance(key, str) and _PRINTABLE_KEY.match(key):
-                    self.warnings.append(f'Unknown CORS option "{key}" is ignored; check the spelling.')
+                if any(fragment in normalised for fragment in _CORS_LOOKING_FRAGMENTS):
+                    self.errors.append(
+                        "An option that looks like a CORS setting is not understood; it cannot be validated. Use the documented option names."
+                        if shown is None
+                        else f"Option {shown} looks like a CORS setting but is not understood; it cannot be validated. Use the documented option names."
+                    )
                 else:
-                    self.warnings.append("An unrecognised CORS option is ignored; check the spelling.")
+                    self.warnings.append(
+                        "An unrecognised CORS option is ignored; check the spelling."
+                        if shown is None
+                        else f"Unknown CORS option {shown} is ignored; check the spelling."
+                    )
                 continue
-            existing = self._keys.get(option)
-            if existing is not None:
-                self.errors.append(f'"{existing}" and "{key}" set the same CORS option; keep only one.')
+            existing = self._keys.get(option, _ABSENT)
+            if existing is not _ABSENT:
+                self.errors.append(
+                    "Two keys set the same CORS option; keep only one."
+                    if shown is None or not _PRINTABLE_KEY.match(existing)
+                    else f'"{existing}" and {shown} set the same CORS option; keep only one.'
+                )
                 continue
             self._keys[option] = key
 
     def key_of(self, option: str) -> str:
         """The key the user wrote for this option, or the canonical name when it is absent."""
-        return self._keys.get(option, option)
+        key = self._keys.get(option)
+        return key if key is not None and _PRINTABLE_KEY.match(key) else option
 
     def value_of(self, option: str) -> Any:
-        key = self._keys.get(option)
-        value = _ABSENT if key is None else self._config[key]
+        key = self._keys.get(option, _ABSENT)
+        value = _ABSENT if key is _ABSENT else self._config[key]
         return _ABSENT if value is None else value
 
 
@@ -167,27 +194,33 @@ def _read_token_list(reader: _ConfigReader, option: str, kind: str) -> List[str]
     else:
         reader.errors.append(f"{key} must be a string or a list of strings.")
         return []
+    too_many = f"{key} has more than {MAX_LIST_NAMES} names."
+    if len(entries) > MAX_LIST_NAMES:
+        reader.errors.append(too_many)
+        return []
 
-    tokens: List[str] = []
+    # `dict` eklenme sırasını korur: sıralı ve O(1) üyelik denetimli küme.
+    tokens: Dict[str, None] = {}
     invalid_name = False
     for index, entry in enumerate(entries):
         if not isinstance(entry, str):
             reader.errors.append(f"{key}[{index}] must be a string.")
             continue
         for piece in entry.split(","):
-            name = _trim_optional_whitespace(piece)
+            name = piece.strip(" \t")
             if name == "":
                 continue
             if not _HTTP_TOKEN.match(name):
                 invalid_name = True
                 continue
             # TypeScript ile aynı sonucu vermek için yalnızca ASCII harfleri dönüştürülür.
-            normalised = name.translate(_ASCII_UPPER if kind == "method" else _ASCII_LOWER)
-            if normalised not in tokens:
-                tokens.append(normalised)
+            tokens[name.translate(_ASCII_UPPER if kind == "method" else _ASCII_LOWER)] = None
+            if len(tokens) > MAX_LIST_NAMES:
+                reader.errors.append(too_many)
+                return []
     if invalid_name:
         reader.errors.append(f"{key} contains an invalid HTTP {kind} name.")
-    return tokens
+    return list(tokens)
 
 
 @dataclass
@@ -195,7 +228,6 @@ class _OriginRules:
     allow_any_origin: bool = False
     exact_origins: Set[str] = field(default_factory=set)
     wildcard_origins: List[Tuple[str, str, Optional[int]]] = field(default_factory=list)
-    origin_patterns: List[Callable[[str], bool]] = field(default_factory=list)
 
 
 def _check_parsed_origin(label: str, origin: ParsedOrigin, credentials: bool, production: bool, reader: _ConfigReader) -> bool:
@@ -220,25 +252,6 @@ def _check_parsed_origin(label: str, origin: ParsedOrigin, credentials: bool, pr
     return accepted
 
 
-def _check_pattern(label: str, pattern: "re.Pattern[str]", reader: _ConfigReader, rules: _OriginRules) -> None:
-    structural = inspect_pattern_source(pattern.pattern, start_anchors=("\\A",), end_anchors=("\\Z",))
-    if structural is not None:
-        reader.errors.append(f"{label} {_PATTERN_MESSAGES[structural]}")
-        return
-
-    def matches(origin: str) -> bool:
-        return pattern.search(origin) is not None
-
-    if matches_unrelated_origin(matches):
-        reader.errors.append(f"{label} {_PATTERN_MESSAGES['matches-unrelated']}")
-        return
-    rules.origin_patterns.append(matches)
-
-
-def _is_text_pattern(value: Any) -> bool:
-    return isinstance(value, re.Pattern) and isinstance(value.pattern, str)
-
-
 def _read_origins(reader: _ConfigReader, credentials: bool, production: bool) -> _OriginRules:
     rules = _OriginRules()
     key = reader.key_of("allowedOrigins")
@@ -256,29 +269,40 @@ def _read_origins(reader: _ConfigReader, credentials: bool, production: bool) ->
             reader.warnings.append(f"{subject} every origin. This is tolerated outside production only.")
             rules.allow_any_origin = True
 
+    # `allow_origin_regex` gibi bir anahtar değeri ne olursa olsun (metin, desen) doğrulanamaz.
+    if reader.value_of("originPattern") is not _ABSENT:
+        reader.errors.append(f"{reader.key_of('originPattern')}: {_PATTERN_ORIGIN_MESSAGE}")
+
     if value is _ABSENT or value is False:
         entries: List[Any] = []
     elif value is True:
         allow_every_origin(f"{key}: true reflects")
         return rules
-    elif isinstance(value, str) or _is_text_pattern(value):
+    elif isinstance(value, str):
         entries = [value]
+    elif _is_regular_expression(value):
+        reader.errors.append(f"{key}: {_PATTERN_ORIGIN_MESSAGE}")
+        return rules
     elif isinstance(value, (list, tuple)):
         entries = list(value)
     elif callable(value):
         reader.errors.append(f"{key} is a function; dynamic origin callbacks cannot be validated. Use a list of origins.")
         return rules
     else:
-        reader.errors.append(f"{key} must be a string, a regular expression or a list of them.")
+        reader.errors.append(f"{key} must be a string or a list of strings.")
+        return rules
+    if len(entries) > MAX_ORIGINS:
+        reader.errors.append(f"{key} has more than {MAX_ORIGINS} entries.")
         return rules
 
     wildcard = False
     for index, entry in enumerate(entries):
         label = f"{key}[{index}]"
-        if _is_text_pattern(entry):
-            _check_pattern(label, entry, reader, rules)
-        elif not isinstance(entry, str):
-            reader.errors.append(f"{label} must be a string or a regular expression.")
+        if not isinstance(entry, str):
+            # Desen nesnesinin hiçbir üyesi okunmaz ya da çağrılmaz.
+            reader.errors.append(
+                f"{label}: {_PATTERN_ORIGIN_MESSAGE}" if _is_regular_expression(entry) else f"{label} must be a string."
+            )
         elif entry == "*":
             wildcard = True
         else:
@@ -366,19 +390,11 @@ def _read_max_age(reader: _ConfigReader) -> Optional[int]:
     return int(value)
 
 
-def compile_cors_config(config: Any = None, production: Optional[bool] = None) -> Tuple[dict, Optional[CorsPolicy]]:
-    """
-    Validates a CORS configuration and, when it has no errors, compiles it into a policy.
-    Never raises for malformed input. Returns `(validation, policy)`; `policy` is `None`
-    whenever the configuration has errors.
-    """
-    if config is None:
-        return {"valid": False, "errors": ["CORS configuration is missing."], "warnings": []}, None
-    if not isinstance(config, Mapping):
-        return {"valid": False, "errors": ["CORS configuration must be an object."], "warnings": []}, None
-    if not isinstance(production, bool):
-        production = is_production_environment()
+def _failed(message: str) -> Tuple[dict, Optional[CorsPolicy]]:
+    return {"valid": False, "errors": [message], "warnings": []}, None
 
+
+def _compile(config: Mapping[Any, Any], production: bool) -> Tuple[dict, Optional[CorsPolicy]]:
     reader = _ConfigReader(config)
     allow_credentials = _read_credentials(reader)
     origins = _read_origins(reader, allow_credentials, production)
@@ -398,7 +414,6 @@ def compile_cors_config(config: Any = None, production: Optional[bool] = None) -
         allow_any_origin=origins.allow_any_origin,
         exact_origins=frozenset(origins.exact_origins),
         wildcard_origins=tuple(origins.wildcard_origins),
-        origin_patterns=tuple(origins.origin_patterns),
         allow_credentials=allow_credentials,
         allowed_methods=tuple(allowed_methods),
         allowed_headers=tuple(allowed_headers),
@@ -408,18 +423,39 @@ def compile_cors_config(config: Any = None, production: Optional[bool] = None) -
     return validation, policy
 
 
+def compile_cors_config(config: Any = None, production: Optional[bool] = None) -> Tuple[dict, Optional[CorsPolicy]]:
+    """
+    Validates a CORS configuration and, when it has no errors, compiles it into a policy.
+    Returns `(validation, policy)`; `policy` is `None` whenever the configuration has errors.
+
+    Never raises: a configuration that cannot even be read (a Mapping whose `__getitem__` or
+    `__iter__` raises) yields the single error `CORS configuration could not be read.`
+    """
+    try:
+        if config is None:
+            return _failed("CORS configuration is missing.")
+        if not isinstance(config, Mapping):
+            return _failed("CORS configuration must be an object.")
+        if not isinstance(production, bool):
+            production = is_production_environment()
+        return _compile(config, production)
+    except Exception:
+        return _failed(UNREADABLE_CONFIG_MESSAGE)
+
+
 def validate_cors_config(config: Optional[Mapping[str, Any]] = None, production: Optional[bool] = None) -> dict:
     """
     Validates a CORS configuration for security issues.
 
     Args:
-        config: Mapping with CORS configuration options. Accepted spellings:
-            - allowedOrigins / allowed_origins / allow_origins / origin / origins:
-              a string, a compiled regular expression, a list of them, or `True` (reflect any origin)
-            - allowCredentials / allow_credentials / credentials: boolean
-            - allowedMethods / allowed_methods / allow_methods / methods: string or list of strings
-            - allowedHeaders / allowed_headers / allow_headers: string or list of strings
-            - exposedHeaders / exposed_headers / expose_headers: string or list of strings
+        config: Mapping with CORS configuration options. Keys are matched without regard to case
+            and separators, so `allowed_origins`, `allowedOrigins` and `Allowed-Origins` are the same:
+            - allowedOrigins / allow_origins / origin / origins: a string, a list of strings,
+              or `True` (reflect any origin). Regular expressions are refused.
+            - allowCredentials / allow_credentials / credentials / supports_credentials: boolean
+            - allowedMethods / allow_methods / methods: string or list of strings
+            - allowedHeaders / allow_headers: string or list of strings
+            - exposedHeaders / expose_headers: string or list of strings
             - maxAge / max_age: non-negative integer (seconds)
         production: overrides environment detection (`is_production_environment()`).
 

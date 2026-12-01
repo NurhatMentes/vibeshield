@@ -17,6 +17,7 @@ export type OriginRejection =
   | 'scheme'
   | 'path'
   | 'host'
+  | 'underscore'
   | 'port'
   | 'ip-form'
   | 'wildcard-position'
@@ -36,46 +37,58 @@ export interface ParsedOrigin {
 
 export type OriginParseResult = { ok: true; origin: ParsedOrigin } | { ok: false; reason: OriginRejection };
 
-/**
- * Multi-label public suffixes under which anyone can register a name. A subdomain wildcard
- * whose base is one of these (or any single label, i.e. a TLD) would match attacker domains.
- * Tam Public Suffix List gömülmez (sıfır bağımlılık); yaygın olanlar yeterli bir güvenlik ağıdır.
+/*
+ * Subdomain wildcards must not cover a name space in which anyone can register a host.
+ * Tam Public Suffix List gömülmez (sıfır bağımlılık); aşağıdaki üç kural seçilmiş bir sezgidir:
+ * yaygın olanları yakalar, listede olmayan bir son eki kanıtlamaz. İki dildeki listelerin aynı
+ * olduğu `test-vectors/cors.json` ile sınanır.
  */
-export const PUBLIC_SUFFIXES: ReadonlyArray<string> = [
-  'co.uk', 'org.uk', 'gov.uk', 'ac.uk', 'me.uk', 'ltd.uk', 'plc.uk', 'net.uk', 'sch.uk',
-  'com.tr', 'org.tr', 'net.tr', 'gov.tr', 'edu.tr', 'gen.tr', 'web.tr',
-  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
-  'co.nz', 'org.nz', 'net.nz',
-  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
-  'co.kr', 'or.kr',
-  'co.in', 'net.in', 'org.in', 'firm.in', 'gen.in', 'ind.in',
-  'com.br', 'net.br', 'org.br',
-  'com.cn', 'net.cn', 'org.cn',
-  'com.mx', 'com.ar', 'com.co', 'com.sg', 'com.hk', 'com.tw', 'com.my', 'com.ph', 'com.vn',
-  'co.za', 'org.za', 'co.il', 'co.id', 'co.ke',
-  'com.ua', 'com.pl', 'com.ru', 'com.eg', 'com.sa', 'com.ng', 'com.pk',
-  'github.io', 'gitlab.io', 'vercel.app', 'netlify.app', 'herokuapp.com', 'pages.dev', 'workers.dev',
-  'web.app', 'firebaseapp.com', 'appspot.com', 'azurewebsites.net', 'azurestaticapps.net',
-  'cloudfront.net', 'amazonaws.com', 'elasticbeanstalk.com', 'cloudapp.net', 'windows.net',
-  'onrender.com', 'fly.dev', 'glitch.me', 'repl.co', 'replit.app', 'replit.dev', 'surge.sh', 'now.sh',
-  'blogspot.com', 'wordpress.com', 'ngrok.io', 'ngrok.app', 'ngrok-free.app', 'trycloudflare.com',
-  'railway.app', 'deno.dev', 'supabase.co', 'myshopify.com', 'r2.dev',
+
+/** Registry suffixes: a wildcard directly under one of these is an error (`*.co.uk`), a deeper one is fine. */
+export const REGISTRY_SUFFIXES: ReadonlyArray<string> = [
+  'me.uk', 'ltd.uk', 'plc.uk', 'sch.uk', 'nhs.uk', 'police.uk',
+  'gen.tr', 'web.tr', 'k12.tr', 'bel.tr', 'pol.tr', 'av.tr', 'dr.tr', 'bbs.tr', 'name.tr', 'tel.tr', 'info.tr', 'biz.tr', 'tv.tr',
+  'firm.in', 'gen.in', 'ind.in', 'nic.in', 'res.in',
+  'id.au', 'asn.au', 'geek.nz', 'school.nz', 'maori.nz',
+  'gr.jp', 'ad.jp', 'ed.jp', 'lg.jp', 're.kr', 'pe.kr',
+  'eu.org', 'uk.com', 'us.com', 'eu.com', 'de.com', 'gb.com', 'br.com', 'cn.com', 'jpn.com', 'ru.com', 'sa.com', 'za.com',
+  'gb.net', 'uk.net', 'se.net', 'in.net', 'us.org',
+  'com.de', 'co.com',
 ];
 
-/** Shared hosting namespaces where every deeper level is also handed out to customers. */
-const SHARED_NAMESPACES: ReadonlyArray<string> = [
-  'amazonaws.com', 'elasticbeanstalk.com', 'cloudapp.net', 'windows.net',
+/**
+ * Second-level labels that registries use under two-letter country codes
+ * (`co.uk`, `com.tr`, `net.au`, `or.jp`, `gov.in`, ...): `<label>.<cc>` is always a public suffix.
+ */
+export const GENERIC_SECOND_LEVEL_LABELS: ReadonlyArray<string> = ['co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go', 'mil'];
+
+/** Hosting platforms that hand out names at this suffix AND below it (`*.a.run.app`, `*.s3.amazonaws.com`). */
+export const HOSTING_SUFFIXES: ReadonlyArray<string> = [
+  'github.io', 'github.dev', 'githubusercontent.com', 'githubpreview.dev', 'gitlab.io', 'gitpod.io', 'codesandbox.io', 'csb.app',
+  'stackblitz.io', 'webcontainer.io', 'glitch.me', 'repl.co', 'replit.app', 'replit.dev', 'lovable.app', 'bolt.host',
+  'vercel.app', 'vercel.dev', 'now.sh', 'netlify.app', 'netlify.com', 'pages.dev', 'workers.dev', 'r2.dev', 'trycloudflare.com',
+  'herokuapp.com', 'herokudns.com', 'onrender.com', 'fly.dev', 'railway.app', 'deno.dev', 'surge.sh', 'ondigitalocean.app',
+  'web.app', 'firebaseapp.com', 'firebaseio.com', 'appspot.com', 'run.app', 'cloudfunctions.net', 'googleusercontent.com',
+  'azurewebsites.net', 'azurestaticapps.net', 'azureedge.net', 'azurefd.net', 'cloudapp.net', 'cloudapp.azure.com', 'windows.net',
+  'cloudfront.net', 'amazonaws.com', 'elasticbeanstalk.com', 'amplifyapp.com', 'awsapprunner.com', 'on.aws',
+  'ngrok.io', 'ngrok.app', 'ngrok.dev', 'ngrok-free.app', 'ngrok-free.dev', 'loca.lt', 'serveo.net',
+  'supabase.co', 'myshopify.com', 'hf.space', 'streamlit.app', 'webflow.io', 'wixsite.com', 'wordpress.com', 'blogspot.com',
+  'duckdns.org', 'dyndns.org', 'no-ip.org', 'nip.io', 'sslip.io',
 ];
 
 /** Host names (and every subdomain of them) that always mean "this machine / this network". */
 const LOCAL_HOST_NAMES: ReadonlyArray<string> = [
-  'localhost', 'local', 'localdomain', 'internal', 'lan', 'home.arpa', 'test',
+  'localhost', 'local', 'localdomain', 'internal', 'intranet', 'private', 'corp', 'home', 'lan', 'home.arpa',
+  'test', 'invalid', 'example',
   // Herkese açık DNS'te 127.0.0.1'e çözülen yaygın adlar.
   'localtest.me', 'lvh.me', 'vcap.me', 'lacolhost.com', 'localho.st', 'nip.io', 'sslip.io', 'xip.io',
 ];
 
-const PUBLIC_SUFFIX_SET: ReadonlySet<string> = new Set(PUBLIC_SUFFIXES);
+const REGISTRY_SUFFIX_SET: ReadonlySet<string> = new Set(REGISTRY_SUFFIXES);
+const GENERIC_SECOND_LEVEL_SET: ReadonlySet<string> = new Set(GENERIC_SECOND_LEVEL_LABELS);
 const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const HOST_LABEL_WITH_UNDERSCORE = /^[a-z0-9_-]{1,63}$/;
+const COUNTRY_CODE = /^[a-z]{2}$/;
 const PORT = /^[1-9][0-9]{0,4}$/;
 const NUMERIC_LABEL = /^(?:[0-9]+|0x[0-9a-f]*)$/;
 const FORBIDDEN_AFTER_SCHEME = ['/', '?', '#', '@', '\\'];
@@ -89,6 +102,14 @@ function asciiLowerCase(text: string): string {
 
 function hasSuffix(host: string, suffix: string): boolean {
   return host === suffix || host.endsWith(`.${suffix}`);
+}
+
+/** Whether a wildcard directly under `labels` would cover names that strangers can register. */
+function isPublicSuffix(host: string, labels: ReadonlyArray<string>): boolean {
+  if (labels.length < 2) return true; // bir TLD
+  if (labels.length === 2 && GENERIC_SECOND_LEVEL_SET.has(labels[0]) && COUNTRY_CODE.test(labels[1])) return true;
+  if (labels[0] === 'blogspot' && labels.length <= 3) return true; // blogspot.com, blogspot.co.uk, blogspot.de
+  return REGISTRY_SUFFIX_SET.has(host) || HOSTING_SUFFIXES.some((suffix) => hasSuffix(host, suffix));
 }
 
 function fail(reason: OriginRejection): OriginParseResult {
@@ -176,11 +197,12 @@ export function parseOrigin(text: string): OriginParseResult {
     if (octets === null || wildcard) return fail('ip-form');
     return { ok: true, origin: { scheme, host, port, hostKind: 'ipv4', address: octets, wildcard: false } };
   }
-  if (!labels.every((label) => HOST_LABEL.test(label))) return fail('host');
-
-  if (wildcard && (labels.length < 2 || PUBLIC_SUFFIX_SET.has(host) || SHARED_NAMESPACES.some((name) => hasSuffix(host, name)))) {
-    return fail('wildcard-suffix');
+  if (!labels.every((label) => HOST_LABEL.test(label))) {
+    const onlyUnderscores = host.includes('_') && labels.every((label) => HOST_LABEL_WITH_UNDERSCORE.test(label));
+    return fail(onlyUnderscores ? 'underscore' : 'host');
   }
+
+  if (wildcard && isPublicSuffix(host, labels)) return fail('wildcard-suffix');
   return { ok: true, origin: { scheme, host, port, hostKind: 'name', address: null, wildcard } };
 }
 
@@ -199,23 +221,29 @@ function isLocalIpv4(octets: ReadonlyArray<number>): boolean {
     (first === 169 && second === 254) ||
     (first === 172 && second >= 16 && second <= 31) ||
     (first === 192 && second === 168) ||
-    (first === 100 && second >= 64 && second <= 127)
+    (first === 100 && second >= 64 && second <= 127) ||
+    (first === 198 && (second === 18 || second === 19)) // 198.18.0.0/15 (benchmarking)
   );
 }
 
 function isLocalIpv6(groups: ReadonlyArray<number>): boolean {
   const leadingZeros = groups.slice(0, 5).every((group) => group === 0);
-  if (leadingZeros && groups[5] === 0 && groups[6] === 0 && groups[7] <= 1) return true; // :: ve ::1
+  if (leadingZeros && groups[5] === 0) return true; // ::/96 — ::, ::1 ve IPv4 uyumlu adresler
   if (leadingZeros && groups[5] === 0xffff) {
     return isLocalIpv4([groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff]);
   }
-  return (groups[0] & 0xfe00) === 0xfc00 || (groups[0] & 0xffc0) === 0xfe80;
+  if (groups[0] === 0x64 && groups[1] === 0xff9b && groups.slice(2, 6).every((group) => group === 0)) return true; // NAT64
+  return (
+    (groups[0] & 0xfe00) === 0xfc00 || // fc00::/7 unique local
+    (groups[0] & 0xffc0) === 0xfe80 || // fe80::/10 link-local
+    (groups[0] & 0xffc0) === 0xfec0 // fec0::/10 site-local (deprecated)
+  );
 }
 
 /**
  * Loopback / private-network classification by address, not by substring:
- * IP literals in loopback, private, link-local or CGNAT ranges, `localhost`-family names,
- * well-known loopback DNS names and single-label intranet names.
+ * IP literals in loopback, private, link-local, CGNAT or benchmarking ranges, `localhost`-family
+ * and special-use names, well-known loopback DNS names and single-label intranet names.
  */
 export function isLocalOrigin(origin: ParsedOrigin): boolean {
   if (origin.hostKind === 'ipv4') return isLocalIpv4(origin.address as number[]);

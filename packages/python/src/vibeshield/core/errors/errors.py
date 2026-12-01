@@ -2,7 +2,7 @@ import logging
 from typing import Any, Dict, Tuple
 
 from .log_format import to_single_line
-from .stack_sanitizer import describe_throwable, redact_sensitive_text
+from .stack_sanitizer import describe_throwable, sanitize_text
 from .tracking_id import generate_tracking_id as _generate_tracking_id
 
 # Kütüphane logger'ı: yalnızca bir NullHandler eklenir. Seviye ve çıktı uygulamaya aittir
@@ -20,10 +20,12 @@ def generate_tracking_id() -> str:
 
 
 def _message_of(error: Any) -> str:
-    try:
-        return error if isinstance(error, str) else str(error)
-    except Exception:
-        return f"[unprintable {type(error).__name__}]"
+    if isinstance(error, BaseException):
+        try:
+            return str(error)
+        except Exception:
+            return f"[unprintable {type(error).__name__}]"
+    return describe_throwable(error)
 
 
 def handle_exception(e: Any, mask_errors: bool = True, log_errors: bool = True) -> Tuple[Dict[str, str], str]:
@@ -34,19 +36,20 @@ def handle_exception(e: Any, mask_errors: bool = True, log_errors: bool = True) 
     paths, IPs and SQL redacted; line breaks escaped so entries cannot be forged). The client gets
     ``{"error": "Internal Server Error", "message": "An unexpected error occurred. Reference: VS-XXXXXXXX",
     "trackingId": "VS-XXXXXXXX"}`` - the same shape as the TypeScript package. With
-    ``mask_errors=False`` the message is the error text, still passed through the same sanitizer.
+    ``mask_errors=False`` the message is the error text, passed through the same sanitizer and cut
+    to the same length (after redaction).
     """
     tracking_id = generate_tracking_id()
 
     # Yalnızca açıkça `False` verilirse kapatılır; hatalı türde bir değer korumayı devre dışı bırakmaz.
     if log_errors is not False:
-        sanitized = to_single_line(redact_sensitive_text(describe_throwable(e)))
+        sanitized = to_single_line(sanitize_text(describe_throwable(e)))
         logger.error("[VibeShield] [%s] Unhandled exception captured: %s", tracking_id, sanitized)
 
     if mask_errors is not False:
         message = f"An unexpected error occurred. Reference: {tracking_id}"
     else:
-        message = redact_sensitive_text(_message_of(e))
+        message = sanitize_text(_message_of(e))
 
     masked_payload = {
         "error": "Internal Server Error",

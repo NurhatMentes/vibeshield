@@ -12,31 +12,31 @@ class TestStackSanitizer:
         dirty = "Error: ENOENT at /home/user/secret/db_password.py:42"
         clean = sanitize_traceback(dirty)
         assert "/home/user/secret/db_password" not in clean
-        assert "[PROJECT_ROOT]/..." in clean
+        assert "[PATH]" in clean
 
     def test_redact_macos_paths(self):
         dirty = "TypeError at /Users/nurhat/projects/vibeshield/src/db.py:15"
         clean = sanitize_traceback(dirty)
         assert "/Users/nurhat" not in clean
-        assert "[PROJECT_ROOT]/..." in clean
+        assert "[PATH]" in clean
 
     def test_redact_windows_paths(self):
         dirty = "Error at C:\\Users\\nurha\\Desktop\\Uygulamalar\\VibeShield\\src\\index.py:10"
         clean = sanitize_traceback(dirty)
         assert "C:\\Users\\nurha" not in clean
-        assert "[PROJECT_ROOT]/..." in clean
+        assert "[PATH]" in clean
 
     def test_redact_venv_paths(self):
         dirty = "File .venv/lib/python3.12/site-packages/fastapi/routing.py:123"
         clean = sanitize_traceback(dirty)
         assert ".venv/lib" not in clean
-        assert "[PYTHON_ENV]/..." in clean
+        assert "[PATH]" in clean
 
     def test_redact_site_packages_paths(self):
         dirty = "File site-packages/starlette/middleware.py:45"
         clean = sanitize_traceback(dirty)
         assert "site-packages/starlette" not in clean
-        assert "[PYTHON_ENV]/..." in clean
+        assert "[PATH]" in clean
 
     def test_redact_ipv4_addresses(self):
         dirty = "Connection refused to 192.168.1.100:5432"
@@ -84,7 +84,7 @@ class TestStackSanitizer:
             clean = sanitize_traceback(exc)
             assert "/home/user/secret" not in clean
             assert "192.168.1.100" not in clean
-            assert "[PROJECT_ROOT]/..." in clean
+            assert "[PATH]" in clean
             assert "[REDACTED_IP]" in clean
 
     def test_complex_multiline_stack_trace(self):
@@ -106,13 +106,13 @@ class TestStackSanitizer:
     def test_redacts_container_paths(self):
         stack = 'Error at /app/src/index.py:10'
         clean = sanitize_traceback(stack)
-        assert '[PROJECT_ROOT]/...' in clean
+        assert '[PATH]' in clean
         assert '/app/' not in clean
 
     def test_redacts_kubernetes_paths(self):
         stack = 'Error at /srv/app/dist/bundle.py:1'
         clean = sanitize_traceback(stack)
-        assert '[PROJECT_ROOT]/...' in clean
+        assert '[PATH]' in clean
         assert '/srv/' not in clean
 
 

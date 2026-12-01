@@ -15,6 +15,17 @@ ENVIRONMENT_VARIABLES = ("NODE_ENV", "ENV", "PYTHON_ENV", "VIBESHIELD_ENV")
 # Values (case-insensitive) that mark a non-production environment.
 NON_PRODUCTION_VALUES = frozenset({"development", "dev", "test", "local"})
 
+_ASCII_LOWER = {code: code + 32 for code in range(ord("A"), ord("Z") + 1)}
+
+
+def _normalise(raw: str) -> str:
+    """
+    Trims space, tab, CR and LF only and lower-cases ASCII letters only. `str.strip` ve
+    JavaScript'in `trim` işlevi farklı karakter kümeleri kırpar (U+001F, U+FEFF); aynı değer
+    iki dilde zıt sonuç vermesin diye küme açıkça yazılır.
+    """
+    return raw.strip(" \t\r\n").translate(_ASCII_LOWER)
+
 
 def is_production_environment(env: Optional[Mapping[str, str]] = None) -> bool:
     """
@@ -30,7 +41,7 @@ def is_production_environment(env: Optional[Mapping[str, str]] = None) -> bool:
         raw = source.get(name)
         if not isinstance(raw, str):
             continue
-        value = raw.strip().lower()
+        value = _normalise(raw)
         if value == "":
             continue
         # Değişkenlerden biri bile bilinmeyen bir değer taşıyorsa üretim kabul edilir (fail closed).

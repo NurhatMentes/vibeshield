@@ -11,28 +11,28 @@ describe('Stack Trace Sanitizer', () => {
     const dirty = 'Error: ENOENT at /home/user/secret/db_password.js:42:10';
     const clean = sanitizeStackTrace(dirty);
     expect(clean).not.toContain('/home/user/secret/db_password');
-    expect(clean).toContain('[PROJECT_ROOT]/...');
+    expect(clean).toContain('[PATH]');
   });
 
   it('should redact macOS absolute file paths (/Users/...)', () => {
     const dirty = 'TypeError: Cannot read at /Users/nurhat/projects/vibeshield/src/db.ts:15:3';
     const clean = sanitizeStackTrace(dirty);
     expect(clean).not.toContain('/Users/nurhat');
-    expect(clean).toContain('[PROJECT_ROOT]/...');
+    expect(clean).toContain('[PATH]');
   });
 
   it('should redact Windows absolute file paths (C:\\...)', () => {
     const dirty = 'Error at C:\\Users\\nurha\\Desktop\\Uygulamalar\\VibeShield\\src\\index.ts:10:5';
     const clean = sanitizeStackTrace(dirty);
     expect(clean).not.toContain('C:\\Users\\nurha');
-    expect(clean).toContain('[PROJECT_ROOT]/...');
+    expect(clean).toContain('[PATH]');
   });
 
   it('should redact node_modules paths', () => {
     const dirty = 'at Module._compile (node_modules/typescript/lib/tsc.js:1234:56)';
     const clean = sanitizeStackTrace(dirty);
     expect(clean).not.toContain('node_modules/typescript');
-    expect(clean).toContain('[NODE_MODULES]/...');
+    expect(clean).toContain('[PATH]');
   });
 
   it('should redact IPv4 addresses', () => {
@@ -85,7 +85,7 @@ describe('Stack Trace Sanitizer', () => {
     const clean = sanitizeStackTrace(err);
     expect(clean).not.toContain('/home/user/secret');
     expect(clean).not.toContain('192.168.1.100');
-    expect(clean).toContain('[PROJECT_ROOT]/...');
+    expect(clean).toContain('[PATH]');
     expect(clean).toContain('[REDACTED_IP]');
   });
 
@@ -164,7 +164,7 @@ describe('Global Exception Middleware', () => {
   it('E-02: maskErrors:false still sanitises credentials and paths in the message', async () => {
     const error = new Error('connect failed postgres://admin:hunter2@10.0.0.5/prod at /home/deploy/app/src/db.ts');
     const body = await handleError(error, { maskErrors: false }).json();
-    expect(body.message).toBe('connect failed [REDACTED_DB_INFO] at [PROJECT_ROOT]/.../src/db.ts');
+    expect(body.message).toBe('connect failed [REDACTED_DB_INFO] at [PATH]/db.ts');
   });
 
   it('E-02: a mistyped maskErrors value does not disable masking', async () => {
@@ -247,7 +247,7 @@ describe('Global Exception Middleware', () => {
     // Ensure the logged output is SANITIZED
     expect(logOutput).not.toContain('/home/user/secret');
     expect(logOutput).not.toContain('192.168.1.100');
-    expect(logOutput).toContain('[PROJECT_ROOT]/...');
+    expect(logOutput).toContain('[PATH]');
     expect(logOutput).toContain('[REDACTED_IP]');
   });
 
