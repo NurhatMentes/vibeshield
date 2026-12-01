@@ -1,7 +1,7 @@
 {
   "name": "vibeshield-core",
   "version": "0.1.0",
-  "description": "Zero-configuration security and performance layer for Next.js App Router API Routes",
+  "description": "Runtime security layer for Next.js and Express: input sanitizing, strict validation, SSRF, authorization, encryption and prompt-injection protection",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -15,18 +15,29 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.check.json",
+    "check:readme": "vite-node scripts/check-readme-examples.ts",
+    "docs:api": "vite-node scripts/generate-api-docs.ts",
+    "examples": "vite-node scripts/run-examples.ts",
     "lint:arch": "depcruise src --config .dependency-cruiser.cjs",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "prepack": "npm run build",
     "prepublishOnly": "npm run build && npm test"
   },
   "keywords": [
     "nextjs",
+    "express",
     "security",
     "xss",
-    "sqli",
     "nosql",
-    "cache",
+    "ssrf",
+    "jwt",
+    "cors",
+    "rce",
+    "prompt-injection",
+    "validation",
     "middleware",
+    "typescript",
     "vibe-coding"
   ],
   "author": "VibeShield Team",
@@ -45,6 +56,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
+    "@vitest/coverage-v8": "^1.6.1",
     "dependency-cruiser": "^16.10.4",
     "typescript": "^5.3.3",
     "vitest": "^1.2.1"

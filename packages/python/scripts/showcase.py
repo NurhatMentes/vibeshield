@@ -270,6 +270,7 @@ async def run_performance_benchmark():
     print(f"Performance Speedup:    {(duration_no_cache / duration_cache):.1f}x faster")
     print(f"Database Latency Cut:   {latency_reduction:.2f}% reduction")
     print(f"Database Load Relieved: {(((queries_no_cache - queries_cache) / queries_no_cache) * 100):.2f}% fewer queries")
+    print('Note: the handler is a synthetic 2 ms sleep. This shows what a cache hit saves, not the overhead of VibeShield itself, and not a benchmark.')
     print('=============================================================\n')
 
 # ==========================================

@@ -2,12 +2,12 @@
 
 **Runtime security engine for AI-generated applications**
 
-> 🚀 **Lightweight, enterprise-grade protection layer for Next.js (TypeScript) and Python (FastAPI/Flask)**
+> **A runtime protection layer for Next.js (TypeScript) and Python (FastAPI/Flask)**
 >
 > Harden AI-generated code before those mistakes reach production.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.3+-blue.svg)](https://www.typescriptlang.org/)
 [![Python](https://img.shields.io/badge/Python-3.10+-green.svg)](https://www.python.org/)
 [![CI](https://github.com/NurhatMentes/vibeshield/actions/workflows/ci.yml/badge.svg)](https://github.com/NurhatMentes/vibeshield/actions)
 [![Dual Stack](https://img.shields.io/badge/Stack-TS%20%2B%20Python-purple.svg)]()
@@ -26,16 +26,14 @@ Modern AI coding assistants (Cursor, Claude, GitHub Copilot, Windsurf) can gener
 | 🌐 **Network Attacks** | SSRF to cloud metadata, IP-encoding bypasses, hostnames that resolve to internal addresses |
 | 🔑 **Auth Failures** | Weak JWT secrets, missing RBAC, IDOR vulnerabilities |
 | 📦 **Data Leaks** | Exposed stack traces, insecure deserialization (pickle), prototype pollution |
-| 💸 **Cost Explosions** | Recursive API loops, runaway AI calls, unbounded queries |
+| 💸 **Cost Explosions** | Runaway AI or API spend with no daily cap |
 | ⚙️ **Misconfigs** | Wildcard CORS, shell=True execution, permissive schemas |
 
-**VibeShield** is a lightweight runtime protection layer (zero runtime dependencies in TypeScript, only `cryptography` in Python) that detects and blocks all of these — while also multiplying your performance and keeping costs under control.
+**VibeShield** is a runtime protection layer (zero runtime dependencies in TypeScript, only `cryptography` in Python). It sanitizes request input, validates requests against strict schemas, masks errors, checks URLs and commands, enforces authorization and caps daily AI/API spend. It is a safety net and a set of building blocks, not a replacement for a secure design: the heuristic parts (static code scanners, the prompt shield) say so where they are described, and each section lists what it does not cover.
 
 ---
 
-## 🎯 Hidden Gems — Features You Won't Find Elsewhere
-
-VibeShield includes advanced security features rarely found in competing libraries:
+## 🎯 Notable Features
 
 ### 🔐 HKDF Key Derivation
 Every encrypted value gets its own AES-256-GCM key, derived with **HKDF-SHA256** from your secret and a fresh random 16-byte salt, so no key is ever reused with a second nonce. HKDF derives keys from a **high-entropy** secret; it is not a password-stretching function and does not make a short or guessable secret safe. That is why the secret must be at least 32 characters (or 32 bytes) and should be generated, not invented:
@@ -66,8 +64,13 @@ Prevent timing attacks with constant-time HMAC comparison. Unlike `===` comparis
 import { generateHMAC, verifyHMAC } from 'vibeshield-core';
 
 const signature = generateHMAC(rawBody, process.env.WEBHOOK_SECRET!);   // 64 lower-case hex characters
-if (!verifyHMAC(rawBody, request.headers.get('x-signature') ?? '', process.env.WEBHOOK_SECRET!)) {
-  return new Response('invalid signature', { status: 401 });
+
+export async function POST(request: Request) {
+  const raw = await request.text();
+  if (!verifyHMAC(raw, request.headers.get('x-signature') ?? '', process.env.WEBHOOK_SECRET!)) {
+    return new Response('invalid signature', { status: 401 });
+  }
+  return Response.json({ ok: true });
 }
 ```
 
@@ -100,51 +103,52 @@ await vibeFetch('https://api.example.com/v1/chat', init, {
 });
 ```
 
-These features are typically found only in enterprise security platforms, now available in a lightweight, open-source package.
-
 ---
 
 ## ✨ Why VibeShield?
 
-- 🛡️ **15 Security Modules** — Comprehensive protection across all attack vectors
+- 🛡️ **One module per attack surface** — sanitizing, validation, authorization, SSRF, commands, CORS, crypto, caching, error masking, prompt safety and a spend budget (see [Security Modules](#️-security-modules))
 - 🧪 **Tested on both stacks** — Every module has a TypeScript and a Python suite, and shared test vectors prove both produce identical results
 - 🎯 **Zero Dependencies** — The TypeScript core has no runtime dependencies; the Python core needs only `cryptography`. Minimal supply-chain risk, serverless-friendly cold starts
 - 💸 **VibeBudgeter** — Financial circuit-breaker for AI/API costs
-- 🤖 **AI Assistant Native** — Ships with rules files for Cursor, Claude, Copilot, Windsurf & more
+- 🤖 **Rule templates for AI assistants** — copy-ready files in [`ai-rules/`](./ai-rules) for Cursor, Claude Code, Copilot, Windsurf and others (not part of the npm/PyPI packages)
 
 ---
 
 ## 📦 Installation
 
-> ⚠️ **Note:** VibeShield is currently in pre-release. npm/PyPI packages coming soon!
-> For now, install directly from GitHub or use local development setup.
+> **Pre-release.** `0.1.0` has not been released: there is no release tag and nothing is published to npm or PyPI yet.
+> Until it is, install from a clone of this repository. Once published, the package names will be `vibeshield-core` on both registries.
 
-### TypeScript / Next.js
-
-```bash
-npm install vibeshield-core
-# or
-pnpm add vibeshield-core
-# or
-yarn add vibeshield-core
-```
-
-### Python / FastAPI-Flask
+### TypeScript / Next.js (Node.js 20 or newer)
 
 ```bash
-pip install vibeshield-core
-# or
-poetry add vibeshield-core
+git clone https://github.com/NurhatMentes/vibeshield.git
+cd vibeshield/packages/typescript
+npm ci
+npm pack                    # builds dist/ and writes vibeshield-core-0.1.0.tgz
 
-# Framework extras (optional)
-pip install "vibeshield-core[fastapi]"   # or [flask]
+cd /path/to/your-app
+npm install /path/to/vibeshield/packages/typescript/vibeshield-core-0.1.0.tgz
 ```
+
+The package is ESM-only (`import`, not `require`) and runs on the **Node.js runtime**: it uses `node:crypto`, `node:child_process` and `node:dns`, so it cannot be used in the Next.js Edge Runtime (not tested there). After the first release: `npm install vibeshield-core`.
+
+### Python / FastAPI-Flask (Python 3.10 or newer)
+
+```bash
+pip install "git+https://github.com/NurhatMentes/vibeshield.git#subdirectory=packages/python"
+# with a framework extra:
+pip install "vibeshield-core[fastapi] @ git+https://github.com/NurhatMentes/vibeshield.git#subdirectory=packages/python"   # or [flask]
+```
+
+After the first release: `pip install vibeshield-core` (or `poetry add vibeshield-core`).
 
 > The Python package is imported as `vibeshield` (`from vibeshield import ...`). Its only required runtime dependency is `cryptography` (AES-256-GCM); FastAPI and Flask are optional extras.
 
 ### Python Development Setup
 
-Since the package is not yet published to PyPI, clone the repository and install dependencies:
+To work on the library itself, clone the repository and install the development dependencies:
 
 ```bash
 git clone https://github.com/NurhatMentes/vibeshield.git
@@ -236,9 +240,9 @@ What the Python middleware does with a request body:
 
 ## 🛡️ Security Modules
 
-VibeShield is organized into **14 specialized security modules** across 4 phases.
+Each module is available in both languages with the same name, options and decisions (the shared test vectors in [`test-vectors/`](./test-vectors) pin this). The full list of exports is in the [API reference](#-api-reference).
 
-### 🎯 Phase 1 — Quick Wins
+### 🎯 Sanitizing, secrets and CORS
 
 #### 🔒 Stack Trace Sanitizer
 Redacts what error messages and stack traces tend to leak, before they are logged (`sanitizeStackTrace` / `sanitize_traceback`). Both languages produce the same output (`test-vectors/stack-sanitizer.json`), every rule runs in linear time, and sanitizing a sanitized text changes nothing.
@@ -391,6 +395,8 @@ Options (`security` in TypeScript, the second argument of `sanitize()` in Python
 | `skipFields` (`skip_fields`) | string[] | password fields | Field names whose values are left untouched |
 | `maxDepth` (`max_depth`) | number | `64` | Deeper (or circular) input is rejected |
 
+`sanitizeUrl(url)` / `sanitize_url(url)` cleans the query pairs and the fragment of a URL and leaves the path alone; anything that is not http(s) or a relative path (`javascript:`, `//evil.com`, a backslash) becomes `about:blank`. Both languages return the same result (`test-vectors/sanitize-url.json`); the host, port and path of an absolute URL are normalised as a browser would.
+
 Stripping tags protects text placed in an HTML body. When you write user data into an HTML **attribute**, encode it on output with `escapeHtml()` / `escape_html()`.
 
 #### 💉 SQL Injection
@@ -410,7 +416,7 @@ VibeShield does not make string-concatenated SQL safe; parameterized queries do.
 
 ---
 
-### ⚔️ Phase 2 — Critical Runtime Protection
+### ⚔️ Runtime protection
 
 #### 🧨 Static Code Detectors (experimental heuristics)
 
@@ -704,7 +710,7 @@ What the policy does **not** do:
 
 ---
 
-### 📦 Phase 3 — Data Security
+### 📦 Data security
 
 #### 🎭 Insecure Deserialization Protector
 Prevents the deadliest deserialization vulnerabilities:
@@ -742,13 +748,15 @@ Format rules: `email` needs exactly one `@`, a local part of up to 64 characters
 `validationSchema` validates the **JSON body** of every request that carries one. `querySchema` validates the **query string** of every request, whatever the method. The two are separate: a body field can never satisfy or shadow a query rule.
 
 ```typescript
+import { vibeShield } from 'vibeshield-core';
+
 // GET /api/users?page=1&limit=10
 export const GET = vibeShield(async (req) => {
   const url = new URL(req.url);
   // Already validated: both are numeric and in range. Parameters that are not in the schema were removed.
   const page = Number(url.searchParams.get('page') ?? '1');
   const limit = Number(url.searchParams.get('limit') ?? '10');
-  // ...
+  return Response.json({ page, limit });
 }, {
   querySchema: {
     page: { type: 'number', min: 1 },
@@ -759,7 +767,7 @@ export const GET = vibeShield(async (req) => {
 // POST /api/users
 export const POST = vibeShield(async (req) => {
   const user = await req.json(); // sanitized, validated, whitelisted
-  // ...
+  return Response.json(user, { status: 201 });
 }, {
   validationSchema: {
     email: { type: 'string', format: 'email', required: true },
@@ -796,7 +804,7 @@ export const PUT = validateRequest({
   params: { id: { type: 'string', format: 'uuid', required: true } },
   query:  { notify: { type: 'boolean' } },
   body:   { title: { type: 'string', required: true, trim: true, max: 120 } }
-})(async (req, ctx) => {
+})(async (req: Request, ctx: { validated: any }) => {
   const { params, query, body } = ctx.validated; // never merged into one object
   // ...
 });
@@ -810,7 +818,7 @@ export const PUT = validateRequest({
 
 ---
 
-### 🏰 Phase 4 — Application-Level Security
+### 🏰 Application-level security
 
 #### 🔑 Authorization & Access Control
 RBAC and IDOR protection, plus a heuristic route scanner:
@@ -837,7 +845,7 @@ export const GET = requireAuth({
   getUser: (req) => getSessionUser(req),          // returns { id, role, permissions? } or null
   resourceIdParam: 'id',                           // read from the route params
   getResourceOwnerId: async (id) => (await db.post.find(id))?.authorId,
-})(async (req, { params }) => Response.json(await loadPost(params)));
+})(async (req: Request, { params }: { params: any }) => Response.json(await loadPost(params)));
 
 // The resource is the user itself (/api/users/:userId)
 app.get('/api/users/:userId', requireOwnership('userId', { resourceIsOwner: true }), handler);
@@ -923,7 +931,7 @@ random passwords of 16 or more characters are not affected. Check passwords agai
 
 ---
 
-### 🤖 Phase 5 — AI Safety
+### 🤖 AI safety
 
 #### 🛡️ Prompt Injection Mitigation (Prompt Shield)
 Heuristic detection of prompt injection, jailbreak and prompt-leak attempts in user input, plus canary tokens for leak detection in model output. Zero dependencies, same behaviour in TypeScript and Python.
@@ -1162,7 +1170,7 @@ Other responses: `400` when a JSON/form body cannot be parsed, and in Express wh
 import { vibeFetch, VibeShieldBudgetError } from 'vibeshield-core';
 
 try {
-  const res = await vibeFetch('https://api.example.com/v1/chat', { method: 'POST', body }, {
+  const res = await vibeFetch('https://api.example.com/v1/chat', { method: 'POST', body: JSON.stringify({ prompt: 'Hi' }) }, {
     budget: { enabled: true, name: 'chat', maxDailyRequests: 1000, dailyDollarLimit: 10.00, estimatedCostPerToken: 0.00001 },
     timeoutMs: 20_000,
   });
@@ -1205,16 +1213,26 @@ headers.get_all("set-cookie")   # repeated response headers are kept
 Named fields of the parsed JSON request body are encrypted before your handler sees them (so that is what you store), and decrypted again in JSON responses.
 
 ```typescript
-crypto: {
-  secretKey: process.env.VIBESHIELD_SECRET!,   // >= 32 characters, e.g. `openssl rand -base64 32`
-  encryptFields: ['creditCard', 'ssn']
-}
+import { vibeShield } from 'vibeshield-core';
+
+export const POST = vibeShield(handler, {
+  crypto: {
+    secretKey: process.env.VIBESHIELD_SECRET!,   // >= 32 characters, e.g. `openssl rand -base64 32`
+    encryptFields: ['creditCard', 'ssn']
+  }
+});
 
 // Handler / database sees: { creditCard: "vs2:s:Us55JqQEW3iF…", ssn: "vs2:s:otEZs778snv8…" }
 // Response returns:        { creditCard: "1234-5678-9012-3456", ssn: "123-45-6789" }
 ```
 
 ```python
+import os
+
+from fastapi import FastAPI
+from vibeshield import VibeShieldASGIMiddleware
+
+app = FastAPI()
 app.add_middleware(
     VibeShieldASGIMiddleware,
     crypto_secret=os.environ["VIBESHIELD_SECRET"],
@@ -1316,7 +1334,9 @@ if await verify_password_async(password, user.password_hash) and needs_rehash(us
 ### ⏱️ Performance Monitoring
 
 ```typescript
-logging: { audit: true, performanceThresholdMs: 200 }
+import { vibeShield } from 'vibeshield-core';
+
+export const POST = vibeShield(handler, { logging: { audit: true, performanceThresholdMs: 200 } });
 
 // Output (one line per event; Python prints the same text):
 // [VIBESHIELD AUDIT] POST /api/heavy-calculation - Status: 200 - Duration: 558.214ms
@@ -1355,6 +1375,11 @@ A custom `keyGenerator` / `key_generator` replaces the default key. TypeScript: 
 The key uses the host the middleware itself sees (`Host`, or the request URL in TypeScript); `X-Forwarded-Host` is never read. If the application trusts a proxy-header fixer (werkzeug `ProxyFix`, uvicorn/Starlette `ProxyHeadersMiddleware`), VibeShield must sit **inside** it, so that it sees the same host as the application:
 
 ```python
+from flask import Flask
+from vibeshield import protect_flask_app
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+app = Flask(__name__)
 protect_flask_app(app, cache_enabled=True)       # first: innermost
 app.wsgi_app = ProxyFix(app.wsgi_app, x_host=1)  # then: outermost, runs before VibeShield
 ```
@@ -1373,6 +1398,8 @@ With the order reversed, responses that contain host-dependent links are shared 
 **Do not enable the cache on routes that set cookies.** A `Set-Cookie` header on the response the handler returns is detected (TypeScript checks the headers as they are when the handler returns, and again before storing). Cookies that a framework adds afterwards, outside the wrapper's view, cannot be seen: in Next.js this is the case for `cookies().set()`. Such a route would cache the body without the cookie, and later callers would get the body but never the cookie.
 
 ```typescript
+import { vibeShield } from 'vibeshield-core';
+
 export const GET = vibeShield(handler, {
   cache: {
     enabled: true,
@@ -1385,6 +1412,10 @@ export const GET = vibeShield(handler, {
 ```
 
 ```python
+from fastapi import FastAPI
+from vibeshield import VibeShieldASGIMiddleware
+
+app = FastAPI()
 app.add_middleware(
     VibeShieldASGIMiddleware,
     cache_enabled=True,
@@ -1399,31 +1430,22 @@ app.add_middleware(
 
 ## 🤖 AI Assistant Integration
 
-VibeShield ships with **native rules files** for every major AI coding assistant. Copy them from [`ai-rules/`](./ai-rules) into your project (the table shows the target path) and your AI tools will automatically generate secure, VibeShield-protected code.
+VibeShield provides **rule templates** for the common AI coding assistants. They live in [`ai-rules/`](./ai-rules) in the repository (they are not part of the npm or PyPI package): copy the file for your tool into your project, at the path shown, and the assistant will generate VibeShield-protected code by default.
 
-| AI Assistant | Rules File (in `ai-rules/`) | Copy to (in your project) |
-|--------------|-----------|----------|
-| 🖱️ **Cursor** | `.cursorrules` / `.cursor/rules/vibeshield.mdc` | Project root |
+| AI Assistant | Rules file (in `ai-rules/`) | Copy to (in your project) |
+|--------------|-----------------------------|---------------------------|
+| 🖱️ **Cursor** | `.cursorrules` or `.cursor/rules/vibeshield.mdc` (Next.js: `typescript/.cursorrules`) | Project root / `.cursor/rules/` |
 | 🟣 **Claude Code** | `CLAUDE.md` | Project root |
-| 🐙 **GitHub Copilot** | `.github/copilot-instructions.md` | `.github/` folder |
+| 🐙 **GitHub Copilot** | `.github/copilot-instructions.md` | `.github/` |
 | 🌊 **Windsurf** | `.windsurfrules` | Project root |
 | ⚡ **Cline** | `.clinerules` | Project root |
-| 🤝 **Aider** | `.aider/rules/vibeshield.md` | `.aider/rules/` |
-| 🧠 **OpenAI Codex** | `AGENTS.md` | Project root |
-| 🚀 **Augment Code** | `AGENTS.md` | Project root |
+| 🤝 **Aider** | `.aider/rules/vibeshield.md` | `.aider/rules/` (load it with `--read`) |
+| 🧠 **OpenAI Codex**, 🚀 **Augment Code** | `AGENTS.md` | Project root |
 | 🎯 **Amazon Q** | `.amazonq/rules/vibeshield.md` | `.amazonq/rules/` |
 | 📐 **Kiro** | `.kiro/steering/vibeshield.md` | `.kiro/steering/` |
 | 🎨 **Trae** | `.trae/rules/vibeshield.md` | `.trae/rules/` |
 
-**All rules files contain:**
-- ✅ Automatic VibeShield middleware usage
-- ✅ Secure parsing patterns (`safeJsonParse`, `enforceSafeUrl`)
-- ✅ Auth/authorization decorators for every route
-- ✅ `safeExec` for starting allow-listed external programs (not a replacement for `eval`/`exec`)
-- ✅ Schema validation for all inputs
-- ✅ SSRF/RCE/Deserialization avoidance patterns
-
-👉 **Ready-to-use rule files live in [`ai-rules/`](./ai-rules)** (`CLAUDE.md`, `AGENTS.md`, `CODEX.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, the `.cursor/`, `.kiro/`, `.trae/`, `.aider/`, `.amazonq/`, `.codex/` folders and `typescript/`). See [`ai-rules/README.md`](./ai-rules/README.md) for where each file goes.
+All of them carry the same rules, generated from one file, for TypeScript and Python: wrap routes (`vibeShield`, the ASGI/WSGI middleware), validate with strict schemas, parse untrusted data with `safeJsonParse`, call other servers with `vibeFetch` (SSRF checks and a daily budget), start programs only through `safeExec`, require authentication and server-side ownership checks, keep secrets in the environment, validate CORS, mask errors and put the prompt shield in front of LLM routes. A test fails when a rule names a function that does not exist. See [`ai-rules/README.md`](./ai-rules/README.md) for details and for how the files are generated.
 
 ---
 
@@ -1440,6 +1462,8 @@ cd packages/typescript && npm test
 # Python
 cd packages/python && pytest
 ```
+
+`npm run test:coverage` and `pytest --cov` report which lines the suites execute (in `packages/typescript` and `packages/python`). Every example under `packages/*/examples` runs in CI (`npm run examples`, `python scripts/run_examples.py`) and checks the claims it prints. `make test`, `make lint` and `make examples` at the repository root run both languages.
 
 ---
 
@@ -1478,12 +1502,23 @@ vibeshield/
 └── .github/                          # CI, issue and PR templates
 ```
 
+Names follow the language: modules are kebab-case files in TypeScript and snake_case in Python, options are camelCase in TypeScript and snake_case in Python (`allowedOrigins` / `allowed_origins`, `maxDailyRequests` / `max_daily_requests`).
+
 The dependency rule (`adapters` -> `core`, never the reverse) is enforced mechanically in both
 languages; see [docs/architecture.md](docs/architecture.md).
 
 ---
 
 ## 📚 API Reference
+
+### Every export
+
+The complete list of public names, with signatures and a one-line description each, is generated from the code:
+
+- [`docs/api-typescript.md`](docs/api-typescript.md): everything `import { ... } from 'vibeshield-core'` gives you.
+- [`docs/api-python.md`](docs/api-python.md): everything `from vibeshield import ...` gives you.
+
+Both lists are grouped like the source (`core/<domain>`, `adapters`) and use the same names in camelCase / snake_case. A test in each suite fails when an export is added without a description or the files are stale (`npx vite-node scripts/generate-api-docs.ts` in `packages/typescript`, `python scripts/generate_api_docs.py` in `packages/python`).
 
 ### Core Options
 
@@ -1532,28 +1567,28 @@ Python middlewares (`VibeShieldASGIMiddleware`, `VibeShieldWSGIMiddleware`, `pro
 
 ## 🗺️ Roadmap
 
-### ✅ Completed (Phases 1–5)
+### ✅ Done
 - [x] Dual-stack runtime core (TS + Python)
 - [x] Zero-dependency TypeScript core (Python core: `cryptography` only)
-- [x] 15 security modules, tested on both stacks
-- [x] AI assistant rules for 11+ platforms
-- [x] AES-256-GCM encryption
-- [x] VibeBudgeter financial circuit-breaker
-- [x] Prompt injection mitigation
+- [x] Every module tested on both stacks, shared vectors for the behaviour that must match
+- [x] Rule templates for AI coding assistants
+- [x] AES-256-GCM field encryption
+- [x] Daily request / cost budget (`vibeFetch`)
+- [x] Heuristic prompt-injection shield
 
-### 🚧 In Progress (Phase 5)
+### 🚧 Planned next
 - [ ] Dynamic token budget tuning
 - [ ] Adaptive rate-limiting (Token Bucket)
 - [ ] GraphQL support
 - [ ] Performance benchmarks with reproducible methodology
 
-### 🔮 Future (Phase 6)
+### 🔮 Later
 - [ ] OpenTelemetry integration
 - [ ] Prometheus metrics export
 - [ ] Redis adapter (distributed cache)
 - [ ] Admin dashboard
 - [ ] Go & Rust support
-- [ ] Express, NestJS, Django native adapters
+- [ ] NestJS and Django native adapters
 
 ---
 

@@ -8,7 +8,6 @@ Run with: python examples/authorization_usage.py
 
 import os
 import sys
-import asyncio
 
 # Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))

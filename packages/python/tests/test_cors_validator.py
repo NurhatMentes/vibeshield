@@ -6,7 +6,6 @@ Comprehensive tests for CORS configuration validation and enforcement.
 
 import json
 import re
-import time
 from pathlib import Path
 
 import pytest

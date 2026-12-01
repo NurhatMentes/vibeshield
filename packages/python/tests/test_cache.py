@@ -1,5 +1,4 @@
 import time
-import pytest
 from vibeshield.core.cache.cache import VibeShieldCache
 
 def test_cache_set_and_get():

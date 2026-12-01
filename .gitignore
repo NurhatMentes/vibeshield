@@ -24,5 +24,9 @@ coverage/
 __pycache__/
 *.pyc
 .pytest_cache/
+.import_linter_cache/
+.coverage
+htmlcov/
+build/
 .venv/
 *.egg-info/

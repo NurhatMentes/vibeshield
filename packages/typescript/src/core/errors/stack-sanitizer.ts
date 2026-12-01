@@ -19,7 +19,7 @@
  * Zero external dependencies.
  */
 
-import { parseIpv6 } from '../network/ip-literal.js';
+import { parseIpv6 } from '../network/ip-classifier.js';
 
 /** Redaction markers */
 export const MARKERS = {
