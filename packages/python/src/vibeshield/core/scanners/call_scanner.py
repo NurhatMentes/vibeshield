@@ -835,7 +835,8 @@ class _CallScanner:
     def _value_reference(self, path: List[str], i: int, end: int) -> None:
         """``xs.map(eval)``, ``map(os.system, cmds)``, ``Thread(target=os.system)``: the function itself is handed over."""
         references = self.rules.references
-        if not references:
+        # Şablon metninde `(test, exec, publish)` gibi düzyazı listeleri olağandır; değer aktarımı orada aranmaz.
+        if not references or self.ctx.template_text:
             return
         rule = references.get(".".join(path))
         if rule is None:
@@ -875,6 +876,9 @@ class _CallScanner:
     def _call(self, path: List[str], at: int, open_at: int, indirect: bool) -> None:
         candidates = self.rules.calls.get(".".join(path))
         if candidates is None:
+            return
+        # Şablon metninde bağımsız değişkensiz bir çağrı (`eval()`) düzyazıdaki bir addır ve hiçbir şey çalıştırmaz.
+        if self.ctx.template_text and self.ctx.tokens.close[open_at] == open_at + 1:
             return
         best = None
         for candidate in candidates:

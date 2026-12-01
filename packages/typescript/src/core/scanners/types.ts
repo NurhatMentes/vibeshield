@@ -26,7 +26,10 @@ export interface DetectionResult {
   safe: boolean;
   /** Always `true`: the detectors are pattern heuristics over source text, not a program analysis. */
   heuristic: true;
-  /** `false` when the input exceeded `maxLength` (nothing was scanned) or the finding list was cut at the cap. */
+  /**
+   * `false` when the input exceeded `maxLength` (nothing was scanned), the finding list was cut at the cap, or part
+   * of the input could not be classified reliably (a `scan-incomplete` or `scan-template-text` finding).
+   */
   complete: boolean;
   findings: Finding[];
 }

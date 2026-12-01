@@ -25,12 +25,16 @@ Known limits (kept on purpose; this is not a parser):
 - Only ``\\n``, ``\\r\\n`` and ``\\r`` count as line breaks for line numbers (U+2028 / U+2029 end a ``//``
   comment but do not start a new line number).
 - A construct that is closed by an unrelated later delimiter (a stray backtick in code that is not
-  JSX, closed by the next template literal) cannot be noticed; the text in between is blank.
+  JSX, closed by the next template literal) cannot be noticed; the text in between is blank. For a
+  template literal whose text spans lines, ``template_text_view`` builds a second view in which that text
+  is lexed as code, so the detectors can report what it would hide (``scan-template-text``); two stray
+  backticks on the same line still hide the code between them.
 
 TypeScript tarafı (``source-lexer.ts``) bu dosyanın satır satır karşılığıdır; birini değiştiren diğerini de değiştirmeli.
 """
 import re
-from typing import Callable, Dict, List, NamedTuple, Tuple
+from bisect import bisect_left
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 #: How often lexing restarts after a construct that ran to the end of the input.
 MAX_RECOVERIES = 4
@@ -78,6 +82,17 @@ _RAW_PREFIX = frozenset("rR")
 _NO_EXPRESSION_AFTER = frozenset("]\"'`")
 
 
+class TemplateText(NamedTuple):
+    """Text of a template literal that spans lines: the runs of text outside ``${...}`` and escapes."""
+
+    #: Offset of the opening backtick.
+    open: int
+    #: Offset of the closing backtick.
+    close: int
+    #: Flat ``[start, end)`` pairs of the text runs, in source order.
+    segments: List[int]
+
+
 class LexedSource(NamedTuple):
     source: str
     language: str
@@ -87,10 +102,12 @@ class LexedSource(NamedTuple):
     strings: Dict[int, Tuple[int, int, int]]
     #: Offsets at which a multi-line construct opened that was still open at the end of the input.
     unterminated: List[int]
+    #: Closed JavaScript template literals whose text contains a line break, in the order they closed.
+    templates: List[TemplateText]
 
 
 class _Frame:
-    __slots__ = ("kind", "depth", "open", "plain", "quote", "triple", "raw", "name")
+    __slots__ = ("kind", "depth", "open", "plain", "quote", "triple", "raw", "name", "segments", "multiline")
 
     def __init__(self, kind: int, open_at: int) -> None:
         self.kind = kind
@@ -101,6 +118,26 @@ class _Frame:
         self.triple = False
         self.raw = False
         self.name = ""
+        #: Template literal: ``[start, end)`` pairs of its text runs, and whether the text holds a line break.
+        self.segments: List[int] = []
+        self.multiline = False
+
+
+_HAS_LINE_BREAK = re.compile(r"[\r\n]")
+
+
+def _add_template_text(top: _Frame, text: str, start: int, end: int) -> None:
+    """Adds the text run ``[start, end)`` to a template frame, joined to the previous run when they touch."""
+    if end <= start:
+        return
+    segments = top.segments
+    if segments and segments[-1] == start:
+        segments[-1] = end
+    else:
+        segments.append(start)
+        segments.append(end)
+    if not top.multiline and _HAS_LINE_BREAK.search(text) is not None:
+        top.multiline = True
 
 
 def _blank(text: str) -> str:
@@ -218,7 +255,9 @@ def _earliest(a: int, b: int) -> int:
     return min(a, b)
 
 
-def _lex_javascript_from(source: str, start: int, out: List[str], strings: Dict[int, Tuple[int, int, int]]) -> int:
+def _lex_javascript_from(
+    source: str, start: int, out: List[str], strings: Dict[int, Tuple[int, int, int]], templates: List[TemplateText]
+) -> int:
     """One JavaScript pass over ``source[start:]``. Returns the offset of the construct that was still
     open at the end of the input, or -1."""
     n = len(source)
@@ -275,16 +314,24 @@ def _lex_javascript_from(source: str, start: int, out: List[str], strings: Dict[
                 out.append(_blank(source[i:]))
                 i = n
                 continue
-            out.append(_blank(source[i:j]))
+            run = source[i:j]
+            out.append(_blank(run))
+            _add_template_text(top, run, i, j)
             ch = source[j]
             if ch == "\\":
                 e = min(n, j + 2)
-                out.append(_blank(source[j:e]))
+                escaped = source[j:e]
+                out.append(_blank(escaped))
+                # Ters bölüyle sürdürülen satır da şablonu çok satırlı yapar.
+                if not top.multiline and _HAS_LINE_BREAK.search(escaped) is not None:
+                    top.multiline = True
                 i = e
             elif ch == "`":
                 out.append("`")
                 if top.plain:
                     strings[top.open] = (top.open + 1, j, j + 1)
+                if top.multiline:
+                    templates.append(TemplateText(top.open, j, top.segments))
                 frames.pop()
                 last_sig = j
                 i = j + 1
@@ -296,6 +343,7 @@ def _lex_javascript_from(source: str, start: int, out: List[str], strings: Dict[
                 i = j + 2
             else:
                 out.append(" ")
+                _add_template_text(top, "$", j, j + 1)
                 i = j + 1
             continue
 
@@ -454,7 +502,9 @@ def _lex_javascript_from(source: str, start: int, out: List[str], strings: Dict[
     return _earliest(_open_text_frame(frames), pending_open)
 
 
-def _lex_python_from(source: str, start: int, out: List[str], strings: Dict[int, Tuple[int, int, int]]) -> int:
+def _lex_python_from(
+    source: str, start: int, out: List[str], strings: Dict[int, Tuple[int, int, int]], templates: List[TemplateText]
+) -> int:
     """One Python pass over ``source[start:]``; see ``_lex_javascript_from``."""
     n = len(source)
     frames: List[_Frame] = []
@@ -630,17 +680,18 @@ def _lex_python_from(source: str, start: int, out: List[str], strings: Dict[int,
 
 def lex_source(source: str, language: str) -> LexedSource:
     """Classifies comments and string literals of ``source``. Linear time."""
-    lex_pass: Callable[[str, int, List[str], Dict[int, Tuple[int, int, int]]], int] = (
+    lex_pass: Callable[[str, int, List[str], Dict[int, Tuple[int, int, int]], List[TemplateText]], int] = (
         _lex_python_from if language == "python" else _lex_javascript_from
     )
     n = len(source)
     strings: Dict[int, Tuple[int, int, int]] = {}
     pieces: List[str] = []
     unterminated: List[int] = []
+    templates: List[TemplateText] = []
     start = 0
     while True:
         out: List[str] = []
-        opener = lex_pass(source, start, out, strings)
+        opener = lex_pass(source, start, out, strings, templates)
         text = "".join(out)
         if opener < 0:
             pieces.append(text)
@@ -651,11 +702,64 @@ def lex_source(source: str, language: str) -> LexedSource:
         pieces.append(text[:resume - start])
         for key in [key for key in strings if key >= resume]:
             del strings[key]
+        # Yeniden kod olarak taranacak bölgeye uzanan şablon metinleri bırakılır.
+        templates[:] = [item for item in templates if item.close < resume]
         if len(unterminated) > MAX_RECOVERIES or resume >= n:
             pieces.append(_blank(source[resume:]))
             break
         start = resume
-    return LexedSource(source, language, "".join(pieces), strings, unterminated)
+    return LexedSource(source, language, "".join(pieces), strings, unterminated, templates)
+
+
+class TemplateTextView(NamedTuple):
+    #: The code view of the source in which the text of every multi-line template literal is lexed as code.
+    lexed: LexedSource
+    #: 1 at every offset that belongs to such template text.
+    in_text: bytearray
+
+
+def template_text_view(lexed: LexedSource) -> Optional["TemplateTextView"]:
+    """Second view of ``lexed`` for the template-text pass: the text of every JavaScript template literal that
+    spans lines is lexed on its own, as code, and put in place of its blank text in the code view. The
+    backticks of such a template become ``;``, so text never joins the code around it into one call; the
+    code inside ``${...}`` stays as it is. Returns None when there is no such template. Linear time:
+    every text run is lexed once, and an interpolation counts as one character of the text it interrupts."""
+    if not lexed.templates:
+        return None
+    source = lexed.source
+    chars = list(lexed.code)
+    strings = dict(lexed.strings)
+    in_text = bytearray(len(source))
+    breaks = [match.start() for match in _LINE_BREAK.finditer(source)]
+
+    for template in lexed.templates:
+        segments = template.segments
+        parts: List[str] = []
+        # Parçadaki her karakterin kaynaktaki yeri; aradaki `${...}` ya da kaçış için -1.
+        offsets: List[int] = []
+        for s in range(0, len(segments), 2):
+            if s > 0:
+                index = bisect_left(breaks, segments[s - 1])
+                parts.append("\n" if index < len(breaks) and breaks[index] < segments[s] else " ")
+                offsets.append(-1)
+            parts.append(source[segments[s]:segments[s + 1]])
+            offsets.extend(range(segments[s], segments[s + 1]))
+            in_text[segments[s]:segments[s + 1]] = b"\x01" * (segments[s + 1] - segments[s])
+        piece = lex_source("".join(parts), "javascript")
+        piece_code = piece.code
+        for k, offset in enumerate(offsets):
+            if offset >= 0:
+                chars[offset] = piece_code[k]
+        for key, (start, end, after) in piece.strings.items():
+            open_at = offsets[key]
+            close_at = offsets[end]
+            if open_at < 0 or close_at < 0:
+                continue
+            strings[open_at] = (open_at + (start - key), close_at, close_at + (after - end))
+        strings.pop(template.open, None)
+        chars[template.open] = ";"
+        chars[template.close] = ";"
+    return TemplateTextView(LexedSource(source, lexed.language, "".join(chars), strings, [], []), in_text)
 
 
 TOKEN_IDENTIFIER = 0
@@ -704,7 +808,7 @@ class TokenStream(NamedTuple):
 
 def tokenize(lexed: LexedSource) -> TokenStream:
     """Splits the code view into tokens. Linear time."""
-    source, language, code, strings, _unterminated = lexed
+    source, language, code, strings, _unterminated, _templates = lexed
     python = language == "python"
     kind: List[int] = []
     text: List[str] = []
