@@ -25,7 +25,7 @@ import re
 import traceback
 from typing import Any, List
 
-from ..network.ip_literal import parse_ipv6
+from ..network.ip_classifier import parse_ipv6
 
 # Redaction markers
 MARKERS = {

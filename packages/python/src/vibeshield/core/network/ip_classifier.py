@@ -1,5 +1,6 @@
 """
-IP address parsing and classification for the SSRF protector.
+IP address parsing and classification: the one place that decides "is this text an IP, and which range is it".
+Used by the SSRF protector, the CORS origin parser and the stack-trace sanitizer.
 
 Every range is listed here explicitly. Nothing is delegated to the ``ipaddress`` module, whose
 ``is_private`` / ``is_reserved`` answers changed between interpreter patch releases, so the verdict for
@@ -128,6 +129,27 @@ def format_ipv4(value: int) -> str:
     return ".".join(str(octet) for octet in _ipv4_octets(value))
 
 
+def parse_canonical_ipv4(text: Any) -> Optional[List[int]]:
+    """
+    Parses a canonical dotted quad: four decimal octets, no leading zeros, no other spelling.
+    CORS origins and the IPv6 tail use this strict form; ``parse_ipv4`` is the WHATWG-style decoder for URLs.
+    """
+    if not isinstance(text, str) or len(text) < 7 or len(text) > 15:
+        return None
+    parts = text.split(".")
+    if len(parts) != 4:
+        return None
+    octets: List[int] = []
+    for part in parts:
+        if not STRICT_DECIMAL_OCTET.fullmatch(part):
+            return None
+        value = int(part)
+        if value > 255:
+            return None
+        octets.append(value)
+    return octets
+
+
 def _parse_ipv6_side(side: str, allow_ipv4_tail: bool) -> Optional[List[int]]:
     if side == "":
         return []
@@ -135,13 +157,10 @@ def _parse_ipv6_side(side: str, allow_ipv4_tail: bool) -> Optional[List[int]]:
     groups: List[int] = []
     for index, piece in enumerate(pieces):
         if allow_ipv4_tail and index == len(pieces) - 1 and "." in piece:
-            octets = piece.split(".")
-            if len(octets) != 4 or not all(STRICT_DECIMAL_OCTET.fullmatch(octet) for octet in octets):
+            octets = parse_canonical_ipv4(piece)
+            if octets is None:
                 return None
-            values = [int(octet) for octet in octets]
-            if any(octet > 255 for octet in values):
-                return None
-            groups.extend([values[0] * 256 + values[1], values[2] * 256 + values[3]])
+            groups.extend([octets[0] * 256 + octets[1], octets[2] * 256 + octets[3]])
         else:
             if not HEX_GROUP.fullmatch(piece):
                 return None
