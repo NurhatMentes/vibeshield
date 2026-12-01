@@ -248,6 +248,30 @@ interface FieldCrypto {
   maxResponseBytes: number;
 }
 
+/** Yanlış yazılmış bir anahtar bir korumayı sessizce kapatmasın: bilinmeyen seçenek kurulumda hata verir. */
+const OPTION_NAMES: Readonly<Record<string, ReadonlySet<string>>> = {
+  vibeShield: new Set(['security', 'crypto', 'cache', 'errors', 'validationSchema', 'querySchema', 'logging']),
+  security: new Set(['sanitizeBody', 'sanitizeQuery', 'sanitizeParams', 'xss', 'sql', 'skipFields', 'maxDepth']),
+  errors: new Set(['maskErrors', 'logErrors']),
+  logging: new Set(['audit', 'performanceThresholdMs']),
+};
+
+function assertKnownOptions(options: unknown): void {
+  if (options === undefined || options === null) return;
+  const check = (value: unknown, scope: string): void => {
+    if (value === undefined) return;
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new TypeError(`[VibeShield] ${scope === 'vibeShield' ? 'options' : scope} must be an object`);
+    }
+    for (const name of Object.keys(value)) {
+      if (!OPTION_NAMES[scope].has(name)) throw new TypeError(`[VibeShield] unknown ${scope} option: ${name}`);
+    }
+  };
+  check(options, 'vibeShield');
+  const record = options as Record<string, unknown>;
+  for (const scope of ['security', 'errors', 'logging']) check(record[scope], scope);
+}
+
 const CRYPTO_OPTION_NAMES: ReadonlySet<string> = new Set([
   'secretKey',
   'encryptFields',
@@ -433,6 +457,7 @@ export function vibeShield(
   handler: (req: Request, context?: any) => Promise<Response> | Response,
   options?: VibeShieldOptions
 ): (req: Request, context?: any) => Promise<Response> {
+  assertKnownOptions(options);
   const schemas: SourceSchemas = { body: options?.validationSchema, query: options?.querySchema };
   assertValidSourceSchemas(schemas);
   const fieldCrypto = resolveFieldCrypto(options?.crypto);

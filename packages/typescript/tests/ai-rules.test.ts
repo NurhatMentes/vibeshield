@@ -31,8 +31,7 @@ describe('ai-rules', () => {
   it('the option reference names every option of vibeShield()', () => {
     const keys = optionKeys(['VibeShieldOptions', 'SecurityOptions', 'ErrorOptions', 'CacheOptions', 'CryptoOptions', 'LoggingOptions']);
     expect(keys.length).toBeGreaterThan(20);
-    // `budget` is declared on the type but is a `vibeFetch` option; the sheet says so instead of listing it.
-    const missing = keys.filter((key) => key !== 'budget' && !sheet.includes(key));
+    const missing = keys.filter((key) => !sheet.includes(key));
     expect(missing).toEqual([]);
   });
 });
