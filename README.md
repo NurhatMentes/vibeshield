@@ -395,6 +395,8 @@ Options (`security` in TypeScript, the second argument of `sanitize()` in Python
 | `skipFields` (`skip_fields`) | string[] | password fields | Field names whose values are left untouched |
 | `maxDepth` (`max_depth`) | number | `64` | Deeper (or circular) input is rejected |
 
+`sanitizeUrl(url)` / `sanitize_url(url)` cleans the query pairs and the fragment of a URL and leaves the path alone; anything that is not http(s) or a relative path (`javascript:`, `//evil.com`, a backslash) becomes `about:blank`. Both languages return the same result (`test-vectors/sanitize-url.json`); the host, port and path of an absolute URL are normalised as a browser would.
+
 Stripping tags protects text placed in an HTML body. When you write user data into an HTML **attribute**, encode it on output with `escapeHtml()` / `escape_html()`.
 
 #### 💉 SQL Injection

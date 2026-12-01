@@ -2,6 +2,7 @@ from .adapters.middleware import VibeShieldASGIMiddleware, VibeShieldWSGIMiddlew
 from .core.sanitization.sanitizer import (
     sanitize,
     sanitize_string,
+    sanitize_url,
     escape_html,
     strip_html_tags,
     VibeShieldSanitizationError,
@@ -85,6 +86,7 @@ __all__ = [
     "global_cache",
     "sanitize",
     "sanitize_string",
+    "sanitize_url",
     "escape_html",
     "strip_html_tags",
     "VibeShieldSanitizationError",

@@ -13,8 +13,7 @@
       "description": "Sanitizes a single string with the same rules as `sanitize`."
     },
     "sanitizeUrl": {
-      "description": "Sanitizes the query parameters and fragment of a URL; the path is left as it is.",
-      "python": null
+      "description": "Sanitizes the query parameters and fragment of an http(s) or relative URL; anything else, or a form that could point to another host, becomes `about:blank`."
     },
     "escapeHtml": {
       "description": "HTML-encodes `& < > \" '` for output into an HTML body or a quoted attribute."
@@ -468,6 +467,21 @@
     },
     "VibeShieldJwtSecurityError": {
       "description": "Thrown by `enforceJwtSecurity` for an insecure JWT secret in production (or with `throwOnInsecure`); the message never contains the secret."
+    },
+    "PasswordMiddlewareOptions": {
+      "description": "Options of `validatePasswordMiddleware`: the password field, the context fields and the password policy options."
+    },
+    "JwtSecurityCheckResult": {
+      "description": "Result of `enforceJwtSecurity`: allowed flag, tracking ID and the validation result."
+    },
+    "JwtSecurityOptions": {
+      "description": "Options of `enforceJwtSecurity`, such as `throwOnInsecure`."
+    },
+    "JwtValidationResult": {
+      "description": "Result of `validateJwtSecret`: valid flag, errors, warnings and the estimated strength in bits."
+    },
+    "PasswordStrength": {
+      "description": "Strength label of a password check: very_weak, weak, medium, strong or very_strong."
     }
   },
   "pythonOnly": {
