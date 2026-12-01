@@ -46,7 +46,7 @@ Both checks run in CI and as part of the unit suites (`tests/architecture.test.t
 | `core/exec` | Command allow-list with per-command argument policies, `safeExec` (bounded execution of an allow-listed program), safe JSON/deserialization helpers. |
 | `core/errors` | Error masking, stack-trace sanitizing, audit and performance logging, tracking IDs, production/development detection. |
 | `core/cache` | In-memory response cache with TTL (`cache`), and its framework-independent decisions: key, credential rule, `Vary`, what may be stored (`cache-policy` / `cache_policy`). |
-| `core/scanners` | Heuristic static code scanners (RCE patterns). They are best-effort, not proofs. |
+| `core/scanners` | Heuristic static code scanners (RCE, unsafe deserialization, missing auth) on one shared lexer, tokenizer and rule table (`test-vectors/static-detector-rules.json`). They are best-effort, not proofs. |
 | `adapters/next` (TS) | `vibeShield()` wrapper for Next.js App Router handlers. |
 | `adapters/http` (TS) | Dual-mode Express/Next middlewares: authorization, request validator, password validator, prompt shield. |
 | `adapters` (Python) | ASGI/WSGI middleware (`middleware.py`), the framework-independent request pipeline (`request_pipeline.py`), and the FastAPI/Flask decorators. |
