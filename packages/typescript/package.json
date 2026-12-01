@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.check.json",
     "check:readme": "vite-node scripts/check-readme-examples.ts",
     "docs:api": "vite-node scripts/generate-api-docs.ts",
+    "examples": "vite-node scripts/run-examples.ts",
     "lint:arch": "depcruise src --config .dependency-cruiser.cjs",
     "test": "vitest run",
     "prepack": "npm run build",

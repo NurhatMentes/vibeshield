@@ -19,8 +19,7 @@ import sys
 # Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from vibeshield.core.network.cors_validator import validate_cors_config
-from vibeshield.core.network.cors_security import VibeShieldCorsError, enforce_cors_policy, resolve_cors_headers
+from vibeshield import VibeShieldCorsError, enforce_cors_policy, resolve_cors_headers, validate_cors_config
 
 # VibeShield does not configure logging; the application decides where its findings go.
 logging.basicConfig(stream=sys.stdout, level=logging.WARNING, format="%(levelname)s %(message)s")

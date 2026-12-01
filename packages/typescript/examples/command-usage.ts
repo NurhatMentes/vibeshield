@@ -87,6 +87,7 @@ console.log();
 
 // 3. One token, character check only
 console.log('--- 3. sanitizeShellInput() for a single positional token ---');
+console.log('(characters only: "--help" and "-v" pass because they contain no shell character; which options a program accepts is decided by its policy in validateSafeCommand)');
 for (const input of ['safe-arg123', 'user@domain.com', '--help', '-v', 'google.com; rm -rf /', '$(whoami)', 'arg\0inject']) {
   try {
     console.log(`✅ Accepted: ${show(input)} -> ${show(sanitizeShellInput(input))}`);
