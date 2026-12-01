@@ -371,7 +371,10 @@ def test_a_stolen_ciphertext_submitted_as_the_attackers_own_field_comes_back_as_
     assert result.json() == {"ssn": victim, "card": victim}
 
 
-@pytest.mark.parametrize("content_type", ["multipart/form-data; boundary=x", "multipart/mixed", "MULTIPART/form-data"])
+@pytest.mark.parametrize("content_type", [
+    "multipart/form-data; boundary=x", "multipart/mixed", "MULTIPART/form-data", "application/x-www-form-urlencoded",
+    "application/x-www-form-urlencoded; charset=utf-8", "text/plain", "application/octet-stream",
+])
 def test_a_json_body_labelled_multipart_is_sanitised_and_encrypted(kind, content_type):
     """F1: the handler reads it with `request.json()` / `get_json(force=True)`."""
     served = Served(kind, echo, **CRYPTO)
@@ -414,6 +417,10 @@ def test_urlencoded_form_fields_named_like_an_encrypted_field_are_encrypted(kind
     result = Served(kind, json_response(payload), **CRYPTO).request()
     assert result.json() == {"rows": [{"ssn": "123-45-6789"}, {"ssn": victim}], "card": "vs2:hello"}
     assert "VICTIM-SSN" not in result.text
+    # `{` ile başlayan ama JSON olmayan form gövdesi form olarak işlenir.
+    braces = Served(kind, echo, **CRYPTO)
+    braces.request("POST", b"{a}=1&ssn=5", content_type="application/x-www-form-urlencoded")
+    assert dict(parse_qsl(braces.seen[0].decode()))["{a}"] == "1" and dict(parse_qsl(braces.seen[0].decode()))["ssn"].startswith("vs2:s:")
     # Şifreli alan taşımayan form aynen (bayt bayt) geçer.
     untouched = Served(kind, echo, **CRYPTO)
     untouched.request("POST", b"name=Ada&b=1", content_type="application/x-www-form-urlencoded")
