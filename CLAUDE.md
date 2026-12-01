@@ -9,8 +9,9 @@ VibeShield is a runtime security library with two mirrored implementations. This
 packages/typescript/   npm package `vibeshield-core` (src/core, src/adapters, src/types, tests, examples, scripts)
 packages/python/       PyPI package `vibeshield-core`, import name `vibeshield` (src/vibeshield/{core,adapters}, tests, examples, scripts)
 test-vectors/          JSON files both implementations must satisfy
-ai-rules/              rule templates for users of the library (not instructions for this repo)
-docs/                  architecture notes
+ai-rules/              rule templates for users of the library (generated from ai-rules/master, not instructions for this repo)
+docs/                  architecture notes, generated API reference (api-typescript.md, api-python.md)
+changelog.d/           changelog fragments of open branches (see changelog.d/README.md)
 ```
 
 Both packages use the same domain tree: `core/{sanitization,validation,auth,network,crypto,ai,exec,errors,cache,scanners}`
@@ -29,6 +30,18 @@ If a rule is violated, move the helper to the right layer. Do not weaken the rul
 ## Commands
 
 ```bash
+make setup      # npm ci + pip install -e ".[dev]"
+make test       # both suites
+make lint       # dependency rule in both languages, ruff, generated-file freshness
+make typecheck  # tsc for src, tests, examples, scripts
+make examples   # every example and showcase must exit 0
+make docs       # regenerate docs/api-*.md and ai-rules/
+make coverage   # both suites with coverage (do not put percentages in documentation)
+```
+
+Or per package:
+
+```bash
 # TypeScript (Node >= 20)
 cd packages/typescript
 npm ci
@@ -36,20 +49,43 @@ npm run typecheck     # src, plus tests/examples/scripts via tsconfig.check.json
 npm run lint:arch
 npm run build         # emits dist/ (git-ignored)
 npm test
+npm run examples      # every example and the showcase
+npm run check:readme  # every TypeScript block of the README files compiles against the public entry
 
 # Python (>= 3.10)
 cd packages/python
 pip install -e ".[dev]"
 lint-imports
-pytest
+ruff check .
+pytest                # includes the examples, the README samples and the generated-file checks
+python scripts/check_readme_examples.py
 ```
 
 ## Parity
 
 TypeScript and Python must behave identically. Behaviour that has to match is pinned by shared files in
-`test-vectors/` (`sanitizer.json`, `schema-validator.json`); both suites load them. `schema-validator.json` is
-generated from the TypeScript implementation: `cd packages/typescript && npx vite-node scripts/generate-schema-vectors.ts`,
-then run both suites. A change in one language needs the matching change in the other, in the same pull request.
+`test-vectors/`; both suites load them. A change in one language needs the matching change in the other, in the same
+pull request. Most vector files are generated from the TypeScript implementation (run from `packages/typescript`
+with `npx vite-node scripts/<script>`, then run both suites); the others are written by hand and are the specification.
+
+| Vector file | How it is produced |
+|-------------|--------------------|
+| `schema-validator.json` | generated: `scripts/generate-schema-vectors.ts` |
+| `ssrf.json` | generated: `scripts/generate-ssrf-vectors.ts` |
+| `cache-key.json` | generated: `scripts/generate-cache-vectors.ts` |
+| `cors.json`, `stack-sanitizer.json` | generated: `scripts/generate-cors-error-vectors.ts` |
+| `crypto.json` | generated: `scripts/generate-crypto-vectors.ts`; its `interop.python` section is rewritten by `PYTHONPATH=src python scripts/generate_crypto_vectors.py` in `packages/python` |
+| `prompt-shield.json`, `prompt-shield-rules.json` | generated: `scripts/generate-prompt-shield-vectors.ts` (after editing the rule table in `core/ai/prompt-rules.ts`, run `python scripts/sync_prompt_rules.py` in `packages/python` first) |
+| `prompt-shield-unicode.json` | generated: `python scripts/generate_prompt_unicode_tables.py` in `packages/python` |
+| `prompt-shield-heldout.json` | hand-written by an independent author; never used to tune rules, the suites only assert that the figures do not get worse |
+| `sanitizer.json`, `safe-json.json`, `command-policy.json` | hand-written specifications |
+
+Other generated files, each checked by a test that fails when the file is stale:
+
+- `docs/api-typescript.md` and `docs/api-python.md` (the export lists): `npm run docs:api` in `packages/typescript`,
+  `PYTHONPATH=src python scripts/generate_api_docs.py` in `packages/python`. Descriptions live in `docs/api-descriptions.json`:
+  add one when you export something new.
+- `ai-rules/*` (templates for users of the library): edit `ai-rules/master/rules.md`, then `python ai-rules/generate.py`.
 
 ## Rules
 
@@ -59,6 +95,6 @@ then run both suites. A change in one language needs the matching change in the 
   the Python core depends only on `cryptography` (FastAPI/Flask stay optional extras used by adapters).
 - Language: identifiers and new documentation in English; code comments may be Turkish, match the file you edit.
 - Do not put test counts in documentation.
-- Every user-visible change gets a `CHANGELOG.md` entry under `[Unreleased]`.
+- Every user-visible change gets a `CHANGELOG.md` entry under `[Unreleased]` (a branch that runs in parallel with others may add a fragment in `changelog.d/` instead).
 - Keep moves and refactors separate from behaviour changes; use `git mv` so history follows.
 - Commits use conventional messages (`fix(python): ...`, `feat(ts): ...`, `docs: ...`); work on a branch, open a pull request, wait for CI.

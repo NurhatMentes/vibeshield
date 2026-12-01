@@ -1263,6 +1263,8 @@ cd packages/typescript && npm test
 cd packages/python && pytest
 ```
 
+`npm run test:coverage` and `pytest --cov` report which lines the suites execute (in `packages/typescript` and `packages/python`). Every example under `packages/*/examples` runs in CI (`npm run examples`, `python scripts/run_examples.py`) and checks the claims it prints. `make test`, `make lint` and `make examples` at the repository root run both languages.
+
 ---
 
 ## 🏗️ Architecture
