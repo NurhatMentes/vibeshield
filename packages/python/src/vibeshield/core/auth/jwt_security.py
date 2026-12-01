@@ -1,88 +1,93 @@
 """
-VibeShield JWT Security Middleware (Python)
+VibeShield JWT Security Guard (Python)
 
-Intercepts JWT secret usage and enforces validation before any token
-operation can proceed. In production, blocks insecure secrets entirely.
-In development, logs detailed warnings with tracking IDs.
+Validates a JWT secret before any token operation and enforces the result.
+
+- Production (the default when no environment variable says otherwise, see
+  ``is_production_environment``): an insecure secret RAISES ``VibeShieldJwtSecurityError``,
+  so the application cannot start with it. Pass ``throw_on_insecure=False`` to get
+  ``{"allowed": False, ...}`` back instead.
+- Development / test: an insecure secret is logged once and ``{"allowed": False, ...}``
+  is returned. Pass ``throw_on_insecure=True`` to raise here too.
+
+The secret, or any part of it, is never logged and never part of an error.
 
 Zero external dependencies.
 """
 
-import os
-import random
-import string
 import logging
+from typing import Any, List, Optional
 
+from ..errors.environment import is_production_environment
+from ..errors.tracking_id import generate_tracking_id
 from .jwt_validator import validate_jwt_secret
 
 logger = logging.getLogger("VibeShield")
 
+_SECRET_HINT = "Set a strong secret via environment variable, e.g. export JWT_SECRET=$(openssl rand -base64 48)"
 
-def _generate_jwt_tracking_id() -> str:
-    """Generates a tracking ID of format VS-JWT-XXXX."""
-    chars = string.ascii_uppercase + string.digits
-    return "VS-JWT-" + "".join(random.choices(chars, k=4))
+_notices = {"failure": False, "warning": False}
 
 
-def _is_production() -> bool:
-    """Environment detection: true when ENV/FLASK_ENV/PYTHON_ENV is 'production'."""
-    for key in ("PYTHON_ENV", "FLASK_ENV", "ENV"):
-        if os.environ.get(key, "").lower() == "production":
-            return True
-    return False
+class VibeShieldJwtSecurityError(ValueError):
+    """Raised by ``enforce_jwt_security`` when the secret is insecure. Carries no secret material."""
+
+    def __init__(self, tracking_id: str, errors: List[str]):
+        super().__init__(f"[VibeShield] [{tracking_id}] Insecure JWT secret: {' '.join(errors)}")
+        self.tracking_id = tracking_id
+        self.errors = list(errors)
 
 
-def enforce_jwt_security(secret: str | None) -> dict:
+def reset_jwt_security_notices() -> None:
+    """Test helper: makes the once-per-process development notices fire again. Not part of the public API."""
+    _notices["failure"] = False
+    _notices["warning"] = False
+
+
+def enforce_jwt_security(secret: Any, throw_on_insecure: Optional[bool] = None) -> dict:
     """
-    Validates a JWT secret and enforces security policy.
-
-    Development mode: Logs detailed warnings to the console but allows
-    the operation to proceed if there are only warnings (no errors).
-
-    Production mode: Blocks operations with insecure secrets and logs
-    a generic message with a tracking ID. The secret value is NEVER logged.
+    Validates a JWT secret and enforces the security policy described in the module docstring.
 
     Args:
-        secret: The JWT secret to validate.
+        secret: The JWT secret (``str`` or bytes).
+        throw_on_insecure: Raise on an insecure secret. Default: ``True`` in production, ``False`` otherwise.
 
     Returns:
         dict with keys: "allowed" (bool), "tracking_id" (str), "validation" (dict)
+
+    Raises:
+        VibeShieldJwtSecurityError: for an insecure secret when ``throw_on_insecure`` is in effect.
     """
-    tracking_id = _generate_jwt_tracking_id()
+    if throw_on_insecure is not None and not isinstance(throw_on_insecure, bool):
+        raise TypeError("[VibeShield] enforce_jwt_security: throw_on_insecure must be a bool")
+
+    tracking_id = generate_tracking_id("VS-JWT-")
     validation = validate_jwt_secret(secret)
-    prod = _is_production()
+    production = is_production_environment()
 
     if not validation["valid"]:
-        if prod:
-            # Production: generic message, NEVER log the secret value
+        if production:
             logger.error(
-                f"[{tracking_id}] JWT security check FAILED. "
-                f"{len(validation['errors'])} error(s) detected. "
-                f"Application should not start with an insecure JWT secret."
+                "[%s] JWT security check FAILED. %d error(s) detected. "
+                "The application must not run with an insecure JWT secret.",
+                tracking_id,
+                len(validation["errors"]),
             )
-        else:
-            # Development: detailed output for developer feedback
-            logger.error(f"\n⚠️  [VIBESHIELD JWT SECURITY CHECK FAILED] ⚠️")
-            logger.error(f"Tracking ID: {tracking_id}")
-            logger.error("Errors:")
+        elif not _notices["failure"]:
+            _notices["failure"] = True
+            logger.error("[%s] JWT security check FAILED:", tracking_id)
             for err in validation["errors"]:
-                logger.error(f"  ❌ {err}")
-            if validation["warnings"]:
-                logger.error("Warnings:")
-                for warn in validation["warnings"]:
-                    logger.error(f"  ⚠️  {warn}")
-            logger.error(
-                "\n💡 Fix: Set a strong secret via environment variable, e.g.:\n"
-                "   export JWT_SECRET=$(openssl rand -base64 48)\n"
-            )
+                logger.error("  - %s", err)
+            logger.error("  Fix: %s", _SECRET_HINT)
 
+        if production if throw_on_insecure is None else throw_on_insecure:
+            raise VibeShieldJwtSecurityError(tracking_id, validation["errors"])
         return {"allowed": False, "tracking_id": tracking_id, "validation": validation}
 
-    # Valid but may have warnings
-    if validation["warnings"] and not prod:
-        logger.warning(f"\n⚠️  [VIBESHIELD JWT SECURITY WARNINGS] ⚠️")
-        logger.warning(f"Tracking ID: {tracking_id}")
+    if validation["warnings"] and not production and not _notices["warning"]:
+        _notices["warning"] = True
+        logger.warning("[%s] JWT secret warnings:", tracking_id)
         for warn in validation["warnings"]:
-            logger.warning(f"  ⚠️  {warn}")
+            logger.warning("  - %s", warn)
 
     return {"allowed": True, "tracking_id": tracking_id, "validation": validation}
