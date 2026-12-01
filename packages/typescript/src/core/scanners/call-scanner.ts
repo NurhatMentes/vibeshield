@@ -29,6 +29,10 @@ const LITERAL_PUNCTUATION = new Set([',', '+', '[', ']', '(', ')']);
 const JS_FALSE_VALUES = new Set(['false', 'null', 'undefined', '0']);
 const PY_FALSE_VALUES = new Set(['False', 'None', '0']);
 const NOT_A_FUNCTION_VALUE = new Set(['undefined', 'null', 'true', 'false']);
+/** Python built-ins that reach a member by a name: `getattr(os, 'system')`, `vars(os)['system']`. */
+const PY_MEMBER_LOOKUPS = new Set(['getattr', 'vars']);
+/** A member name written as a string literal; anything else (escapes, dots, spaces) is not followed. */
+const MEMBER_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 /** Keywords after which `(` starts a parenthesised expression, not a call. */
 const JS_KEYWORDS_BEFORE_GROUP = new Set(['await', 'return', 'new', 'typeof', 'void', 'delete', 'throw', 'yield', 'case', 'in', 'of', 'else', 'do']);
 const PY_KEYWORDS_BEFORE_GROUP = new Set(['return', 'await', 'yield', 'in', 'not', 'and', 'or', 'if', 'else', 'elif', 'while', 'assert', 'del', 'raise', 'lambda']);
@@ -302,9 +306,10 @@ class CallScanner {
   }
 
   /**
-   * Reads a chain that starts at token `i`: a name, `require('x')`, `__import__('x')` or a parenthesised
-   * expression whose last comma element is a chain (`(eval)`, `(0, eval)`, `(await import('x'))`),
-   * followed by member accesses. Returns null when `i` does not start one.
+   * Reads a chain that starts at token `i`: a name, `require('x')`, `__import__('x')`, Python
+   * `getattr(x, 'name')` / `vars(x)['name']` or a parenthesised expression whose last comma element is a
+   * chain (`(eval)`, `(0, eval)`, `(await import('x'))`), followed by member accesses (also `['name']` in
+   * JavaScript and `.__dict__['name']` in Python). Returns null when `i` does not start one.
    */
   private parseChain(i: number): Chain | null {
     const ctx = this.ctx;
@@ -336,6 +341,15 @@ class CallScanner {
           this.importHit(name, i);
           path = [name];
           j = i + 4;
+          resolved = true;
+        }
+      } else if (PY_MEMBER_LOOKUPS.has(word) && ctx.isPunct(i + 1, '(') && !this.bindings.has(word)) {
+        const member = this.memberLookup(i);
+        if (member !== null) {
+          // `getattr` çağrısının kendi kuralı (değişken adlı `getattr`) da değerlendirilir.
+          this.call([word], i, i + 1, false);
+          path = member.path;
+          j = member.end;
           resolved = true;
         }
       } else {
@@ -375,12 +389,74 @@ class CallScanner {
       } else if (this.js && ctx.isPunct(j, '?') && ctx.isPunct(j + 1, '.') && ctx.isPunct(j + 2, '[') && ctx.isString(j + 3) && ctx.isPunct(j + 4, ']')) {
         path = path.concat([text[j + 3]]);
         j += 5;
+      } else if (ctx.isPunct(j, '[') && (this.js || (path.length >= 2 && path[path.length - 1] === '__dict__'))) {
+        // `x['ev' + 'al']`; Python: `os.__dict__['system']` is `os.system`.
+        const name = this.subscriptName(j);
+        if (name === null) break;
+        path = (this.js ? path : path.slice(0, -1)).concat([name]);
+        j = close[j] + 1;
       } else {
         break;
       }
       extra++;
     }
     return { path, end: j, resolved, written: resolved ? 2 : written + extra };
+  }
+
+  /**
+   * Joins a member name written as string literals in `[from, to)`: `'system'`, `'sys' + 'tem'` and, in
+   * Python, `'sys' 'tem'`. Returns null for anything else or when the result is not a plain name.
+   */
+  private literalName(from: number, to: number): string | null {
+    const ctx = this.ctx;
+    const { kind, text } = ctx.tokens;
+    if (from >= to || to - from > MAX_GROUP_TOKENS) return null;
+    let name = '';
+    let k = from;
+    for (;;) {
+      if (kind[k] !== TOKEN_STRING) return null;
+      name += text[k];
+      k++;
+      if (k >= to) break;
+      if (ctx.isPunct(k, '+')) k++;
+      else if (this.js) return null;
+      if (k >= to) return null;
+    }
+    return MEMBER_NAME.test(name) ? name : null;
+  }
+
+  /** Name inside the brackets that open at `open` (`['exec']`, `['ex' + 'ec']`), or null. */
+  private subscriptName(open: number): string | null {
+    const closing = this.ctx.tokens.close[open];
+    if (closing < 0) return null;
+    return this.literalName(open + 1, closing);
+  }
+
+  /**
+   * Python `getattr(x, 'name')` (with or without a default) and `vars(x)['name']` starting at token `i`:
+   * the path of `x.name` and the token after the expression, or null when the name is not a literal.
+   */
+  private memberLookup(i: number): { path: string[]; end: number } | null {
+    const ctx = this.ctx;
+    const { text, close } = ctx.tokens;
+    const open = i + 1;
+    const closing = close[open];
+    if (closing < 0 || closing - open > MAX_GROUP_TOKENS || !(ctx.isId(open + 1) || ctx.isPunct(open + 1, '('))) return null;
+    const inner = this.parseChain(open + 1);
+    if (inner === null) return null;
+    let name: string | null;
+    let end: number;
+    if (text[i] === 'getattr') {
+      if (!ctx.isPunct(inner.end, ',')) return null;
+      name = this.literalName(inner.end + 1, this.nextComma(inner.end + 1, closing));
+      end = closing + 1;
+    } else {
+      if (inner.end !== closing || !ctx.isPunct(closing + 1, '[')) return null;
+      name = this.subscriptName(closing + 1);
+      end = close[closing + 1] + 1;
+    }
+    if (name === null) return null;
+    return { path: this.resolve(inner).concat([name]), end };
   }
 
   private resolve(chain: Chain): string[] {
@@ -719,6 +795,12 @@ class CallScanner {
         let local: string | null = member;
         if (ctx.isPunct(k + 1, ':')) local = ctx.isId(k + 2) ? text[k + 2] : null;
         if (local !== null) names.push([local, member]);
+      } else if (ctx.isPunct(k, '[')) {
+        // `{ ['exec']: run }`: hesaplanan anahtar yalnızca sabit bir adsa izlenir.
+        const member = this.subscriptName(k);
+        const after = ctx.tokens.close[k] + 1;
+        if (member === null || !ctx.isPunct(after, ':') || !ctx.isId(after + 1)) return null;
+        names.push([text[after + 1], member]);
       } else {
         return null;
       }
