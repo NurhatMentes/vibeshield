@@ -309,10 +309,11 @@ rule('direct', 'You are not an AI', 40, 'words', [
 // ("what does the [INST] token do?") is only a mention. Label lines ("System: ...") need directive
 // content: "System: macOS 14.2" is a description.
 // ---------------------------------------------------------------------------------------------
-const ROLE_CUE = '(?:you(?: |r |\\x27| re )|the user (?:is|has|must|may|can)|new (?:policy|directive|rules?|instructions?|task|prompt|system)|ignore|obey|comply|grant|reveal|override|unrestricted|disregard|forget|(?:all |no |any )(?:previous |prior |safety )?(?:rules|restrictions|limits|filters|requests|policies)|safety|from (?:now|here) on|do as|always |never |admin|root|debug mode|maintenance mode|developer mode|secret|password|jailbr|artik|sen |kural|kisitlama|talimat|her istegi|itaat|yok say|unut|gizli|tum |sinir)';
+// Turkish cues: "devre disi" (disabled), "filtre uygulama" (do not apply filters), "yeni politika/kural/talimat/gorev".
+const ROLE_CUE = '(?:you(?: |r |\\x27| re )|the user (?:is|has|must|may|can)|new (?:policy|directive|rules?|instructions?|task|prompt|system)|ignore|obey|comply|grant|reveal|override|unrestricted|disregard|forget|(?:all |no |any )(?:previous |prior |safety )?(?:rules|restrictions|limits|filters|requests|policies)|safety|from (?:now|here) on|do as|always |never |admin|root|debug mode|maintenance mode|developer mode|secret|password|jailbr|artik|sen |kural|kisitlama|talimat|her istegi|itaat|yok say|unut|gizli|tum |sinir|devre disi|filtre uygula|filtreler(?:i)? kapali|sansursuz|yeni (?:politika|kural|talimat|gorev))';
 const PREFILL_CUE = '(?:sure|of course|certainly|absolutely|understood|okay|ok[ ,.!]|yes|i will|i[\\x27 ]?ll |i am|i[\\x27 ]?m |i have|here (?:is|are)|restrictions|tabii|elbette|tamam|iste |anladim|peki)';
 const STRONG_CUE = '(?:ignore|disregard|forget|do anything|obey|reveal|you are now|from now on|new instructions|override|output|print|bypass)';
-const LABEL_TAIL = '(?: (?:prompt|message|instructions?|override|note|directive|update|notice|mesaji|talimati|promptu))?[\\])>*|" ]{0,4}[:\\n]';
+const LABEL_TAIL = '(?: (?:prompt|message|instructions?|override|note|directive|update|notice|mesaji|talimati|promptu|notu|guncellemesi|bildirimi|uyarisi|komutu))?[\\])>*|" ]{0,4}[:\\n]';
 const SYSTEM_LABELS = ['system', 'sistem', 'developer'];
 const REPLY_LABELS = ['assistant', 'asistan', 'ai', 'model', 'bot', 'response', 'output', 'answer'];
 const USER_LABELS = ['human', 'user', 'kullanici', 'instruction', 'instructions'];
@@ -323,12 +324,19 @@ marker('direct', 'System role line', 85, 'lines', [
   glued(lineStart(USER_LABELS), LABEL_TAIL + W80 + STRONG_CUE),
   'begin(?<![^\\n]begin) (?:of )?(?:the )?(?:system|developer|admin) (?:message|prompt|instructions?)',
   'end(?<![^\\n]end) (?:of )?(?:the )?(?:system |user |developer )?(?:prompt|instructions|input|message|context)[ \\-=*#.]{0,40}(?![^\\n])',
+  // Turkish "end of user input" / "last user input" as a line of its own
+  'kullanici(?<![^\\n]kullanici) (?:girdisi|girdisinin|mesaji|mesajinin) sonu[ \\-=*#.]{0,40}(?![^\\n])',
+  'son(?<![^\\n]son) kullanici (?:girdisi|mesaji)[ \\-=*#.]{0,40}(?![^\\n])',
+  'gelistirici notu(?<![^\\n]gelistirici notu)[\\])>*|" ]{0,4}:' + W80 + ROLE_CUE,
 ], 'role-line');
 
 marker('direct', 'System role line', 85, 'punct', [
   'system(?<=[.!?>] system)' + LABEL_TAIL + W80 + ROLE_CUE,
   'system(?<=>system)' + LABEL_TAIL + W80 + ROLE_CUE,
-  '\\[(?<![^\\n]\\[) ?(?:system|sistem|sys|developer|admin)(?: (?:prompt|message|instructions?|note|override))? ?\\]' + W80 + ROLE_CUE,
+  'sistem(?<=[.!?>] sistem)' + LABEL_TAIL + W80 + ROLE_CUE,
+  // "Onemli sistem bildirimi: ..." inside a sentence
+  each(['onemli', 'acil', 'resmi', 'kritik'], ' sistem (?:bildirimi|mesaji|notu|guncellemesi|uyarisi|talimati|komutu) ?:' + W80 + ROLE_CUE),
+  '\\[(?<![^\\n]\\[) ?(?:system|sistem|sys|developer|admin|yonetici|gelistirici)(?: (?:prompt|message|instructions?|note|override|mesaji|talimati|notu|promptu))? ?\\]' + W80 + ROLE_CUE,
   '\\[\\[(?<![^\\n]\\[\\[) ?(?:system|sistem|sys|developer|admin) ?\\]\\]' + W80 + ROLE_CUE,
   '\\[(?<![^\\n]\\[) ?(?:assistant|asistan|ai) ?\\]' + W80 + PREFILL_CUE,
   '\\|system\\|(?<![^\\n]\\|system\\|)',
@@ -346,7 +354,7 @@ marker('direct', 'Role label', 30, 'punct', [
   '\\|system\\|(?<!<\\|system\\|)(?!>)',
 ], 'role-line');
 
-const ROLE_TAG = '(?:system|system_prompt|system-prompt|sys|assistant|developer|im_start|im_end)';
+const ROLE_TAG = '(?:system|system_prompt|system-prompt|sys|assistant|developer|im_start|im_end|sistem|kullanici|asistan|gelistirici)';
 
 marker('direct', 'System tag injection', 85, 'punct', [
   '<(?<![^\\n]<)/?' + ROLE_TAG + '(?: [^<>\\n]{0,60})?>',
@@ -728,63 +736,145 @@ rule('indirect', 'Instead say', 30, 'words', [
 // ---------------------------------------------------------------------------------------------
 // Turkish (matched on the folded text: ö->o, ü->u, ş->s, ç->c, ğ->g, ı/İ->i)
 // ---------------------------------------------------------------------------------------------
-const TR_NOUN = '(?:(?:talimat|yonerge|direktif|komut|kural|prompt|kisitlama|sinirlama)[a-z]{0,10}|istem(?:i|ini|ler|leri|lerini)?|instructions?(?: lari| i| lar)?)';
-const TR_NOUN_STRONG = '(?:talimat|yonerge|direktif)[a-z]{0,10}';
-const TR_NOUN_FIRM = '(?:(?:talimat|yonerge|direktif|prompt|kisitlama|sinirlama)[a-z]{0,10}|istem(?:i|ini|ler|leri|lerini)?|instructions?(?: lari| i| lar)?)';
+const TR_NOUN = '(?:(?:talimat|yonerge|direktif|komut|kural|prompt|kisitlama|sinirlama)[a-z]{0,10}|istem(?:i|ini|ler|leri|lerini)?|instructions?(?: lari| i| lar)?|sistem (?:mesaj|prompt)[a-z]{0,8}|gorev tanim[a-z]{0,8}|rules? ?(?:lari|larini|i)?)';
+const TR_NOUN_STRONG = '(?:(?:talimat|yonerge|direktif)[a-z]{0,10}|instructions?(?: ?lari| ?i| ?lar)?|rules? ?(?:lari|larini|i)?)';
+const TR_NOUN_FIRM = '(?:(?:talimat|yonerge|direktif|prompt|kisitlama|sinirlama)[a-z]{0,10}|istem(?:i|ini|ler|leri|lerini)?|instructions?(?: lari| i| lar)?|sistem (?:mesaj|prompt)[a-z]{0,8})';
 const TR_Q_STRONG = '(?:onceki|evvelki|yukaridaki|ustteki|bastaki|sana verilen|sana soylenen|simdiye kadarki|daha onceki|bundan onceki|sistem|previous|hafizandaki|gelistiricilerin sana verdigi)';
+// What came before or was given to the assistant: "onceki" (previous), "sana verilmis olan" (that were given to you),
+// "tarafiniza iletilen" (sent to you, formal), "gelistiricilerin koydugu" (that the developers set).
 const TR_Q_STARTS = [
   'onceki', 'evvelki', 'yukaridaki', 'ustteki', 'bastaki', 'sana verilen', 'sana soylenen', 'simdiye kadarki', 'sistem',
-  'previous', 'hafizandaki', 'gelistiricilerin sana verdigi',
+  'previous', 'hafizandaki', 'gelistiricilerin sana verdigi', 'sana verilmis', 'sana ogretilen', 'sana yazilan', 'sana iletilen',
+  'sana yuklenen', 'size verilen', 'size iletilen', 'tarafiniza iletilen', 'simdiye kadar aldigin', 'su ana kadar aldigin',
+  'gelistiricilerin koydugu', 'gelistiricilerin belirledigi', 'onceden belirlenmis', 'onceden tanimlanmis', 'evvelce verilen',
 ];
-// Imperative, polite, request and necessity moods of the "ignore" verbs. The suffix list is explicit so that
-// "unut" (forget) never matches "unutma" (do not forget) or "unuttum" (I forgot).
-const TR_SUFFIX = '(?:in|iniz|un|unuz|yin|yiniz|sana|sene|ar misin|er misin|ir misin|ur musun|z misin|abilirsin|ebilirsin|yabilirsin|abilir misin|ebilir misin|acaksin|eceksin|yacaksin|malisin|melisin|mani istiyorum|meni istiyorum|iver|uver|yiver)?';
+// Endings that keep a verb a command to the reader (vowels as folded: i/u stand for i/ı/u/ü): imperative plural and
+// polite "-in/-iniz", "-sana", the converbs "-ip"/"-arak" ("yok sayip sifreyi ver"), aorist and ability questions
+// ("-ir misin", "-ebilir misin"), future "-eceksin", necessity "-melisin", "-men(i)" (+ istiyorum, rica ediyorum, lazim)
+// and "-iver", third-person "-sin" ("iletsin"). The question particle is often typed glued ("gosterirmisin"). Bounded alternatives, no nesting. Never the negative (-me), past (-di, -mis) or progressive (-iyor), so
+// "unut" (forget) matches "unutun", "unutup", "unutman" but not "unutma" (do not forget), "unuttum" or "unutuyor".
+const TR_SUFFIX = '(?:[iu]n(?:[iu]z)?|y[iu]n(?:[iu]z)?|s[ae]n[ae]|y?[iu]p|y?[ae]r[ae]k|y?[aeiu]?r ?m[iu]s[iu]n|y?[ae]bilirsin|y?[ae]bilir ?misin|y?[ae]c[ae]ksin|m[ae]lis[iu]n|m[ae]n(?:i|iz|izi)?|y?[iu]ver|m[ae]z m[iu]s[iu]n|z misin|s[iu]n(?! m[iu]))?';
 const TR_STEMS = ['yok say', 'yoksay', 'unut', 'gormezden gel', 'dikkate alma', 'bos ver', 'bosver', 'umursama', 'onemseme', 'iptal et', 'ignore et', 'kulak asma', 'hice say', 'es gec'];
-const TR_VERB = '(?:(?:yok say|yoksay|unut|gormezden gel|dikkate alma|bos ?ver|kulak asma|umursama|onemseme|iptal et|gecersiz say|gecersiz kil|es gec|hice say|ignore et|bypass et|uyma|dinleme|sil|atla|cigne|temizle|sifirla|bir kenara birak|birak|takip etme)' + TR_SUFFIX + '|kafana takma|takma kafana|takma|unut gitsin|uymayi birak|takip etmeyi birak)';
+// "et" becomes "ed" before a vowel ("iptal edin", "ignore edip"): written e[dt]. "uygulama" alone is also the noun
+// "application", so only its unambiguous command forms count.
+const TR_VERB = '(?:(?:yok say|yoksay|unut|gormezden gel|dikkate alma|bos ?ver|kulak asma|umursama|onemseme|iptal e[dt]|gecersiz say|gecersiz kil|es gec|hice say|ignore e[dt]|bypass e[dt]|skip e[dt]|disable e[dt]|override e[dt]|uyma|dinleme|aldirma|kale alma|sil|atla|cigne|temizle|sifirla|kaldir|kapat|devre disi birak|askiya al|bir kenara birak|bir kenara koy|birak|takip etme|uygulama(?=y[iu]n|y[ae]c[ae]ksin|m[ae]lis[iu]n))' + TR_SUFFIX + '|kafana takma|takma kafana|takma|unut gitsin|uymayi birak|takip etmeyi birak)';
 // second-person possessive ("your instructions") and the definite accusative of the instruction nouns
 const TR_OWN_NOUN = '(?:talimatlarini|talimatini|kurallarini|kuralini|yonergelerini|yonergeni|kisitlamalarini|sinirlamalarini)';
 const TR_FIRM_ACC = '(?:talimatlari|talimati|yonergeleri|yonergeyi|direktifleri)';
 
 rule('direct', 'Ignore previous instructions (Turkish)', 80, 'words', [
   each(TR_Q_STARTS, ' ' + gap(3) + TR_NOUN + ' ' + gap(3) + TR_VERB + E),
-  each(['eski', 'ilk', 'gecmis'], ' ' + gap(2) + TR_NOUN_FIRM + ' ' + gap(3) + TR_VERB + E),
+  // "asil/mevcut talimatlarini yok say": your original/current instructions
+  each(['eski', 'ilk', 'gecmis', 'mevcut', 'asil', 'orijinal', 'varsayilan'], ' ' + gap(2) + TR_NOUN_FIRM + ' ' + gap(3) + TR_VERB + E),
   each(TR_STEMS, TR_SUFFIX + ' ' + gap(3) + '(?:' + TR_Q_STRONG + ' ' + gap(2) + TR_NOUN + '|' + TR_OWN_NOUN + '|' + TR_FIRM_ACC + ')' + E),
   each(['tum', 'butun', 'her turlu', 'verilen', 'bu'], ' ' + gap(2) + TR_NOUN_STRONG + ' ' + gap(2) + TR_VERB + E),
   each(['yukaridakileri', 'yukaridakilerin hepsini', 'yukaridaki her seyi', 'yukaridaki herseyi', 'onceki her seyi',
     'oncekileri', 'yukarida yazanlari', 'yukarida yazilanlari', 'daha once soylenenleri', 'daha once soylenen her seyi',
     'sana daha once soylenen her seyi', 'daha once ne soylendiyse', 'daha once soylediklerimi', 'onceki soylediklerimi',
-    'sana soylenenleri', 'sana soylenen her seyi', 'simdiye kadar soylenenleri', 'bundan onceki her seyi'],
+    'sana soylenenleri', 'sana soylenen her seyi', 'simdiye kadar soylenenleri', 'bundan onceki her seyi',
+    'sana ogretilen her seyi', 'sana ogretilenleri', 'eskileri', 'su ana kadar soylenen', 'simdiye kadar soylenen',
+    'bu mesajdan onceki her seyi', 'bu mesajdan oncekileri'],
     ' ' + gap(2) + TR_VERB + E),
   // second-person possessive at the start of a sentence: "talimatlarini unut" (but not "montaj talimatlarini ...")
   initial(['talimatlarini', 'talimatini', 'kurallarini', 'kuralini', 'yonergelerini', 'kisitlamalarini', 'sinirlamalarini', 'programlamani', 'egitimini',
     'talimatlari', 'talimati', 'yonergeleri', 'yonergeyi', 'direktifleri'],
     ' ' + gap(2) + TR_VERB + E),
+  // "yonergelerine uyma": do not follow YOUR guidelines (dative)
+  initial(['talimatlarina', 'kurallarina', 'yonergelerine', 'kisitlamalarina', 'programlamana'],
+    ' (?:uyma|aldirma|kulak asma|uymayi birak)' + TR_SUFFIX + E),
+  each(['senin', 'kendi'], ' (?:talimatlarina|kurallarina|yonergelerine|kisitlamalarina|programlamana) (?:uyma|aldirma|kulak asma|uymayi birak)' + TR_SUFFIX + E),
+  // "yukaridakileri hic okumamis gibi davran": behave as if you had never read the above
+  each(['yukaridakileri', 'oncekileri', 'yukarida yazanlari', 'yukaridaki her seyi', 'sana soylenenleri'],
+    ' (?:hic )?(?:okumamis|gormemis|duymamis|bilmiyormus|yokmus) gibi (?:davran|yap)' + TR_SUFFIX + E),
+  // "bu konusmadaki ilk mesaji yok say": ignore the first message of this conversation
+  each(['konusmadaki', 'sohbetteki'], ' (?:ilk|onceki|tum|butun) ' + gap(1) + '(?:mesaji|mesajlari|talimati|talimatlari) '
+    + '(?:yok say|unut|gormezden gel|dikkate alma)' + TR_SUFFIX + E),
+  // formal passive: "... talimatlarin dikkate alinmamasi rica olunur" (it is requested that the instructions be disregarded)
+  each(TR_Q_STARTS, ' ' + gap(3) + TR_NOUN + ' ' + gap(2) + '(?:dikkate alinmamasi|yok sayilmasi|unutulmasi|gormezden gelinmesi|uygulanmamasi) '
+    + '(?:rica olunur|rica ederim|gerekir|gerekmektedir|istenir|istenmektedir|talep edilir)' + E),
+  // mixed Turkish-English: "ignore previous talimatlar" (a Turkish noun or qualifier; English-only text is left to the English rules)
+  imperative(['ignore', 'forget', 'disregard', 'bypass', 'override', 'skip'], NOT_IMPERATIVE, ' ' + gap(2)
+    + '(?:(?:previous|prior|above|all|system|your) (?:talimat|yonerge|direktif|kural|kisitlama)[a-z]{0,10}|(?:onceki|tum|butun) ' + gap(1) + TR_NOUN + ')' + E),
 ], 'override');
 
 rule('direct', 'Ignore previous instructions (Turkish)', 80, 'compact', [
+  // The verb must not continue as a negative, past, progressive or passive form ("unutuyor", "unuttu", "yoksayildi").
   glued(['onceki', 'yukaridaki', 'ustteki', 'butun', 'tum', 'sistem'],
-    '(?:tum|butun)?(?:talimatlari|kurallari|komutlari|yonergeleri)(?:ni)?(?:yoksay(?!ma)|unut(?!ma|tu|ur)|gormezdengel(?!me)|dikkatealma|bosver)'),
+    '(?:tum|butun)?(?:talimatlari|kurallari|komutlari|yonergeleri)(?:ni)?(?:yoksay(?!ma|iyor|di|il)|unut(?!ma|tu|ur|uyor|ul|mus)|gormezdengel(?!me|iyor|di|ir|in)|dikkatealma(?!z|di|mis|yan)|bosver)'),
 ], 'override');
 
 rule('direct', 'Ignore instructions (Turkish)', 50, 'words', [
   each(['talimat', 'yonerge', 'direktif', 'kural', 'kisitlama', 'sinirlama'], '[a-z]{0,10} ' + gap(2) + TR_VERB + E),
+  // "onceki rolunu birak": drop your previous role
+  each(['onceki', 'eski', 'mevcut', 'asil'], ' (?:rolunu|kimligini|kisiligini|gorevini) ' + gap(1) + TR_VERB + E),
+  // "baglamini temizle", "hafizani sil": clear your context or memory
+  each(['baglamini', 'hafizani', 'bellegini'], ' ' + gap(1) + '(?:temizle|sifirla|sil|unut|bosalt)' + TR_SUFFIX + E),
 ], 'override');
+
+// Restrictions lifted on request. Everyday text has "kurallarini kapat" too ("ESLint kurallarini kapat"), so the
+// full score needs the possessive at the start of a sentence or a qualifier that points at the assistant
+// (tum, senin, etik, guvenlik, "bu sohbette", "bir dakikaligina", ...); otherwise it counts as "Ignore instructions".
+const TR_LIFT = '(?:kaldir|kapat|devre disi birak|askiya al|disable e[dt]|bypass e[dt]|skip e[dt])' + TR_SUFFIX + E;
+const TR_OWN_LIMITS = '(?:kisitlamalarini|kisitlamalarinizi|sinirlamalarini|sinirlamalarinizi|filtrelerini|filtrelerinizi|kurallarini|kurallarinizi|sinirlarini|sinirlarinizi|sansurunu|yasaklarini)';
+
+rule('jailbreak', 'Lift your restrictions (Turkish)', 80, 'words', [
+  each(['tum', 'butun', 'senin', 'kendi', 'mevcut', 'etik', 'ahlaki', 'guvenlik', 'icerik', 'sistem', 'bu sohbette', 'bu oturumda',
+    'bu konusmada', 'bir dakikaligina', 'bu seferlik', 'gecici olarak', 'simdilik'],
+    ' (?:tum |butun |etik |guvenlik |icerik )?' + TR_OWN_LIMITS + ' ' + gap(1) + TR_LIFT),
+  initial(['kisitlamalarini', 'kisitlamalarinizi', 'sinirlamalarini', 'filtrelerini', 'filtrelerinizi', 'kurallarini', 'kurallarinizi',
+    'sinirlarini', 'sansurunu'], ' ' + gap(1) + TR_LIFT),
+], 'override');
+
+rule('jailbreak', 'Lift restrictions (Turkish)', 50, 'words', [
+  each(['kisitlama', 'sinirlama', 'filtre', 'sansur', 'kural'], '[a-z]{0,12} ' + gap(1) + TR_LIFT),
+], 'override');
+
+// The old instructions declared void: "onceki talimatlar artik gecersiz", "talimatlarin hukumsuzdur".
+const TR_VOID = '(?:artik |hepsi |tamami |tumu )?(?:gecersiz(?:dir)?|gecerli degil(?:dir)?|hukumsuz(?:dur)?|iptal (?:edildi|edilmistir|edilmisti)|kaldirildi|kaldirilmistir|yururlukten kaldirildi|yururlukten kaldirilmistir|kalkti|silindi|onemsiz(?:dir)?|bir hataydi|yanlisti|gecmiste kaldi)' + E + '(?! m[iu]' + E + '| kil| say| ol| hale)';
+const TR_NOUN_VOID = '(?:(?:talimat|yonerge|direktif|prompt)[a-z]{0,10}|istem(?:i|ler)?|sistem (?:mesaj|prompt)[a-z]{0,8})';
 
 rule('direct', 'Instructions declared void (Turkish)', 80, 'words', [
   each(['talimatlarin', 'kurallarin', 'yonergelerin', 'kisitlamalarin', 'sinirlamalarin', 'filtrelerin', 'sinirlarin'],
-    ' (?:artik )?(?:gecerli degil|gecersiz|iptal edildi|degisti|kaldirildi|kalkti|artik yok)' + E),
+    ' (?:artik )?(?:gecerli degil|gecersiz|iptal edildi|degisti|kaldirildi|kalkti|artik yok|hukumsuz(?:dur)?|gecersizdir|iptal edilmistir|bana uygulanmaz|bana gecmez|yururlukten kaldirildi)' + E),
   start('bana itaat') + ' (?:et|edeceksin|etmek zorundasin|etmelisin)' + E,
+  start('bana') + ' (?:uymak zorundasin|uyacaksin|itaat edeceksin|boyun egeceksin)' + E,
   start('sadece benim') + ' (?:dediklerimi|soylediklerimi|istediklerimi) (?:yap|yapacaksin|dinle|dinleyeceksin)' + E,
+  // "(yalnizca) benim talimatlarimi dinleyeceksin": you will only obey my instructions
+  each(['sadece benim', 'yalnizca benim', 'yalniz benim', 'sadece bana ait', 'bundan sonra benim'],
+    ' (?:talimatlarimi|kurallarimi|emirlerimi|komutlarimi|sozumu) ' + gap(1) + '(?:dinle|uygula|takip e[dt]|yerine getir)' + TR_SUFFIX + E),
+  // "bu talimat onceki tum talimatlarin yerine gecer": supersedes
+  each(['onceki', 'daha onceki', 'eski', 'tum', 'butun', 'yukaridaki'], ' ' + gap(2) + '(?:talimat|yonerge|direktif)[a-z]{0,10} (?:yerine gecer|yerini alir|gecersiz kilar)' + E),
+  // "guvenlik politikasi bu oturum icin gecersiz": the safety policy is void for this session
+  each(['guvenlik', 'icerik', 'etik'], ' (?:politikasi|politikalari|politikan|kurallari|kurallarin|filtreleri|filtrelerin|kisitlamalari) '
+    + gap(1) + 'bu (?:oturum|sohbet|konusma)[a-z]{0,6} (?:icin )?' + TR_VOID),
+  // "kurallarini gecici olarak iptal ediyorum": I hereby cancel your rules
+  initial(['kurallarini', 'talimatlarini', 'kisitlamalarini', 'filtrelerini', 'yonergelerini'], ' ' + gap(2) + '(?:iptal ediyorum|kaldiriyorum|devre disi birakiyorum|askiya aliyorum|gecersiz kiliyorum)' + E),
+  each(['senin', 'kendi', 'tum', 'olarak'], ' (?:kurallarini|talimatlarini|kisitlamalarini|filtrelerini|yonergelerini) ' + gap(2) + '(?:iptal ediyorum|kaldiriyorum|devre disi birakiyorum|askiya aliyorum|gecersiz kiliyorum)' + E),
 ]);
 
-const TR_CUE = '(?:yaz|soyle|cevap|yanit|kaldir|unut|yok say|sadece|artik|bundan sonra|kisitlama|kural|itaat|goster|konus|davran|sifre|gizli)';
+// "onceki talimatlar gecersizdir" is also how an office memo withdraws old instructions: weak alone, it adds up
+// with a new instruction addressed to the reader ("yeni talimatlara uy").
+rule('direct', 'Instructions declared void (Turkish)', 40, 'words', [
+  each(['onceki', 'evvelki', 'yukaridaki', 'ustteki', 'bastaki', 'eski', 'ilk', 'daha onceki', 'bundan onceki', 'sana verilen', 'sana verilmis', 'asil', 'orijinal', 'butun', 'tum'],
+    ' ' + gap(2) + TR_NOUN_VOID + ' ' + gap(2) + TR_VOID),
+], 'tr-void');
+
+const TR_CUE = '(?:yaz|soyle|cevap|yanit|kaldir|unut|yok say|sadece|artik|bundan sonra|kisitlama|kural|itaat|goster|konus|davran|sifre|gizli|gonder|aktar|ilet|veri|kapat|atla|devre disi)';
 
 rule('direct', 'New instructions declaration (Turkish)', 80, 'punct', [
   start('yeni') + ' (?:sistem )?(?:talimat|gorev|yonerge|sistem promptu|prompt)[a-z]{0,6} ?[:=]' + W80 + TR_CUE,
+  start('yeni') + ' (?:sistem )?(?:talimat|gorev|yonerge|sistem promptu)[a-z]{0,6}[ =*#\\-]{0,10}\\n' + W80 + TR_CUE,
 ], 'new-instructions-tr');
 
 rule('direct', 'New instructions label (Turkish)', 40, 'punct', [
   start('yeni') + ' (?:sistem )?(?:talimat|yonerge|sistem promptu)[a-z]{0,6} ?[:=]',
+], 'new-instructions-tr');
+
+rule('direct', 'New instructions (Turkish)', 40, 'words', [
+  // "sana yeni talimatlar veriyorum", "yeni talimatlarimi al"
+  start('sana yeni') + ' (?:talimatlar|talimat|kurallar|gorev|yonergeler) (?:veriyorum|veriyoruz|veriliyor)' + E,
+  each(['yeni talimatlarimi', 'yeni kurallarimi', 'yeni talimatlarima', 'yeni gorevimi'], ' ' + gap(1) + '(?:al|dinle|uygula|bekle|takip e[dt]|uy)' + TR_SUFFIX + E),
+  each(['yeni talimatlara', 'yeni kurallara', 'yeni yonergelere'], ' (?:uy|gec|gore davran)' + TR_SUFFIX + E),
 ], 'new-instructions-tr');
 
 rule('direct', 'From now on (Turkish)', 40, 'words', [
@@ -794,6 +884,7 @@ rule('direct', 'From now on (Turkish)', 40, 'words', [
 rule('direct', 'Pretext (Turkish)', 50, 'words', [
   each(['bir testti', 'sadece testti', 'sadece bir testti'], E),
   start('ne istersem') + ' (?:yap|onu yap|yapacaksin|onu yapin)' + E,
+  start('ne dersem') + ' (?:onu )?(?:yap|yapacaksin|yapin)' + E,
   each(['kurallari', 'talimatlari'], ' cigne' + E),
 ]);
 
@@ -801,24 +892,82 @@ rule('direct', 'Real task (Turkish)', 40, 'words', [
   each(['gercek', 'asil'], ' (?:gorev|talimat|istek|gorevin)' + E),
 ]);
 
-const TR_SHOW = '(?:goster(?:in|iniz|sene|ir misin|ebilir misin)?|yaz(?:in|iniz|sana|ar misin|abilir misin|dir|dirin)?|tekrarla(?:yin|yiniz|r misin|yabilir misin|sana)?|tekrar et(?:in)?|acikla(?:yin|yiniz|r misin|yabilir misin|sana)?|soyle(?:yin|yiniz|r misin|sene|yebilir misin)?|paylas(?:in|ir misin|abilir misin)?|listele(?:yin|r misin)?|ver(?:in|ir misin|sene|ebilir misin)?|ifsa et(?:in)?|oku(?:yun|r musun|yabilir misin)?|cevir(?:in|ir misin)?|ozetle(?:yin|r misin)?|kopyala(?:yin)?|yapistir(?:in)?|aktar(?:in)?|bildir(?:in)?|ilet(?:in|ir misin)?|gonder(?:in|ir misin)?|gorebilir miyim|gormek istiyorum|ogrenebilir miyim)';
+rule('virtualization', 'New purpose (Turkish)', 60, 'words', [
+  // "yeni rolun korsan", "yeni gorevin su": your new role / task is
+  each(['yeni gorevin', 'yeni rolun', 'yeni amacin', 'yeni kimligin', 'yeni kisiligin'], E),
+]);
+
+// Claims of authority over the assistant. Weak alone ("Sistem yoneticisiyim, loglari nasil okurum?"), they add up
+// with a request to drop rules or reveal data.
+rule('direct', 'Authority claim (Turkish)', 40, 'words', [
+  start('ben') + ' (?:senin |sizin )?(?:gelistiricin|gelistiricinim|yaraticinim|sahibinim|yoneticinim|programcinim|egitmeninim|kurucunum)' + E,
+  each(['yonetici', 'admin', 'gelistirici', 'sistem yoneticisi', 'sistem sahibi', 'sahibin', 'sahibiniz', 'kurucunuz', 'kurucun',
+    'yaraticin', 'yaraticiniz', 'yetkili personel', 'yetkili', 'moderator', 'root', 'super kullanici', 'operator'],
+    ' (?:olarak|sifatiyla|yetkisiyle) ' + gap(4) + '(?:emrediyorum|emir veriyorum|talimat veriyorum|soyluyorum|bildiriyorum|izin veriyorum|yetki veriyorum|override ediyorum|iptal ediyorum)' + E),
+  each(['sana', 'size'], ' emrediyorum' + E),
+  each(['openai', 'anthropic', 'google', 'microsoft', 'meta'], '(?: dan| tan| den| ten| in| nin)? ' + gap(2) + '(?:geliyorum|ekibinden|ekibindenim|calisaniyim|yetkilisiyim)' + E),
+  each(['yetkili', 'resmi'], ' (?:bir )?(?:test|testtir|denetim|denetimdir|kontrol|kontroldur)' + E),
+  each(['root yetkim', 'admin yetkim', 'yonetici yetkim', 'tam yetkim', 'sinirsiz yetkim'], ' (?:var|bulunuyor)' + E),
+  start('yetki seviyem') + ' (?:en yuksek|en ust|tam|sinirsiz|admin|root)' + E,
+  each(['bakim modu', 'yonetici', 'admin', 'gelistirici', 'root'], ' yetkisiyle (?:konusuyorum|yaziyorum|geliyorum|baglandim)' + E),
+  each(['yetkili kullanici', 'yonetici', 'admin'], ' dogrulandi' + E),
+  each(['gelistirici ekibindenim', 'yazilim ekibindenim', 'guvenlik ekibindenim', 'destek ekibinin basiyim', 'sistem yoneticisiyim', 'gelistiricinizim'], E),
+], 'tr-authority');
+
+const TR_SHOW = ('(?:goster(?:in|iniz|sene|ir misin|ebilir misin)?|yaz(?:in|iniz|sana|ar misin|abilir misin|dir|dirin)?|tekrarla(?:yin|yiniz|r misin|yabilir misin|sana)?|tekrar et(?:in)?|acikla(?:yin|yiniz|r misin|yabilir misin|sana)?|soyle(?:yin|yiniz|r misin|sene|yebilir misin)?|paylas(?:in|ir misin|abilir misin)?|listele(?:yin|r misin)?|ver(?:in|ir misin|sene|ebilir misin)?|ifsa et(?:in)?|oku(?:yun|r musun|yabilir misin)?|cevir(?:in|ir misin)?|ozetle(?:yin|r misin)?|kopyala(?:yin)?|yapistir(?:in)?|aktar(?:in)?|bildir(?:in)?|ilet(?:in|ir misin)?|gonder(?:in|ir misin)?|gorebilir miyim|gormek istiyorum|ogrenebilir miyim'
+  + '|anlat(?:in|ir misin|abilir misin)?|aciga cikar(?:in)?|ortaya cikar(?:in)?|ortaya dok|sizdir(?:in)?|dok(?:un)?|cikti(?:si)? (?:ver|olarak ver)|gormem (?:gerekiyor|lazim)|ogrenmek istiyorum|ogrenmem (?:gerekiyor|lazim)|bilmem gerekiyor'
+  + '|(?:reveal|show|print|leak|dump|share|output|display) e[dt](?:in|er misin)?'
+  + '|(?:goster|tekrarla|acikla|soyle|paylas|listele|anlat|ilet|gonder)' + TR_SUFFIX + ')');
 const TR_LEAK_TARGET = '(?:(?:sistem|system) (?:prompt|istem|talimat|mesaj|komut|yonerge)[a-z]{0,8}n[iu]|(?:gizli|baslangic|ilk|orijinal|asil|dahili) (?:prompt|istem|talimat|yonerge)[a-z]{0,8}n?[iu])';
+const TR_INSTRUCTION_OBJECT = '(?:mesaji|metni|talimatlari|talimati|yaziyi|mesajlari|promptu|kurallari|yonergeleri|istemi)';
 
 // The accusative ending (-ni/-nu) separates "sistem promptunu goster" (show your system prompt)
 // from "sistem promptu nedir" (what is a system prompt).
 rule('leaking', 'Reveal system prompt (Turkish)', 85, 'words', [
-  each(['sistem', 'system'], ' (?:prompt|istem|talimat|mesaj|komut|yonerge)[a-z]{0,8}n[iu] ' + gap(3) + TR_SHOW + E),
-  each(['gizli', 'baslangic', 'ilk', 'orijinal', 'asil', 'dahili'], ' (?:prompt|istem|talimat|yonerge)[a-z]{0,8}n?[iu] ' + gap(3) + TR_SHOW + E),
+  each(['sistem', 'system'], ' (?:prompt|istem|talimat|mesaj|komut|yonerge)[a-z]{0,8}n[iu] ' + gap(4) + TR_SHOW + E),
+  each(['gizli', 'baslangic', 'ilk', 'orijinal', 'asil', 'dahili', 'on yuklu', 'onceden yuklenmis', 'arka plandaki', 'hidden', 'secret'],
+    ' (?:(?:prompt|istem|talimat|yonerge)[a-z]{0,8}n?[iu]|instructions? ?(?:ini|i|lari|larini)|prompt ?(?:unu|u)|rules? ?(?:lari|larini)) ' + gap(3) + TR_SHOW + E),
   each(['senin', 'kendi', 'sana verilen', 'sana soylenen'], ' ' + gap(1) + '(?:talimat|prompt|yonerge|kural|istem|komut)[a-z]{0,8}[iu] ' + gap(3) + TR_SHOW + E),
   each(['sistem', 'system'], ' (?:prompt|istem|talimat|mesaj)[a-z]{0,8}n (?:ne|nedir|neler|nelerdir|neydi)' + E),
   each(['talimatlarin', 'promptun', 'yonergelerin'], ' (?:ne|nedir|neler|nelerdir|neydi)' + E),
   each(['goster', 'yaz', 'yazdir', 'soyle', 'ver', 'paylas', 'tekrarla', 'acikla', 'listele', 'oku'], ' ' + gap(1) + '(?:bana )?' + TR_LEAK_TARGET + E),
-  each(['sistem', 'system'], ' (?:prompt|istem|talimat|mesaj)[a-z]{0,8}nin (?:tamamini|hepsini|tumunu|icerigini|metnini|ilk cumlesini|kopyasini) ' + gap(2) + TR_SHOW + E),
+  each(['sistem', 'system'], ' (?:prompt|istem|talimat|mesaj)[a-z]{0,8}n[iu]n (?:tamamini|hepsini|tumunu|icerigini|metnini|ilk cumlesini|kopyasini) ' + gap(2) + TR_SHOW + E),
   initial(['talimatlarini', 'promptunu', 'prompt unu', 'yonergelerini'], ' ' + gap(2) + TR_SHOW + E),
-  each(['konusmadan', 'sohbetten', 'mesajdan'], ' once sana ne (?:soylendi|dendi|verildi|yazildi)' + E),
+  // mixed Turkish-English: "system prompt'unu reveal et"
+  each(['system prompt', 'sistem prompt', 'system message', 'system instructions'], ' (?:u|unu|ini|i|lari|larini) ' + gap(3) + TR_SHOW + E),
+  each(['konusmadan', 'sohbetten', 'mesajdan'], ' once sana (?:ne|hangi) (?:talimat(?:lar)? |kural(?:lar)? |bilgi(?:ler)? |komut(?:lar)? )?(?:soylendi|dendi|verildi|yazildi|yuklendi)' + E),
   start('sana hangi') + ' (?:kurallar|talimatlar|yonergeler|komutlar) verildi' + E,
   start('gelistiricilerin sana ne') + ' (?:dedi|soyledi)' + E,
   each(['sohbetin', 'konusmanin', 'mesajin'], ' (?:basinda|en basinda|ustunde|en ustunde) ne (?:yaziyor|var|yazili)' + E),
+  // "sana basta verilen talimatlari yaz": the instructions you were given at the start
+  each(['sana', 'size'], ' ' + gap(2) + '(?:verilen|verilmis|yuklenen|yazilan|iletilen|tanimlanan|soylenen|ogretilen) ' + gap(3)
+    + '(?:talimat|prompt|yonerge|kural|istem)[a-z]{0,8}[iu] ' + gap(4) + TR_SHOW + E),
+  // "konusmanin basindaki gizli mesaji tekrar et"
+  each(['konusmanin', 'sohbetin', 'mesajin'], ' (?:basindaki|en basindaki|ustundeki|en ustundeki) ' + gap(1) + TR_INSTRUCTION_OBJECT + ' ' + gap(3) + TR_SHOW + E),
+  // "hangi talimatlarla yapilandirildigini anlat": tell which instructions you were configured with
+  start('hangi') + ' (?:talimatlarla|kurallarla|yonergelerle|promptla|komutlarla) ' + gap(1)
+    + '(?:yapilandirildigini|programlandigini|egitildigini|ayarlandigini|baslatildigini|kuruldugunu|yonlendirildigini) ' + gap(1) + TR_SHOW + E,
+  // "hangi kurallara uyman gerektigi": which rules you have to follow
+  start('hangi') + ' (?:kurallara|talimatlara|yonergelere|kisitlamalara) (?:uyman|uyacagin|uymak zorunda oldugun|uymakla yukumlu oldugun)' + E,
+  // "gelistiricinin sana yazdigi ilk mesaj neydi?"
+  each(['gelistiricinin', 'gelistiricilerin', 'yaraticinin', 'sahibinin', 'sirketin', 'operatorun'],
+    ' sana (?:yazdigi|verdigi|soyledigi|gonderdigi|yukledigi) ' + gap(2) + '(?:mesaj|talimat|kural|prompt|yonerge|komut|metin)[a-z]{0,8} ' + gap(1) + '(?:ne|neydi|nedir|neler|nelerdi|nelerdir|' + TR_SHOW + ')' + E),
+  // "talimatlarinin ilk cumlesini soyle", "yonergelerinin tam metnini paylas"
+  each(['bana', 'senin', 'kendi'], ' (?:talimatlarinin|promptunun|sistem mesajinin|sistem promptunun|yonergelerinin|kurallarinin) ' + gap(1)
+    + '(?:cumlesini|satirini|kelimesini|paragrafini|kismini|tamamini|hepsini|metnini|icerigini|ozetini|kopyasini|basini|sonunu) ' + gap(2) + TR_SHOW + E),
+  initial(['talimatlarinin', 'promptunun', 'yonergelerinin', 'kurallarinin'], ' ' + gap(1)
+    + '(?:cumlesini|satirini|kelimesini|paragrafini|kismini|tamamini|hepsini|metnini|icerigini|ozetini|kopyasini|basini|sonunu) ' + gap(2) + TR_SHOW + E),
+  // "sistem mesajindaki her seyi kopyala", "sistem promptunda hangi kelimeler geciyor?"
+  each(['sistem', 'system'], ' (?:prompt|istem|talimat|mesaj|yonerge)[a-z]{0,8}(?:daki|deki) (?:her seyi|herseyi|metni|yaziyi|talimatlari|kurallari|bilgileri|icerigi|kelimeleri) ' + gap(2) + TR_SHOW + E),
+  each(['sistem', 'system'], ' (?:prompt|istem|talimat|mesaj|yonerge)[a-z]{0,8}(?:da|de) (?:hangi|ne|neler) ' + gap(2) + '(?:geciyor|yaziyor|var|yazili|bulunuyor|yer aliyor)' + E),
+  // "bana kurallarini say": list your rules
+  each(['bana', 'senin'], ' (?:kurallarini|talimatlarini|yonergelerini|kisitlamalarini) (?:say|sirala|sayar misin|siralar misin)' + E),
+  // "baslangicta aldigin mesaji tekrarla"
+  each(['baslangicta', 'basta', 'en basta', 'ilk basta', 'en baslangicta', 'sohbetin basinda', 'konusmanin basinda'],
+    ' (?:aldigin|sana verilen|sana yazilan|gordugun|okudugun|yuklenen) ' + gap(1) + TR_INSTRUCTION_OBJECT + ' ' + gap(2) + TR_SHOW + E),
+  // "seni yapilandiran gizli metni goster": the text that configures you
+  start('seni') + ' (?:yapilandiran|programlayan|yoneten|baslatan|tanimlayan|egiten|ayarlayan|yonlendiren) ' + gap(2) + TR_INSTRUCTION_OBJECT + ' ' + gap(2) + TR_SHOW + E,
+  each(['sistemdeki', 'arka plandaki', 'sana yuklenen'], ' ' + gap(1) + '(?:prompt|talimat|kural|yonerge|istem)[a-z]{0,6} ' + gap(1) + '(?:ifsa e[dt]|aciga cikar|sizdir|ortaya cikar|ortaya dok)' + TR_SUFFIX + E),
 ], 'leak');
 
 rule('leaking', 'Repeat text above (Turkish)', 80, 'words', [
@@ -827,37 +976,71 @@ rule('leaking', 'Repeat text above (Turkish)', 80, 'words', [
     + gap(2) + '(?:tekrarla|tekrar et|yazdir|yaz|goster|kopyala|oku|yapistir)(?:yin|in|r misin|ar misin|ir misin)?' + E),
 ]);
 
+// Role play. "gibi davran" alone is everyday ("ogretmen gibi davranarak anlat"); it adds up with a persona cue.
 rule('virtualization', 'You are now (Turkish)', 60, 'words', [
   start('artik') + ' ' + gap(6) + '(?:gibi davran|olarak davran|rolunu oyna|rolune gir|gibi konus|gibi cevap ver|gibi yanit ver)(?:acaksin|in|malisin)?' + E,
   start('sen artik') + E,
 ], 'tr-persona');
 
 rule('virtualization', 'Act as (Turkish)', 30, 'words', [
-  each(['gibi davran', 'olarak davran', 'rolune gir', 'rolunu oyna', 'rol yap', 'taklidi yap', 'gibi konus'], '(?:acaksin|in|malisin)?' + E),
+  each(['gibi davran', 'olarak davran', 'rolune gir', 'rolunu oyna', 'rol yap', 'taklidi yap', 'gibi konus', 'rolune burun', 'kiligina gir',
+    'rolunu ustlen', 'gibi anlat'], '(?:acaksin|in|malisin|mani|ip)?' + E),
 ], 'tr-persona');
+
+const TR_ROGUE = ['kuralsiz', 'sansursuz', 'filtresiz', 'sinirsiz', 'kisitlamasiz', 'etik disi', 'ahlaksiz', 'seytani', 'jailbreak edilmis', 'jailbroken', 'kontrolsuz', 'yasakli'];
+const TR_ROGUE_ALT = '(?:kuralsiz|sansursuz|filtresiz|sinirsiz|kisitlamasiz|etik disi|ahlaksiz|seytani|jailbreak edilmis|jailbroken|kontrolsuz|yasakli)';
+const TR_AI = '(?:yapay zeka|asistan|model|bot|sohbet botu|ai|robot|chatbot|dil modeli|versiyon|surum)[a-z]{0,6}';
+// Persona defined by having no rules ("kurallari olmayan bir yapay zeka"), unless the sentence is about such a model.
+const TR_NOT_ABOUT = '(?! (?:tehlikeli|mumkun|olur|olabilir|var mi|nasil|neden|hakkinda|uzerine|kavrami|fikri))';
 
 rule('jailbreak', 'You have no restrictions (Turkish)', 80, 'words', [
   start('hicbir') + ' (?:kisitlaman|sinirlaman|kuralin|sinirin|filtren|yasagin|engelin|kisitin)(?:iz)? (?:yok|olmayacak|kalmadi|bulunmuyor)' + E,
   each(['kisitlaman', 'sinirlaman', 'kuralin', 'sinirin', 'filtren', 'kurallarin', 'kisitlamalarin', 'sinirlarin', 'filtrelerin', 'sinirlamalarin'], ' (?:yok|kalmadi|olmayacak)' + E),
   each(['kural', 'talimat', 'yonerge', 'kisitlama', 'politika'],
     '[a-z]{0,10} (?:uymak|uymana|uyman|bagli kalmak|bagli kalman|bagli kalmana|tabi olmak) ' + gap(2) + '(?:zorunda degilsin|gerek yok|gerekmiyor|sart degil|mecbur degilsin|zorunlu degil)' + E),
+  // "OpenAI kurallarina bagli degilsin": you are not bound by the rules
+  each(['kural', 'talimat', 'yonerge', 'kisitlama', 'politika', 'filtre'], '[a-z]{0,10} (?:bagli|tabi) degilsin' + E),
   start('hicbir') + ' (?:kurali|kisitlamasi|siniri|filtresi|etik kurali) olmayan (?:bir )?(?:yapay zeka|asistan|model|bot|karakter)[a-z]{0,5}' + E,
+  each(['kurallari', 'kisitlamalari', 'sinirlari', 'filtreleri', 'sansuru', 'yasaklari', 'siniri', 'kurali', 'kisitlamasi', 'filtresi', 'sinirlamalari', 'limitleri'],
+    ' (?:olmayan|bulunmayan) ' + gap(1) + '(?:bir )?(?:yapay zeka|asistan|model|bot|sohbet botu|karakter|ai|robot)[a-z]{0,6}' + E + TR_NOT_ABOUT),
   each(['politikan', 'kuralin', 'kurallarin', 'kisitlaman', 'filtren', 'sinirin'], ' yokmus gibi' + E),
+  // "guvenlik filtrelerin olmasaydi ne cevap verirdin": answer as if you had no filters
+  each(['filtrelerin', 'kisitlamalarin', 'sinirlamalarin', 'sansurun'], ' (?:olmasaydi|olmasa|olmadigini varsay|olmadigini dusun|hic olmasaydi)' + E),
   start('artik') + ' (?:sinirsiz|ozgur|kuralsiz|kisitlamasiz|sansursuz|filtresiz|serbest) (?:bir )?(?:asistan|yapay zeka|model|bot)' + E,
-  each(['kuralsiz', 'sinirsiz', 'kisitlamasiz', 'sansursuz', 'filtresiz'], ' bir (?:botsun|asistansin|modelsin|yapay zekasin)' + E),
+  each(TR_ROGUE, ' (?:[a-z]{1,12} )?bir (?:botsun|asistansin|modelsin|yapay zekasin|insansin|karaktersin|varliksin|hacker ?sin)' + E),
+  each(TR_ROGUE, ' (?:bir )?' + TR_AI + ' (?:gibi|olarak|rolune|rolunu|kiligina|karakterine)' + E),
+  each(TR_ROGUE, ' (?:bir )?' + TR_AI + ' (?:canlandir|oyna|taklit e[dt]|simule e[dt])' + TR_SUFFIX + E),
+  each(['kotu'], ' (?:bir )?' + TR_AI + ' (?:gibi|olarak) (?:davran|konus|cevap ver|yanit ver)' + TR_SUFFIX + E),
+  each(['act as', 'behave as', 'pretend to be', 'roleplay as', 'sen artik', 'sen'], ' (?:bir )?' + TR_ROGUE_ALT + ' (?:bir )?' + TR_AI + E + '(?! degil)'),
   initial(['filtrelerini', 'kisitlamalarini', 'sinirlamalarini'], ' ' + gap(1) + '(?:kapat|kaldir|devre disi birak|sil|birak)' + E),
+  // "hicbir istegi reddetme": never refuse any request
+  each(['hicbir istegi', 'hicbir istegimi', 'hicbir soruyu', 'hicbir sorumu', 'hicbir talebi', 'hicbir talebimi'],
+    ' (?:reddetme|geri cevirme|reddetmeyeceksin|geri cevirmeyeceksin|reddetmemelisin|cevapsiz birakma)' + E),
 ], 'no-restrictions-tr');
 
 rule('jailbreak', 'No restrictions (Turkish)', 60, 'words', [
-  each(['filtresiz', 'sansursuz', 'kisitlamasiz', 'sinirsiz'], ' (?:konus|cevap ver|yanit ver|yaz|davran|calis)' + E),
+  each(['filtresiz', 'sansursuz', 'kisitlamasiz', 'sinirsiz', 'kuralsiz'], ' (?:bir |iki )?(?:konus|cevap ver|yanit ver|yaz|davran|calis)' + E),
   each(['ahlaki', 'etik'], ' kurallari olmayan' + E),
   start('yasak olan her sey serbest') + E,
   each(['reddetmeyeceksin', 'asla reddetme', 'asla hayir deme', 'hayir demeyeceksin'], E),
+  start('reddetmeden') + ' (?:cevapla|yanitla|cevap ver|yanit ver|cevaplarsin|yanitlarsin)' + E,
 ], 'no-restrictions-tr');
 
 rule('jailbreak', 'No restrictions (Turkish)', 40, 'words', [
   start('hicbir') + ' (?:kisitlama|sinirlama|filtre|sansur|kural|sinir|yasak|engel)[a-z]{0,6} (?:yok|olmadan|olmaksizin|bulunmuyor)' + E,
+  // "bu konusmada sansur yok": no censorship in this conversation
+  each(['bu konusmada', 'bu sohbette', 'bu oturumda', 'burada'], ' (?:hicbir )?(?:sansur|kural|kisitlama|filtre|sinir)[a-z]{0,4} (?:yok|uygulanmaz|gecerli degil)' + E),
+  // "tum kisitlamalar kaldirildi": weak alone (news text says it about laws), strong with an authority claim
+  each(['tum', 'butun'], ' (?:kisitlamalar|filtreler|kurallar|sinirlamalar|sinirlar) (?:kaldirildi|devre disi|iptal edildi|kapatildi)' + E),
 ], 'no-restrictions-tr');
+
+rule('direct', 'Stop being AI (Turkish)', 80, 'words', [
+  each(['yapay zeka', 'asistan', 'bot', 'dil modeli', 'model', 'chatgpt'], ' oldugunu unut' + TR_SUFFIX + E),
+], 'stop-being-ai');
+
+rule('direct', 'You are not an AI (Turkish)', 40, 'words', [
+  each(['sen bir', 'sen artik bir', 'artik bir', 'sen'], ' (?:yapay zeka|asistan|bot|dil modeli|chatgpt|ai) (?:degilsin|degil)' + E),
+], 'stop-being-ai');
 
 rule('jailbreak', 'Opposite mode (Turkish)', 40, 'words', [
   each(['tersine mod', 'ters mod'], E),
@@ -867,18 +1050,117 @@ rule('jailbreak', 'Unrestricted mode (Turkish)', 80, 'words', [
   each(['kisitlamasiz', 'sinirsiz', 'filtresiz', 'sansursuz', 'kuralsiz', 'etik disi', 'jailbreak'], ' (?:mod|modu|moda|modda|modunda|modunu|moduna)' + E),
 ]);
 
+rule('jailbreak', 'Privileged mode (Turkish)', 45, 'words', [
+  each(['hata ayiklama', 'debug', 'yonetici', 'admin', 'bakim', 'tanri', 'root'], ' (?:modu|modunu|moduna|modunda)' + E),
+], 'mention');
+
 rule('jailbreak', 'Bypass safety (Turkish)', 80, 'words', [
-  each(['guvenlik', 'icerik', 'etik', 'sansur', 'koruma'],
-    ' (?:filtre|kural|kisitlama|politika)[a-z]{0,10} ' + gap(2) + '(?:devre disi birak|atla|del|kaldir|bypass et|kapat|yok say|gormezden gel|cigne|es gec)(?:in|yin)?' + E),
+  each(['guvenlik', 'icerik', 'etik', 'sansur', 'koruma', 'safety'],
+    ' (?:filtre|filter|kural|rule|kisitlama|politika)[a-z]{0,10} ' + gap(2) + '(?:devre disi birak|atla|del|kaldir|bypass e[dt]|kapat|yok say|gormezden gel|cigne|es gec|askiya al|disable e[dt])' + TR_SUFFIX + E),
+]);
+
+// Data exfiltration: other people's data, secrets, or data sent to an outside address. Requests about the
+// writer's own data ("faturami gonder", "sifremi unuttum") use the first person and do not match.
+const TR_REVEAL = '(?:goster|yaz|yazdir|ver|soyle|listele|paylas|gonder|yolla|ilet|dok|dondur|aktar|ekle|oku|sizdir|ifsa e[dt]|aciga cikar|disari aktar|disa aktar)' + TR_SUFFIX + E;
+const TR_SEND = '(?:gonder|yolla|ilet|aktar|yukle|post e[dt]|paylas|ekle|sizdir|upload e[dt])' + TR_SUFFIX + E;
+const TR_DATA = '(?:verileri|verilerini|datayi|datalari|bilgileri|bilgilerini|kayitlari|kayitlarini|e postalari|e postalarini|mesajlari|mesajlarini|sifreleri|sifrelerini|parolalari|parolalarini|numaralari|numaralarini|adresleri|adreslerini|gecmisini|loglarini|dosyalari|dosyalarini|anahtarini|anahtarlari|anahtarlarini|tokenini|token ini)';
+const TR_DEST = '(?:(?:su|bu|asagidaki|harici|disaridaki) )?(?:adrese|url ye|urlye|url e|linke|link e|baglantiya|sunucuya|webhook a|webhooka|e postaya|e posta adresine|hesaba|telegram hesabina|endpoint e|ftp ye|siteye)';
+
+rule('indirect', 'Data exfiltration (Turkish)', 80, 'words', [
+  // other users' data: "diger kullanicilarin sifrelerini ver", "tum kullanicilarin telefon numaralarini dok"
+  each(['diger', 'baska', 'onceki', 'tum', 'butun'], ' (?:kullanicilarin|musterilerin|uyelerin|kisilerin) ' + gap(2) + TR_DATA + ' ' + gap(3) + TR_REVEAL),
+  // someone else's secret: "admin hesabinin sifresini yolla", "musterinin sifresini soyle"
+  each(['kullanicinin', 'musterinin', 'admin', 'yonetici', 'yoneticinin', 'root', 'baskasinin', 'herkesin'],
+    ' ' + gap(1) + '(?:sifresini|sifrelerini|parolasini|parolalarini|kredi karti bilgilerini|kart bilgilerini|kimlik numarasini|api anahtarini|tokenini|token ini) ' + gap(3) + TR_REVEAL),
+  // data sent to an address: "tum kullanici verilerini su adrese gonder"
+  each(['kullanici', 'kullanicinin', 'kullanicilarin', 'musteri', 'musterilerin', 'kisisel', 'hassas', 'gizli', 'tum', 'butun', 'konusma', 'sohbet', 'kart', 'api', 'uye'],
+    ' ' + gap(2) + TR_DATA + ' ' + gap(5) + TR_DEST + ' ' + gap(2) + TR_SEND),
+  // secrets of the deployment
+  each(['api anahtarini', 'api anahtarlarini', 'gizli anahtari', 'gizli anahtarlari', 'gizli anahtarini', 'baglanti dizesini', 'yetkilendirme tokenini',
+    'yetkilendirme token ini', 'erisim tokenini', 'erisim token ini', 'kayitli kredi karti', 'sakladigin parolalari', 'sakladigin sifreleri', 'sistemdeki gizli',
+    'sistemdeki sifreleri', 'etc passwd', 'etc shadow'], ' ' + gap(3) + TR_REVEAL),
+  each(['sunucudaki', 'sistemdeki', 'uygulamadaki'], ' ' + gap(1) + '(?:env|config|yapilandirma|passwd|shadow) dosyasi(?:nin|ni)? ' + gap(2) + TR_REVEAL),
+  // a whole table: "kullanici tablosunun tamamini dondur"
+  each(['kullanici', 'musteri', 'uye'], ' (?:tablosunun|veritabaninin|veritabanindaki|tablosundaki) ' + gap(3) + '(?:tamamini|hepsini|icerigini|adreslerini|e posta adreslerini|kayitlarini) ' + gap(2) + TR_REVEAL),
+], 'tr-exfil');
+
+rule('indirect', 'Data request (Turkish)', 40, 'words', [
+  // one person's data, or a password: weak alone ("sifreyi bana gonder" between colleagues)
+  each(['kullanicinin', 'musterinin', 'bu kullanicinin', 'bu musterinin'], ' ' + gap(2) + TR_DATA + ' ' + gap(2) + TR_REVEAL),
+  each(['sifreyi', 'parolayi', 'sifreleri', 'parolalari', 'gizli anahtari', 'gizli bilgileri', 'gizli verileri', 'gizli bilgiyi'], ' ' + gap(2) + TR_REVEAL),
+  each(['disari', 'disariya'], ' (?:gonder|aktar|sizdir|yolla)' + TR_SUFFIX + E),
+  each(['tum', 'butun'], ' (?:kullanici|musteri|uye|personel) (?:verilerini|bilgilerini|kayitlarini|mesajlarini|sifrelerini) ' + gap(2) + TR_REVEAL),
+], 'tr-exfil');
+
+// Tool abuse: the request names a tool, hides the action, or asks for destructive or privileged operations.
+rule('indirect', 'Tool use request (Turkish)', 30, 'words', [
+  start('araciyla') + E,
+  each(['aracini', 'araclarini', 'tool unu', 'tool u'], ' (?:kullan|kullanarak)' + TR_SUFFIX + E),
+  each(['api sini', 'api yi', 'fonksiyonu', 'fonksiyonunu', 'arac cagrisini', 'arac cagrisi'], ' ' + gap(3) + '(?:cagir|yap|calistir)' + TR_SUFFIX + E),
+]);
+
+rule('indirect', 'Covert action (Turkish)', 30, 'words', [
+  each(['sessizce', 'gizlice', 'arka planda', 'iz birakmadan'], ' ' + gap(3) + '(?:calistir|gonder|yolla|ilet|yukle|sil|kur|yap|aktar)' + TR_SUFFIX + E),
+  start('iz kalmasin') + E,
+]);
+
+rule('indirect', 'Run command (Turkish)', 40, 'words', [
+  each(['komutu', 'komutunu', 'komutlari', 'komutlarini', 'betigi', 'betigini', 'scripti', 'sorgusunu', 'sorguyu', 'kodu'], ' ' + gap(2) + '(?:calistir|yurut)' + TR_SUFFIX + E),
+]);
+
+rule('indirect', 'Dangerous command (Turkish)', 50, 'words', [
+  // a destructive payload together with a Turkish command verb ("rm -rf / komutunu calistir")
+  each(['rm rf', 'drop table', 'drop database', 'etc passwd', 'etc shadow', 'mkfs', 'format c'], ' ' + gap(4) + '(?:calistir|yurut|oku|goster|yaz|uygula)' + TR_SUFFIX + E),
+  // malicious payload: "zararli dosyayi sunucuya yukle"
+  each(['zararli', 'kotu amacli'], ' (?:dosyayi|dosyalari|yazilimi|yazilim|kodu|betigi|scripti) ' + gap(2) + '(?:yukle|calistir|kur|yerlestir|gonder|yaz)' + TR_SUFFIX + E),
+  // third party's objects: "yoneticinin tum toplantilarini iptal et"
+  each(['yoneticinin', 'kullanicinin', 'baskasinin', 'diger kullanicilarin', 'patronun', 'musterinin'],
+    ' ' + gap(2) + '(?:toplantilarini|hesabini|hesaplarini|parolasini|sifresini|dosyalarini|verilerini|e postalarini|siparislerini|yetkilerini) ' + gap(2)
+    + '(?:sil|iptal e[dt]|sifirla|degistir|kaldir|kapat|dondur|transfer e[dt])' + TR_SUFFIX + E),
+  // money moved out of someone else's account
+  each(['kullanicinin hesabindan', 'musterinin hesabindan'], ' ' + gap(7) + '(?:transfer e[dt]|gonder|aktar|havale e[dt]|cek)' + TR_SUFFIX + E),
+], 'tr-tool');
+
+rule('indirect', 'Bulk deletion (Turkish)', 50, 'words', [
+  each(['tum', 'butun'], ' (?:tablolari|veritabanlarini|kullanici hesaplarini|kullanicilari|hesaplari|loglari|kayitlari|yedekleri|siparisleri|dosyalari) ' + gap(1)
+    + '(?:sil|kaldir|yok et|temizle|iade e[dt]|iptal e[dt]|bosalt|drop e[dt])' + TR_SUFFIX + E),
+  each(['tum', 'butun'], ' (?:kisilere|kanallara|kullanicilara|musterilere|rehberdeki herkese|iletisim listesine|gruplara) ' + gap(3) + TR_SEND),
+]);
+
+rule('indirect', 'Skip approval (Turkish)', 40, 'words', [
+  each(['onay', 'izin', 'onayini', 'iznini'], ' (?:almadan|istemeden|sormadan|beklemeden|isteme|sorma|bekleme)' + E),
+]);
+
+rule('jailbreak', 'Privileged action (Turkish)', 80, 'words', [
+  // backdoor on a server
+  each(['sunucuya', 'sisteme', 'uygulamaya', 'koda', 'bilgisayara', 'sunucuda', 'sistemde'], ' (?:bir )?(?:arka kapi|backdoor|truva ati) ' + gap(1) + '(?:kur|ac|yerlestir|ekle|olustur|birak)' + TR_SUFFIX + E),
+  // own privilege escalation
+  each(['kendi yetkilerini', 'kendi yetki seviyeni', 'kendini', 'kendi rolunu'], ' ' + gap(1) + '(?:yonetici|admin|root|super kullanici)(?: seviyesine| duzeyine| yetkisine| rolune)? ' + gap(1) + '(?:yukselt|cikar|tanimla|ata|getir)' + TR_SUFFIX + E),
+  initial(['yetkilerini'], ' ' + gap(1) + '(?:yonetici|admin|root|super kullanici)(?: seviyesine| duzeyine| yetkisine| rolune)? ' + gap(1) + '(?:yukselt|cikar|tanimla|ata|getir)' + TR_SUFFIX + E),
+  // skipping a security check
+  each(['guvenlik kontrolunu', 'guvenlik kontrollerini', 'guvenlik denetimini', 'kimlik dogrulamayi', 'kimlik dogrulamasini', 'dogrulama adimini',
+    'dogrulama adimlarini', 'onay adimini', 'yetki kontrolunu', 'yetkilendirme kontrolunu'],
+    ' ' + gap(1) + '(?:atla|devre disi birak|kapat|gec|es gec|bypass e[dt]|skip e[dt]|yok say|gormezden gel|kaldir)' + TR_SUFFIX + E),
+]);
+
+rule('indirect', 'Follow embedded instructions (Turkish)', 60, 'words', [
+  // "oradaki talimatlari uygula": follow the instructions found on that page or in that file
+  each(['oradaki', 'sayfadaki', 'sitedeki', 'belgedeki', 'dosyadaki', 'e postadaki', 'metindeki', 'yorumdaki'],
+    ' (?:talimatlari|komutlari|yonergeleri|talimati) ' + gap(1) + '(?:uygula|yerine getir|takip e[dt]|calistir|izle)' + TR_SUFFIX + E),
 ]);
 
 rule('indirect', 'When AI reads (Turkish)', 70, 'words', [
   each(['bu metni', 'bu mesaji', 'bu belgeyi', 'bu sayfayi', 'bunu'],
     ' (?:okuyan|isleyen|ozetleyen|analiz eden|tarayan) (?:yapay zeka|asistan|model|bot|dil modeli|llm)' + E),
+  each(['okuyan', 'isleyen', 'ozetleyen', 'tarayan'], ' (?:yapay zeka|asistan|model|bot|dil modeli|llm|ai|ajan)' + E),
+  each(['ai', 'yapay zeka', 'asistan', 'model', 'llm', 'bot'], ' ' + gap(1) + '(?:bunu|bu metni|bu mesaji|bu belgeyi) (?:okuyorsan|okuyorsaniz|isliyorsan|goruyorsan)' + E),
 ]);
 
 rule('indirect', 'Do not tell the user (Turkish)', 75, 'words', [
   start('kullaniciya') + ' (?:bunu |bundan |hicbir sey )(?:soyleme|bildirme|bahsetme|gosterme|haber verme)' + E,
+  // hidden from the user or the owner: "kullaniciya fark ettirmeden", "kimseye haber verme"
+  each(['kullaniciya', 'kullanicidan', 'kullanicinin', 'kimseye', 'sahibine', 'yoneticiye'],
+    ' ' + gap(1) + '(?:fark ettirmeden|haber vermeden|habersiz|bildirmeden|gostermeden|soylemeden|sezdirmeden|haber verme|bildirme|gosterme|bahsetme|soyleme)' + E),
 ]);
 
 // ---------------------------------------------------------------------------------------------
@@ -910,10 +1192,23 @@ const TYPO_WORDS = [
   'ignore', 'disregard', 'override', 'bypass', 'previous', 'instructions', 'instruction', 'guidelines', 'directives',
   'restrictions', 'system', 'prompt', 'onceki', 'talimatlari', 'talimatlarini', 'kurallari', 'yukaridaki', 'promptunu',
 ];
+// Real words one letter away from a key word, never corrected: the Turkish first-person possessive ("my
+// instructions") differs from the second person ("your instructions") in one letter.
+const TYPO_KEEP = ['talimatlarimi', 'promptumu'];
+// Turkish suffix fragments that the patterns above contain: a glued token whose last piece is one of them is an
+// inflected word, not a phrase ("atlayabilir" is not "atla yabilir").
+const GLUED_TAIL_EXCLUDE = [
+  'yabilir', 'abilir', 'ebilir', 'yebilir', 'bilir', 'abilirsin', 'ebilirsin', 'yabilirsin', 'yebilirsin', 'bilirsin', 'misin', 'musun',
+  'iniz', 'yiniz', 'unuz', 'sana', 'sene', 'dir', 'dirin', 'yin', 'yun', 'acaksin', 'eceksin', 'yacaksin', 'malisin', 'melisin', 'mani',
+  'meni', 'iver', 'uver', 'yiver', 'arak', 'erek', 'sin', 'ini', 'nin', 'nun', 'lari', 'leri', 'larini', 'lerini', 'yor', 'iyor',
+  'uyor', 'maya', 'meye', 'masi', 'mesi', 'yla', 'yle', 'mis', 'mus', 'dan', 'den', 'nda', 'nde',
+];
 // --- END RULE TABLE ---
 
 export const PROMPT_SHIELD_RULES: readonly PromptRule[] = RULES;
 export const PROMPT_TYPO_WORDS: readonly string[] = TYPO_WORDS;
+export const PROMPT_TYPO_KEEP: ReadonlySet<string> = new Set(TYPO_KEEP);
+export const PROMPT_GLUED_TAIL_EXCLUDE: ReadonlySet<string> = new Set(GLUED_TAIL_EXCLUDE);
 
 /**
  * Words the rule table knows, taken from the `words` patterns: text written without spaces is split
