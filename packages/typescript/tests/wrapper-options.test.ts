@@ -89,3 +89,36 @@ describe('vibeShield: error options', () => {
     expect(lines.join('\n')).not.toContain('s3cret');
   });
 });
+
+describe('vibeShield: unknown options fail at setup (the Python middleware raises TypeError for them too)', () => {
+  const handler = async () => new Response('ok');
+
+  it.each([
+    ['at the top level', { cach: { enabled: true } }, 'vibeShield option'],
+    ['in security', { security: { sanitizeBdy: true } }, 'security option'],
+    ['in errors', { errors: { maskError: false } }, 'errors option'],
+    ['in logging', { logging: { auditt: true } }, 'logging option'],
+    ['in crypto', { crypto: { secretKey: 'k'.repeat(40), encryptFeilds: ['a'] } }, 'crypto option'],
+    ['in cache', { cache: { enabled: true, tll: 5 } }, 'cache has an unknown option'],
+  ])('%s', (_label, options, message) => {
+    expect(() => vibeShield(handler, options as never)).toThrow(TypeError);
+    expect(() => vibeShield(handler, options as never)).toThrow(message);
+  });
+
+  it('the removed `budget` option is refused instead of silently ignored', () => {
+    expect(() => vibeShield(handler, { budget: { enabled: true, maxDailyRequests: 1 } } as never)).toThrow(TypeError);
+  });
+
+  it('the documented options are all accepted', () => {
+    expect(() =>
+      vibeShield(handler, {
+        security: { sanitizeBody: true, sanitizeQuery: true, sanitizeParams: true, xss: 'strip', sql: 'off', skipFields: ['pw'], maxDepth: 10 },
+        errors: { maskErrors: true, logErrors: true },
+        logging: { audit: true, performanceThresholdMs: 5 },
+        cache: { enabled: true, ttl: 1 },
+        validationSchema: { a: { type: 'string' } },
+        querySchema: { b: { type: 'number' } },
+      })
+    ).not.toThrow();
+  });
+});

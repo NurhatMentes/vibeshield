@@ -251,6 +251,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `req.text()` returns the raw request body, never a sanitized copy, so webhook signatures verify. Sanitization applies to `req.json()` and `req.formData()`.
 - Framework control-flow errors (a string `digest` starting with `NEXT_`, e.g. `redirect()` / `notFound()`) are rethrown instead of becoming a masked 500. Input that cannot be sanitized (too deep, circular) is a `400`, not a `500`.
 - Python middlewares process bodies for every method, reject malformed JSON with `400` when the content type says JSON, forward a JSON body byte-for-byte when sanitization changed nothing, write non-ASCII text unescaped when they do rewrite it, and fix `content-length` after a rewrite. `logging` must be a dict (checked at construction).
+- `vibeShield()` throws a `TypeError` at setup for an unknown option key at the top level and in `security`, `errors` and `logging` (`crypto` and `cache` already did), so a misspelled key can no longer switch a protection off silently. The Python middlewares reject an unknown key in the `logging` dict the same way.
+- `VibeShieldOptions.budget` is removed from the TypeScript type: the wrapper never implemented it (the budget is a `vibeFetch` option), and passing it now throws like any unknown option.
 
 #### Sanitizer
 
