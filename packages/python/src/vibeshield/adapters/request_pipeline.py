@@ -12,6 +12,7 @@ Fail-closed ilkeleri:
 """
 
 import json
+import logging
 from types import MappingProxyType
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import parse_qsl, urlencode
@@ -46,9 +47,21 @@ from ..core.validation.request_validation import (
     validation_error_body,
 )
 from ..core.sanitization.sanitizer import VibeShieldSanitizationError, sanitize, sanitize_query_pairs
-from ..core.crypto.crypto import process_crypto_fields
+from ..core.crypto.crypto import (
+    BytesInput,
+    FieldCryptoSettings,
+    VibeShieldCryptoError,
+    decrypt_json_text,
+    encrypt_field_value,
+    process_crypto_fields,
+    resolve_field_crypto_settings,
+)
 
 DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024
+# Alan çözme için belleğe alınan JSON yanıtının üst sınırı.
+DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024
+
+_logger = logging.getLogger("VibeShield")
 
 # Uygulamanın imza doğrulaması için ham gövdeye ulaştığı anahtar (ASGI `scope`, WSGI `environ`).
 RAW_BODY_KEY = "vibeshield.raw_body"
@@ -99,7 +112,7 @@ class MiddlewareOptions:
         cache_enabled: bool = False,
         cache_ttl: Optional[float] = None,
         key_generator: Optional[Callable[[Dict[str, str]], str]] = None,
-        crypto_secret: Optional[str] = None,
+        crypto_secret: Optional[BytesInput] = None,
         crypto_fields: Optional[List[str]] = None,
         validation_schema: Optional[Dict[str, Any]] = None,
         logging: Optional[Mapping[str, Any]] = None,
@@ -110,6 +123,9 @@ class MiddlewareOptions:
         max_entry_bytes: int = DEFAULT_MAX_ENTRY_BYTES,
         cache_store: Optional[VibeShieldCache] = None,
         credential_headers: Sequence[str] = DEFAULT_CREDENTIAL_HEADERS,
+        crypto_allow_plaintext: bool = True,
+        crypto_allow_legacy_ciphertext: bool = False,
+        crypto_max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
     ):
         if logging is not None and not isinstance(logging, Mapping):
             raise TypeError('logging must be a dict such as {"audit": True, "performance_threshold_ms": 200}')
@@ -118,9 +134,15 @@ class MiddlewareOptions:
         ):
             raise TypeError("max_body_bytes must be a positive integer or None (no limit)")
         assert_valid_source_schemas({"body": validation_schema, "query": query_schema})
-        if crypto_fields and not (isinstance(crypto_secret, str) and crypto_secret):
-            # Anahtarsız alan listesi alanları sessizce düz metin bırakırdı.
-            raise TypeError("crypto_fields is set but crypto_secret is not a non-empty str")
+        self.crypto_settings = _resolve_crypto(
+            crypto_secret, crypto_fields, crypto_allow_plaintext, crypto_allow_legacy_ciphertext
+        )
+        self.crypto_options = {
+            "allow_plaintext": crypto_allow_plaintext,
+            "allow_legacy_ciphertext": crypto_allow_legacy_ciphertext,
+        }
+        assert_positive_integer(crypto_max_response_bytes, "crypto_max_response_bytes")
+        self.crypto_max_response_bytes = crypto_max_response_bytes
 
         self.cache = _resolve_cache(cache_enabled, cache_ttl, cache_limit, cache_store)
         if not isinstance(vary_by_credentials, bool):
@@ -137,7 +159,7 @@ class MiddlewareOptions:
         self.max_entry_bytes = max_entry_bytes
         self.key_generator = key_generator
         self.crypto_secret = crypto_secret
-        self.crypto_fields = crypto_fields or []
+        self.crypto_fields = list(crypto_fields or [])
         self.validation_schema = validation_schema
         self.query_schema = query_schema
         self.logging = logging
@@ -145,7 +167,7 @@ class MiddlewareOptions:
 
     @property
     def crypto_active(self) -> bool:
-        return bool(self.crypto_secret and self.crypto_fields)
+        return self.crypto_settings is not None
 
     def exceeds_limit(self, size: int) -> bool:
         return self.max_body_bytes is not None and size > self.max_body_bytes
@@ -153,6 +175,35 @@ class MiddlewareOptions:
     def check_body_size(self, size: int) -> None:
         if self.exceeds_limit(size):
             raise _payload_too_large(self.max_body_bytes)
+
+
+def _resolve_crypto(
+    secret: Any, fields: Any, allow_plaintext: Any, allow_legacy_ciphertext: Any
+) -> Optional[FieldCryptoSettings]:
+    """
+    Şifreleme seçeneklerini kurulumda doğrular ve ayarları döner (alan yoksa şifreleme kapalıdır: `None`;
+    anahtar aranmaz). Alan listesi kullanılamaz bir anahtarla verilirse alanlar sessizce düz metin
+    kalırdı; reddedilir.
+    """
+    if fields is not None and (
+        not isinstance(fields, (list, tuple)) or any(not isinstance(name, str) or not name for name in fields)
+    ):
+        raise TypeError("[VibeShield] crypto_fields must be a list of non-empty strings")
+    for name, value in (
+        ("crypto_allow_plaintext", allow_plaintext),
+        ("crypto_allow_legacy_ciphertext", allow_legacy_ciphertext),
+    ):
+        if not isinstance(value, bool):
+            raise TypeError(f"[VibeShield] {name} must be a bool")
+    if not fields:
+        return None
+    try:
+        return resolve_field_crypto_settings(fields, secret, allow_plaintext, allow_legacy_ciphertext)
+    except VibeShieldCryptoError:
+        raise TypeError(
+            "[VibeShield] crypto_fields is set but crypto_secret is not a str of at least 32 characters "
+            "(or bytes of at least 32 bytes)"
+        ) from None
 
 
 def _resolve_cache(enabled: Any, ttl: Any, limit: Any, store: Any) -> Optional[VibeShieldCache]:
@@ -288,8 +339,7 @@ def body_strategy(content_type: Optional[str], options: MiddlewareOptions) -> st
 
     - JSON bildirilen gövdeler ve formlar belleğe alınır (`BUFFER`).
     - Şema tanımlıyken başka hiçbir tip kabul edilmez; okunmadan reddedilir (`STREAM` + denetim).
-    - multipart okunmadan akar (`STREAM`).
-    - Geri kalan her tipte ilk anlamlı bayta bakılır (`PEEK`): çatılar `request.json()` /
+    - Geri kalan her tipte (multipart dahil) ilk anlamlı bayta bakılır (`PEEK`): çatılar `request.json()` /
       `get_json(force=True)` ile içerik tipine bakmadan JSON ayrıştırabildiği için `{` ya da `[`
       ile başlayan gövde belleğe alınıp temizlenir; diğerleri bayt bayt akmaya devam eder.
     """
@@ -300,8 +350,8 @@ def body_strategy(content_type: Optional[str], options: MiddlewareOptions) -> st
     kind = media_type(content_type)
     if kind == _FORM_MEDIA_TYPE:
         return BUFFER
-    if kind.startswith("multipart/"):
-        return STREAM
+    # multipart de buraya düşer: `multipart/form-data` diye etiketlenmiş bir JSON gövdesi eskiden
+    # temizlenmeden ve şifrelenmeden geçiyordu. Gerçek multipart gövdesi `--sınır` ile başlar ve akar.
     return PEEK
 
 
@@ -324,13 +374,20 @@ def check_unbuffered_body(method: str, content_type: Optional[str], has_body: bo
         raise _bad_request_from("body", [{"field": "", "message": body.message}])
 
 
-def _sanitize_form(raw: bytes) -> bytes:
+def _sanitize_form(raw: bytes, options: MiddlewareOptions) -> bytes:
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise _bad_request("Malformed form body") from None
     pairs = parse_qsl(text, keep_blank_values=True)
     sanitized = sanitize_query_pairs(pairs)
+    settings = options.crypto_settings
+    if settings is not None and any(name in settings.fields for name, _value in sanitized):
+        # Adı şifreli alan listesinde olan form alanları da şifrelenir (JSON gövdesiyle aynı kural).
+        sanitized = [
+            (name, encrypt_field_value(value, name, settings) if name in settings.fields else value)
+            for name, value in sanitized
+        ]
     return raw if sanitized == pairs else urlencode(sanitized).encode("utf-8")
 
 
@@ -346,6 +403,16 @@ def _read_unvalidated_json(raw: bytes, content_type: Optional[str]) -> Optional[
     if not declared_json and not isinstance(data, (dict, list)):
         return None
     return JsonBody("json", data=data, has_duplicate_keys=duplicates)
+
+
+def _encrypt_request_fields(data: Any, options: MiddlewareOptions) -> Any:
+    try:
+        return process_crypto_fields(data, options.crypto_fields, True, options.crypto_secret, **options.crypto_options)
+    except VibeShieldCryptoError as error:
+        if error.code == "invalid_plaintext":
+            # Eşi olmayan vekil kod noktası UTF-8 olarak yazılamaz: istemci hatasıdır (400).
+            raise _bad_request_from("body", [{"field": "", "message": INVALID_JSON_BODY}]) from None
+        raise
 
 
 def process_body(raw: bytes, content_type: Optional[str], method: str, options: MiddlewareOptions) -> bytes:
@@ -364,11 +431,12 @@ def process_body(raw: bytes, content_type: Optional[str], method: str, options: 
     else:
         if not raw:
             return raw
-        if media_type(content_type) == _FORM_MEDIA_TYPE:
-            return _sanitize_form(raw)
-        body = _read_unvalidated_json(raw, content_type)
+        is_form = media_type(content_type) == _FORM_MEDIA_TYPE
+        # Form diye etiketlenmiş bir JSON gövdesi de (çatılar içerik tipine bakmadan ayrıştırır) JSON
+        # olarak temizlenir ve şifrelenir; aksi halde düz metin olarak saklanırdı.
+        body = _read_unvalidated_json(raw, content_type) if not is_form or looks_like_json(raw) else None
         if body is None:
-            return raw
+            return _sanitize_form(raw, options) if is_form else raw
 
     try:
         clean = sanitize(body.data)
@@ -385,7 +453,7 @@ def process_body(raw: bytes, content_type: Optional[str], method: str, options: 
     changed = body.has_duplicate_keys or clean != body.data
     try:
         if options.crypto_active:
-            clean = process_crypto_fields(clean, options.crypto_fields, True, options.crypto_secret)
+            clean = _encrypt_request_fields(clean, options)
             changed = True
         if not changed:
             return raw
@@ -422,15 +490,54 @@ def rejection_for(error: BaseException) -> Optional[RequestRejected]:
 
 
 def decrypt_json_response(body: bytes, content_type: Optional[str], options: MiddlewareOptions) -> Optional[bytes]:
-    """Şifreli alanları çözer; yanıt JSON değilse ya da çözülemiyorsa `None` döner (gövde aynen kalır)."""
+    """
+    JSON yanıtındaki şifreli alanları çözer ve yeni gövdeyi döner. Hiçbir değer çözülmediyse (yanıt JSON
+    değil, ayrıştırılamıyor ya da şifreli değer taşımıyor) `None` döner ve özgün baytlar aynen kalır.
+    Çözülen değerler metinde yerinde değiştirilir; geri kalan her şey (anahtarlar, büyük sayılar, sıra)
+    korunur. `crypto_allow_plaintext=False` iken çözülemeyen alan `VibeShieldCryptoError` fırlatır:
+    çağıran bunu maskeli 500 olarak yanıtlar.
+    """
     if not options.crypto_active or not is_json_content_type(content_type):
         return None
     try:
-        data = json.loads(body.decode("utf-8"))
-        decrypted = process_crypto_fields(data, options.crypto_fields, False, options.crypto_secret)
-        return json.dumps(decrypted).encode("utf-8")
-    except Exception:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
         return None
+    result = decrypt_json_text(text, options.crypto_settings)
+    if result is None or result.decrypted == 0:
+        return None
+    return result.text.encode("utf-8")
+
+
+class ResponseTooLarge(Exception):
+    """JSON yanıtı `crypto_max_response_bytes` sınırını aşıyor ve düz metne izin yok: maskeli 500."""
+
+
+def oversized_response(options: MiddlewareOptions) -> None:
+    """Sınırı aşan JSON yanıtı: katı kipte hata; aksi halde uyarı yazılır ve yanıt çözülmeden iletilir."""
+    limit = options.crypto_max_response_bytes
+    if not options.crypto_settings.allow_plaintext:
+        raise ResponseTooLarge(f"response exceeds crypto_max_response_bytes ({limit})")
+    _logger.error(
+        "[VibeShield] crypto: JSON response larger than crypto_max_response_bytes (%d) was passed through "
+        "without field decryption", limit,
+    )
+
+
+def buffers_response(options: MiddlewareOptions, content_type: Optional[str], content_length: Any) -> bool:
+    """
+    Yanıt, alanları çözmek için belleğe alınacak mı? Yalnızca şifreleme açıkken ve JSON yanıtlarda.
+    Bildirilen uzunluğu sınırı aşan yanıt belleğe alınmaz (bkz. `oversized_response`).
+    """
+    if not options.crypto_active or not is_json_content_type(content_type):
+        return False
+    if isinstance(content_length, bytes):
+        content_length = content_length.decode("latin-1")
+    declared = str(content_length).strip() if content_length is not None else ""
+    if declared.isascii() and declared.isdigit() and int(declared) > options.crypto_max_response_bytes:
+        oversized_response(options)
+        return False
+    return True
 
 
 def with_content_length(headers: List[Tuple[Any, Any]], length: int) -> List[Tuple[Any, Any]]:

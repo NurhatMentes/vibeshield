@@ -54,8 +54,26 @@ export { validatePasswordMiddleware } from './adapters/http/password-validator.j
 export type { PasswordContext, PasswordValidationResult, PasswordPolicyOptions, PasswordStrength } from './core/auth/password-protector.js';
 export type { PasswordMiddlewareOptions } from './adapters/http/password-validator.js';
 
-export { detectPromptInjection, sanitizeForLLM, detectPromptLeak, detectJailbreak, generateCanaryToken, PromptShield } from './core/ai/prompt-shield.js';
-export type { PromptShieldResult, PromptShieldOptions, CanaryToken } from './core/ai/prompt-shield.js';
+export { detectPromptInjection, sanitizeForLLM, detectPromptLeak, detectJailbreak, generateCanaryToken, appendCanary, PromptShield } from './core/ai/prompt-shield.js';
+export type {
+  PromptShieldResult, PromptShieldOptions, CanaryToken, PromptThreat, PromptRiskLevel, PromptCategory,
+  CustomPattern, CustomPatterns, PatternItem, PayloadScanOptions, SanitizeForLLMResult,
+} from './core/ai/prompt-shield.js';
 export { promptShieldMiddleware } from './adapters/http/prompt-shield-middleware.js';
 export type { PromptShieldMiddlewareOptions } from './adapters/http/prompt-shield-middleware.js';
 
+
+export {
+  encryptAES,
+  decryptAES,
+  generateHMAC,
+  verifyHMAC,
+  hashPassword,
+  hashPasswordAsync,
+  verifyPassword,
+  verifyPasswordAsync,
+  needsRehash,
+  processCryptoFields,
+  VibeShieldCryptoError,
+} from './core/crypto/crypto.js';
+export type { BytesInput, CryptoErrorCode, DecryptOptions, EncryptOptions, FieldCryptoOptions, HashPasswordOptions } from './core/crypto/crypto.js';
