@@ -136,19 +136,22 @@ except VibeShieldAuthorizationError as e:
 
 
 # --- 3. Static Scanner Demonstration ---
-print("\n--- 3. Static Authorization Scanner ---")
+print("\n--- 3. Static Authorization Scanner (heuristic) ---")
 
 unsafe_code = """
 @app.route("/admin/delete-database")
 def delete_db():
-    # Dangerous admin endpoint without auth guard!
+    # require_role is only mentioned in this comment
     db.drop_all()
 
 @app.get("/api/users/{user_id}")
 def get_user_profile(user_id: int):
-    # IDOR Vulnerable! Missing ownership check
     return db.query_user(user_id)
-"""
+
+@app.get("/posts/{slug}")
+def get_post(slug: str):
+    return db.query_post(slug)
+""".strip()
 
 safe_code = """
 @require_role("admin")
@@ -160,17 +163,22 @@ def delete_db():
 @app.get("/api/users/{user_id}")
 def get_user_profile(user_id: int):
     return db.query_user(user_id)
-"""
+""".strip()
 
-print("Scanning Unsafe Code Block:")
+print("Scanning the unguarded block (expected: admin route on line 1, user route on line 6; the read-only post route on")
+print("line 10 is a warning because nothing in the block shows any authentication):")
 scan_result = detect_missing_auth_middleware(unsafe_code)
-print(f"  Safe: {scan_result['safe']}")
 for finding in scan_result["findings"]:
-    print(f"  - [{finding['severity'].upper()}] Line {finding['line']}: {finding['pattern']}")
-    print(f"    Code: {finding['original_code']}")
+    print(f"  - [{finding['severity'].upper()}] Line {finding['line']}: {finding['rule']}: {finding['pattern']}")
+    print(f"    Excerpt: {finding['excerpt']}")
     print(f"    Suggestion: {finding['suggestion']}")
+reported = [(finding["rule"], finding["line"]) for finding in scan_result["findings"]]
+if reported != [("auth-admin-route", 1), ("auth-object-route", 6), ("auth-unguarded-route", 10)]:
+    raise SystemExit(f"unexpected scan result: {reported}")
 
-print("\nScanning Safe Code Block:")
+print("\nScanning the guarded block (expected: no findings):")
 scan_result_safe = detect_missing_auth_middleware(safe_code)
-print(f"  Safe: {scan_result_safe['safe']}")
 print(f"  Findings Count: {len(scan_result_safe['findings'])}")
+if not scan_result_safe["safe"]:
+    raise SystemExit("the guarded block was reported")
+print("  The scanner only sees guards written in the same file; treat its output as review hints.")

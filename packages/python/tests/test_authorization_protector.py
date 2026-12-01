@@ -127,6 +127,10 @@ def test_ownership_missing_user_role():
 
 # --- Static Scanner Tests ---
 
+def _rules(code, language=None):
+    return [(f["rule"], f["line"]) for f in detect_missing_auth_middleware(code, language=language)["findings"]]
+
+
 def test_scanner_empty_code():
     res = detect_missing_auth_middleware("")
     assert res["safe"] is True
@@ -141,7 +145,8 @@ def test_scanner_admin_route_missing_auth():
     """
     res = detect_missing_auth_middleware(code)
     assert res["safe"] is False
-    assert any(f["pattern"] == "Missing Auth in Admin Route" for f in res["findings"])
+    assert [(f["rule"], f["line"], f["severity"]) for f in res["findings"]] == [("auth-admin-route", 2, "critical")]
+    assert res["findings"][0]["pattern"] == "Admin route without a visible authentication or role check"
 
 
 def test_scanner_admin_route_with_auth():
@@ -151,9 +156,7 @@ def test_scanner_admin_route_with_auth():
     def admin_dashboard():
         return "Welcome"
     """
-    res = detect_missing_auth_middleware(code_decorator)
-    rule_1_findings = [f for f in res["findings"] if f["pattern"] == "Missing Auth in Admin Route"]
-    assert len(rule_1_findings) == 0
+    assert detect_missing_auth_middleware(code_decorator)["safe"] is True
 
 
 def test_scanner_sensitive_user_route_missing_ownership():
@@ -163,7 +166,7 @@ def test_scanner_sensitive_user_route_missing_ownership():
         return {}
     """
     res = detect_missing_auth_middleware(code)
-    assert any(f["pattern"] == "Missing Ownership Check" for f in res["findings"])
+    assert [(f["rule"], f["severity"]) for f in res["findings"]] == [("auth-object-route", "warning")]
 
 
 def test_scanner_sensitive_user_route_with_ownership():
@@ -173,9 +176,7 @@ def test_scanner_sensitive_user_route_with_ownership():
     def get_user(user_id: int):
         return {}
     """
-    res = detect_missing_auth_middleware(code)
-    rule_2_findings = [f for f in res["findings"] if f["pattern"] == "Missing Ownership Check"]
-    assert len(rule_2_findings) == 0
+    assert detect_missing_auth_middleware(code)["safe"] is True
 
 
 def test_scanner_route_handler_missing_auth():
@@ -185,7 +186,8 @@ def test_scanner_route_handler_missing_auth():
         return []
     """
     res = detect_missing_auth_middleware(code)
-    assert any(f["pattern"] == "Route Handler Missing Auth" for f in res["findings"])
+    assert res["safe"] is False
+    assert any(f["rule"] == "auth-unguarded-route" for f in res["findings"])
 
 
 def test_scanner_route_handler_with_auth():
@@ -196,8 +198,40 @@ def test_scanner_route_handler_with_auth():
         return []
     """
     res = detect_missing_auth_middleware(code)
-    rule_3_findings = [f for f in res["findings"] if f["pattern"] == "Route Handler Missing Auth"]
+    rule_3_findings = [f for f in res["findings"] if f["rule"] == "auth-unguarded-route"]
     assert len(rule_3_findings) == 0
+    assert res["safe"] is True
+
+
+def test_scanner_state_changing_route_is_reported_per_route():
+    """A state-changing handler is judged by its own code, not by the rest of the file (audit AZ-11)."""
+    code = """
+    @app.post("/posts")
+    def create_post():
+        return []
+
+    @app.post("/comments")
+    @require_auth(roles=['user'])
+    def create_comment():
+        return []
+
+    @app.get("/posts")
+    def get_posts():
+        return []
+    """
+    assert _rules(code) == [("auth-state-changing-route", 2)]
+
+
+def test_scanner_guard_word_in_comment_or_depends_is_not_a_guard():
+    """Audit AZ-11: a comment, or `Depends(...)` on something that is not a guard, used to hide the finding."""
+    assert _rules("# TODO: login_required\n@app.route('/admin')\ndef admin():\n    pass") == [("auth-admin-route", 2)]
+    code = "@app.delete('/orders/{order_id}')\ndef remove(order_id: int, db = Depends(get_db)):\n    pass"
+    assert _rules(code) == [("auth-state-changing-route", 1)]
+
+
+def test_scanner_javascript_source():
+    code = "app.patch('/admin/users/:id', (req, res) => res.send('x'));\napp.get('/posts/:slug', showPublicPost);"
+    assert _rules(code, "javascript") == [("auth-admin-route", 1)]
 
 
 # --- Decorator Tests ---

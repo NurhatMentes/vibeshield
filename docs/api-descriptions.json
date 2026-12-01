@@ -78,7 +78,28 @@
       "description": "Thrown by `enforceCorsPolicy` in production when the configuration has errors."
     },
     "detectRcePatterns": {
-      "description": "Heuristic source scanner for remote-code-execution patterns (`eval`, `exec`, `child_process`, ...)."
+      "description": "Experimental heuristic source scanner for code-execution sinks (`eval`, `Function`, `child_process`, `vm`; Python `eval` / `exec`, shell commands, `subprocess` with `shell=True`). Not a replacement for a SAST tool."
+    },
+    "STATIC_DETECTOR_RULES": {
+      "description": "The rule table behind the three static detectors: id, language, detectors, severity, description, suggestion and pattern of every rule."
+    },
+    "DetectionResult": {
+      "description": "Result of a static detector: `safe`, `heuristic` (always true), `complete` and the findings."
+    },
+    "Finding": {
+      "description": "One finding of a static detector: rule id, line, severity, description, suggestion and a bounded one-line excerpt."
+    },
+    "FindingSeverity": {
+      "description": "Severity of a static-detector finding: `critical`, `high` or `warning`."
+    },
+    "ScanLanguage": {
+      "description": "Source language a static detector can read: `javascript`, `typescript` or `python`."
+    },
+    "StaticDetectorRule": {
+      "description": "One row of `STATIC_DETECTOR_RULES`."
+    },
+    "StaticScanOptions": {
+      "description": "Options of the static detectors: `language` and `maxLength`."
     },
     "validateUrl": {
       "description": "Static SSRF check of a URL (no network): scheme, credentials, host spelling and blocked address ranges."
@@ -120,7 +141,7 @@
       "description": "Parses JSON with size and depth limits, without `__proto__` keys and non-finite numbers."
     },
     "detectUnsafeDeserialization": {
-      "description": "Heuristic, line-based source scanner for unsafe deserialization calls."
+      "description": "Experimental heuristic source scanner for unsafe deserialization (`node-serialize`, `eval(json)`; Python `pickle`, unsafe `yaml.load`, ...). Follows import aliases and ignores comments and strings."
     },
     "VibeShieldDeserializationError": {
       "description": "Thrown when a JSON body or payload violates the safe-parsing limits."
@@ -177,7 +198,7 @@
       "description": "True when the user owns the resource (or is an admin); false when the owner cannot be determined."
     },
     "detectMissingAuthMiddleware": {
-      "description": "Heuristic source scanner for route definitions without an auth middleware."
+      "description": "Experimental heuristic source scanner for admin, state-changing and object-by-id routes that show no authentication check in the same file."
     },
     "createPermissionMatrix": {
       "description": "Builds a permission matrix from role -> resource -> actions, merged over the defaults."

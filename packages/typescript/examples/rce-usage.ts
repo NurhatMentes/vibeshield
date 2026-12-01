@@ -1,97 +1,123 @@
 /**
  * VibeShield RCE Pattern Detector — Usage Example
  *
- * This file demonstrates how to use the RCE Pattern Detector to analyze
- * source code files for potential Remote Code Execution vulnerabilities.
+ * `detectRcePatterns` is an experimental heuristic over source text. It points at places worth a
+ * look; it is not a replacement for a SAST tool or code review, and "no findings" does not mean
+ * the code is safe.
  *
- * Run with: npx tsx examples/rce-usage.ts
+ * Every case below states the rule ids it expects. The script exits with an error when the
+ * detector reports something else, so the labels cannot drift from what really happens.
+ *
+ * Run with: npx vite-node examples/rce-usage.ts
  */
 
-import { detectRcePatterns } from '../src/index.js';
+import { detectRcePatterns, STATIC_DETECTOR_RULES } from '../src/index.js';
 
 console.log('=============================================================');
-console.log('🛡️ VIBESHIELD RCE PATTERN DETECTOR DEMO');
+console.log('🛡️ VIBESHIELD RCE PATTERN DETECTOR DEMO (heuristic)');
 console.log('=============================================================\n');
 
-// Helper to log detection results
-function runAnalysis(caseName: string, code: string) {
+function runAnalysis(caseName: string, code: string, expectedRules: string[], language: 'javascript' | 'python' = 'javascript') {
   console.log(`--- ${caseName} ---`);
-  console.log('Code to analyze:');
-  console.log(code.trim().split('\n').map(l => `  | ${l}`).join('\n'));
-  
-  const result = detectRcePatterns(code);
-  
-  console.log(`Safe: ${result.safe ? '✅ Yes' : '❌ No'}`);
-  if (result.findings.length > 0) {
-    console.log('Findings:');
-    result.findings.forEach((finding, index) => {
-      console.log(`  [${index + 1}] Line ${finding.line} | Pattern: ${finding.pattern}`);
-      console.log(`      Severity: ${finding.severity.toUpperCase()}`);
-      console.log(`      Masked Code: ${finding.originalCode}`);
-      console.log(`      Suggestion: ${finding.suggestion}`);
-    });
+  console.log(code.trim().split('\n').map((line) => `  | ${line}`).join('\n'));
+
+  const result = detectRcePatterns(code.trim(), { language });
+
+  console.log(`Findings: ${result.findings.length} (expected: ${expectedRules.length === 0 ? 'none' : expectedRules.join(', ')})`);
+  if (!result.complete) console.log('  complete: false (part of the source could not be classified)');
+  for (const finding of result.findings) {
+    console.log(`  Line ${finding.line} [${finding.severity.toUpperCase()}] ${finding.rule}: ${finding.pattern}`);
+    console.log(`      Excerpt:    ${finding.excerpt}`);
+    console.log(`      Suggestion: ${finding.suggestion}`);
   }
-  console.log('\n');
+  const actualRules = result.findings.map((finding) => finding.rule);
+  if (JSON.stringify(actualRules) !== JSON.stringify(expectedRules)) {
+    throw new Error(`${caseName}: expected [${expectedRules.join(', ')}] but the detector reported [${actualRules.join(', ')}]`);
+  }
+  console.log('');
 }
 
-// Case 1: Safe code
 runAnalysis(
-  'CASE 1: Safe standard code',
+  'CASE 1: Ordinary code, no findings',
   `
 const fs = require("fs");
 setTimeout(() => {
-  console.log("Safe timer executed.");
+  console.log("timer fired");
 }, 1000);
-  `
+const match = /(\\d+)/.exec(line);
+  `,
+  []
 );
 
-// Case 2: Static eval vs Dynamic eval
 runAnalysis(
-  'CASE 2: Static and Dynamic eval()',
+  'CASE 2: eval of a constant is high, eval of assembled text is critical',
   `
-// Static eval (discouraged but not user-controlled input)
 eval("const a = 1;");
-
-// Dynamic eval (highly dangerous, critical RCE risk)
-const userInput = "process.exit()";
 eval("run(" + userInput + ")");
-  `
+  `,
+  ['js-eval-literal', 'js-eval']
 );
 
-// Case 3: Dangerous child_process commands
 runAnalysis(
-  'CASE 3: Child Process Execution',
+  'CASE 3: child_process',
   `
 const { exec, spawn } = require("child_process");
-
-// Warning: standard spawn
 spawn("ls", ["-la"]);
-
-// Critical: command built with string concatenation
 exec("rm -rf " + targetDirectory);
-
-// Critical: spawn with shell option enabled
 spawn("git", ["clone", repo], { shell: true });
-  `
+spawn("sh", ["-c", command]);
+  `,
+  ['js-child-process-literal', 'js-child-process-exec', 'js-child-process-shell-option', 'js-child-process-shell-binary']
 );
 
-// Case 4: Sandbox Escape attempt and comments
 runAnalysis(
-  'CASE 4: Sandbox Escape & Ignored Comments',
+  'CASE 4: Comments and strings are ignored, process internals are reported',
   `
-// We should ignore commented-out issues like:
 // eval(dangerousInput);
-
 /*
   child_process.exec(userInput);
 */
-
-// Actual escape attempt
+const help = "never call eval(userInput)";
 const binding = process.binding("fs");
-  `
+  `,
+  ['js-process-internals']
 );
 
+runAnalysis(
+  'CASE 5: Python source',
+  `
+import subprocess
+from os import system
+
+subprocess.run(["git", "status"], check=True)
+subprocess.run("grep " + pattern + " app.log", shell=True)
+system(f"convert {upload} out.png")
+  `,
+  ['py-subprocess-shell', 'py-shell-command'],
+  'python'
+);
+
+runAnalysis(
+  'CASE 6: Known blind spots (the first is not reported at all, the second only as a constant command)',
+  `
+const run = getRunner();            // returns child_process.exec
+run(userInput);                     // data flow is not followed
+const opts = { shell: true };
+require("child_process").spawn("ls", [dir], opts);   // options held in a variable
+  `,
+  ['js-child-process-literal']
+);
+
+runAnalysis(
+  'CASE 7: A template literal that is never closed: the result says it is incomplete',
+  `
+const banner = \`unterminated
+eval(userInput);
+  `,
+  ['scan-incomplete', 'js-eval']
+);
+
+console.log(`The detector knows ${STATIC_DETECTOR_RULES.filter((rule) => rule.detectors.includes('rce')).length} RCE rules; see STATIC_DETECTOR_RULES.`);
 console.log('=============================================================');
-console.log('💡 TIP: Run this detector pre-commit or in CI pipelines to block');
-console.log('   accidental introduction of dynamic code execution patterns.');
+console.log('💡 Use the findings as review hints. Do not use "no findings" as a gate.');
 console.log('=============================================================');

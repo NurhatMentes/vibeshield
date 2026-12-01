@@ -13,25 +13,6 @@ export class VibeShieldDeserializationError extends Error {
   }
 }
 
-/**
- * Finding representing a security vulnerability detected by static analysis.
- */
-export interface Finding {
-  line: number;
-  pattern: string;
-  severity: 'critical' | 'high' | 'warning';
-  suggestion: string;
-  originalCode: string;
-}
-
-/**
- * Detection result containing safety assessment and specific findings.
- */
-export interface DetectionResult {
-  safe: boolean;
-  findings: Finding[];
-}
-
 export const DEFAULT_JSON_MAX_DEPTH = 64;
 /** Upper clamp for `maxDepth`: beyond this the parser's own recursion would become the limit. */
 export const JSON_MAX_DEPTH_LIMIT = 256;
@@ -178,53 +159,6 @@ export function safeJsonParse<T>(text: string, options?: SafeJsonOptions | null)
   return cleanJsonValue(parsed) as T;
 }
 
-/**
- * Statically scans code for unsafe deserialization patterns.
- * @param code - The JavaScript/TypeScript source code to scan.
- * @returns The detection results including vulnerability findings.
- */
-export function detectUnsafeDeserialization(code: string): DetectionResult {
-  const findings: Finding[] = [];
-  if (!code) return { safe: true, findings };
-
-  const lines = code.split('\n');
-  
-  for (let i = 0; i < lines.length; i++) {
-    const lineNum = i + 1;
-    const line = lines[i];
-
-    // Rule 1: node-serialize / serialize-to-js / funcserialize
-    const libRegex = /\b(node-serialize|serialize-to-js|funcserialize)\b/;
-    const libMatch = libRegex.exec(line);
-    if (libMatch) {
-      findings.push({
-        line: lineNum,
-        pattern: libMatch[1],
-        severity: 'critical',
-        suggestion: `Avoid using insecure deserialization library "${libMatch[1]}". Refactor to use safeJsonParse().`,
-        originalCode: line.trim()
-      });
-    }
-
-    // Rule 2: eval() with serialization/unserialize references
-    const evalUnsafe = /\beval\s*\(\s*.*unserialize/;
-    const evalMatch = evalUnsafe.exec(line);
-    if (evalMatch) {
-      findings.push({
-        line: lineNum,
-        pattern: 'eval() with unserialize',
-        severity: 'critical',
-        suggestion: 'Do not use eval() to execute serialized payloads.',
-        originalCode: line.trim()
-      });
-    }
-  }
-
-  // Sort by line number
-  findings.sort((a, b) => a.line - b.line);
-
-  return {
-    safe: findings.length === 0,
-    findings
-  };
-}
+// Statik tarayıcı core/scanners altında; eski içe aktarma yolu çalışmaya devam etsin diye buradan da dışa aktarılır.
+export { detectUnsafeDeserialization } from '../scanners/deserialization-detector.js';
+export type { DetectionResult, Finding } from '../scanners/types.js';

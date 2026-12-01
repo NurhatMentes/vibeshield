@@ -18,6 +18,7 @@ from .core.auth.jwt_security import enforce_jwt_security, VibeShieldJwtSecurityE
 from .core.network.cors_validator import validate_cors_config
 from .core.network.cors_security import enforce_cors_policy, resolve_cors_headers, VibeShieldCorsError
 from .core.scanners.rce_detector import detect_rce_patterns
+from .core.scanners.rules import STATIC_DETECTOR_RULES
 from .core.network.ssrf_protector import validate_url
 from .core.network.ssrf_security import enforce_safe_url, resolve_and_validate_url, VibeShieldSSRFError
 from .core.exec.command_sanitizer import (
@@ -109,6 +110,7 @@ __all__ = [
     "resolve_cors_headers",
     "VibeShieldCorsError",
     "detect_rce_patterns",
+    "STATIC_DETECTOR_RULES",
     "validate_url",
     "enforce_safe_url",
     "resolve_and_validate_url",

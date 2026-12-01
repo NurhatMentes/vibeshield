@@ -1,8 +1,12 @@
 """
 VibeShield RCE Pattern Detector — Usage Example
 
-Demonstrates how to detect Remote Code Execution (RCE) vulnerabilities,
-sandbox escapes, and dangerous system command calls in Python source code.
+``detect_rce_patterns`` is an experimental heuristic over source text. It points at places worth a
+look; it is not a replacement for a SAST tool or code review, and "no findings" does not mean the
+code is safe.
+
+Every scenario below states the rule ids it expects. The script exits with an error when the
+detector reports something else, so the labels cannot drift from what really happens.
 
 Run with: python examples/rce_usage.py
 """
@@ -13,67 +17,87 @@ import sys
 # Allow importing from vibeshield/
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from vibeshield import detect_rce_patterns
+from vibeshield import STATIC_DETECTOR_RULES, detect_rce_patterns
 
 print("=============================================================")
-print("[SECURE] VIBESHIELD RCE SECURITY VALIDATION DEMO")
+print("[SECURE] VIBESHIELD RCE PATTERN DETECTOR DEMO (heuristic)")
 print("=============================================================\n")
 
-# A set of code payloads to analyze
-payloads = {
-    "Safe Function": """
+# (title, source, expected rule ids, language)
+scenarios = [
+    ("Ordinary code, no findings", """
 def get_user_profile(user_id):
-    # Simple dictionary lookup is perfectly safe
+    pattern = re.compile(r"\\d+")
+    model.eval()
     return db.query("SELECT * FROM profiles WHERE id = ?", user_id)
-""",
-    "Critical: eval() with Dynamic Input": """
+""", [], "python"),
+    ("eval() of assembled text (critical)", """
 def run_calculator(expr):
-    # CRITICAL: executing dynamic untrusted mathematical expressions
     return eval("2 + " + expr)
-""",
-    "High: eval() with Static Literal": """
+""", ["py-eval"], "python"),
+    ("eval() of a constant is still reported, as high instead of critical", """
 def test_static():
-    # HIGH: eval used with static string
     return eval("1 + 1")
-""",
-    "Critical: Subprocess shell=True with Dynamic Input": """
+""", ["py-code-literal"], "python"),
+    ("subprocess with shell=True and assembled text (critical)", """
 def ping_host(host):
-    # CRITICAL: shell=True with concatenated variable
     subprocess.run("ping -c 1 " + host, shell=True)
-""",
-    "High: Subprocess shell=True with Static Input": """
+""", ["py-subprocess-shell"], "python"),
+    ("subprocess with shell=True and a constant command (high)", """
 def list_files():
-    # HIGH: shell=True with static string
     subprocess.run("ls -la", shell=True)
-""",
-    "Warning: Subprocess with Dynamic Input (No Shell)": """
+""", ["py-subprocess-shell-literal"], "python"),
+    ("subprocess with a constant argument list is not reported", """
+def status():
+    subprocess.run(["git", "status"], check=True)
+""", [], "python"),
+    ("A string that is never closed: the result says it is incomplete", '''
+doc = """this docstring never ends
+os.system(command)
+''', ["scan-incomplete", "py-shell-command"], "python"),
+    ("subprocess with a non-literal argument list (warning)", """
 def run_command(arg):
-    # WARNING: passing dynamic argument list
     subprocess.run(["ls", arg])
-""",
-    "High: Dynamic getattr() on Variables": """
-def invoke_method(obj, method_name):
-    # HIGH: dynamic getattr lookup on variable
-    func = getattr(obj, method_name)
-    return func()
-""",
-    "Warning: Sandbox Escape (globals/locals)": """
-def inspect_context():
-    # WARNING: exposing global symbol table
-    return globals()
-"""
-}
+""", ["py-process-dynamic-command"], "python"),
+    ("Import aliases are followed", """
+from os import system as sh
+import subprocess as sp
 
-for title, code in payloads.items():
+sh("tar xf " + archive)
+sp.getoutput(command)
+""", ["py-shell-command", "py-shell-command"], "python"),
+    ("Comments and strings are ignored", '''
+# eval(user_input)
+HELP = "never call os.system(cmd) with user input"
+doc = """
+exec(code)
+"""
+''', [], "python"),
+    ("JavaScript source", """
+const { exec } = require('child_process');
+exec('convert ' + upload + ' out.png');
+""", ["js-child-process-exec"], "javascript"),
+    ("Known blind spot: data flow is not followed (reported as clean although it is not)", """
+runner = get_runner()      # returns os.system
+runner(user_input)
+""", [], "python"),
+]
+
+for title, code, expected, language in scenarios:
     print(f"--- Scenario: {title} ---")
-    result = detect_rce_patterns(code)
-    print(f"Safe: {result['safe']}")
-    if result["findings"]:
-        print(f"Findings ({len(result['findings'])}):")
-        for finding in result["findings"]:
-            print(f"  Line {finding['line']}: [{finding['severity'].upper()}] - {finding['pattern']}")
-            print(f"    Original code (masked): {finding['original_code']}")
-            print(f"    Suggestion: {finding['suggestion']}")
-    else:
-        print("  No issues found.")
+    result = detect_rce_patterns(code.strip(), language=language)
+    print(f"Findings: {len(result['findings'])} (expected: {', '.join(expected) if expected else 'none'})")
+    if not result["complete"]:
+        print("  complete: False (part of the source could not be classified)")
+    for finding in result["findings"]:
+        print(f"  Line {finding['line']}: [{finding['severity'].upper()}] {finding['rule']}: {finding['pattern']}")
+        print(f"    Excerpt: {finding['excerpt']}")
+        print(f"    Suggestion: {finding['suggestion']}")
+    actual = [finding["rule"] for finding in result["findings"]]
+    if actual != expected:
+        raise SystemExit(f"{title}: expected {expected} but the detector reported {actual}")
     print()
+
+rce_rules = [rule for rule in STATIC_DETECTOR_RULES if "rce" in rule["detectors"]]
+print(f"The detector knows {len(rce_rules)} RCE rules; see STATIC_DETECTOR_RULES.")
+print("Use the findings as review hints. Do not use 'no findings' as a gate.")

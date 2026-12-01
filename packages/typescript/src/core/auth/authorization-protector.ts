@@ -44,19 +44,6 @@ export function parsePermission(permission: string): { resource: string; action:
   return { resource: parts[0], action: parts[1] };
 }
 
-export interface Finding {
-  line: number;
-  pattern: string;
-  severity: 'critical' | 'high' | 'warning';
-  suggestion: string;
-  originalCode: string;
-}
-
-export interface DetectionResult {
-  safe: boolean;
-  findings: Finding[];
-}
-
 export interface PermissionMatrix {
   [role: string]: {
     [resource: string]: string[];
@@ -162,68 +149,6 @@ export function validateResourceOwnership(
   return String(userId) === String(resourceOwnerId);
 }
 
-export function detectMissingAuthMiddleware(code: string): DetectionResult {
-  const findings: Finding[] = [];
-  if (!code) return { safe: true, findings };
-
-  const lines = code.split('\n');
-
-  for (let i = 0; i < lines.length; i++) {
-    const lineNum = i + 1;
-    const line = lines[i];
-
-    // Rule 1: Admin route missing auth middleware
-    const isAdminRoute = /\.(get|post|put|delete|use|route)\s*\(\s*['"`]\/admin/i.test(line) || /@app\.(route|get|post|put|delete)\s*\(\s*['"`]\/admin/i.test(line);
-    if (isAdminRoute) {
-      const hasAuth = /requireAuth|requireRole|require_auth|require_role|Depends/i.test(line) ||
-                      (i > 0 && /requireAuth|requireRole|require_auth|require_role/i.test(lines[i - 1]));
-      if (!hasAuth) {
-        findings.push({
-          line: lineNum,
-          pattern: 'Missing Auth in Admin Route',
-          severity: 'critical',
-          suggestion: 'Ensure an authorization middleware or role guard (e.g. requireRole(["admin"])) is applied to admin endpoints.',
-          originalCode: line.trim()
-        });
-      }
-    }
-
-    // Rule 2: User/IDOR sensitive endpoints missing ownership check
-    const isSensitiveUserRoute = /\/api\/users\/(:\w+|<\w+>)/i.test(line) || /\/posts\/(:\w+|<\w+>)/i.test(line);
-    if (isSensitiveUserRoute) {
-      const hasOwnership = /requireOwnership|require_ownership/i.test(line) ||
-                           (i > 0 && /requireOwnership|require_ownership/i.test(lines[i - 1]));
-      if (!hasOwnership) {
-        findings.push({
-          line: lineNum,
-          pattern: 'Missing Ownership Check',
-          severity: 'warning',
-          suggestion: 'Ensure resource ownership validation (e.g. requireOwnership) is applied to prevent IDOR vulnerabilities.',
-          originalCode: line.trim()
-        });
-      }
-    }
-
-    // Rule 3: Next.js HTTP method exports missing auth checks
-    const isNextJsExport = /export\s+(const|async\s+function)\s+(DELETE|POST|PUT)\b/i.test(line);
-    if (isNextJsExport) {
-      // Check surrounding/inner lines or references (we check if auth keywords exist in the code file)
-      const fileHasAuth = /requireAuth|requireRole|requirePermission|requireOwnership|checkPermission|validateResourceOwnership/i.test(code);
-      if (!fileHasAuth) {
-        findings.push({
-          line: lineNum,
-          pattern: 'Next.js HTTP Handler Missing Auth',
-          severity: 'high',
-          suggestion: 'Next.js HTTP handlers should enforce authentication/authorization checks inside the function block.',
-          originalCode: line.trim()
-        });
-      }
-    }
-  }
-
-  findings.sort((a, b) => a.line - b.line);
-  return {
-    safe: findings.length === 0,
-    findings
-  };
-}
+// Statik tarayıcı core/scanners altında; eski içe aktarma yolu çalışmaya devam etsin diye buradan da dışa aktarılır.
+export { detectMissingAuthMiddleware } from '../scanners/missing-auth-detector.js';
+export type { DetectionResult, Finding } from '../scanners/types.js';
