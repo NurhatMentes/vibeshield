@@ -526,8 +526,9 @@ def _lex_python_from(
             if ch == "\\":
                 e = j + 2
                 if top.raw:
-                    # Ham dizede ters bölü yalnızca kendisinden sonraki tırnağın dizeyi bitirmesini önler.
-                    if source[j + 1:j + 2] != quote:
+                    # Ham dizede ters bölü sonraki karakterle (tırnak ya da ters bölü) birlikte okunur: rf"\\" iki ters
+                    # bölüdür ve orada biter. Yalnızca ardından gelen `{` / `}` yine bir alanı açar ya da kapatır.
+                    if source[j + 1:j + 2] in ("{", "}"):
                         e = j + 1
                 elif source[j + 1:j + 3] == "N{":
                     # \N{KARAKTER ADI} bir alan değildir.
