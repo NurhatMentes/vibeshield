@@ -269,6 +269,19 @@ describe('Sanitizer Module', () => {
   });
 
   describe('sanitizeUrl', () => {
+    describe('shared vectors (test-vectors/sanitize-url.json)', () => {
+      const { cases } = JSON.parse(readFileSync(new URL('../../../test-vectors/sanitize-url.json', import.meta.url), 'utf8'));
+      it.each(cases)('$input', (testCase: { input: string; options?: never; expected: string }) => {
+        expect(sanitizeUrl(testCase.input, testCase.options)).toBe(testCase.expected);
+      });
+    });
+
+    it('keeps the path when the fragment is empty (`?x=1#` used to lose the end of the path)', () => {
+      expect(sanitizeUrl('http://a/p?x=1#')).toBe('http://a/p?x=1');
+      expect(sanitizeUrl('http://a/p?x=<b>1</b>#')).toBe('http://a/p?x=1');
+      expect(sanitizeUrl('http://a/p?#')).toBe('http://a/p');
+    });
+
     it('should sanitize query parameters in URL strings', () => {
       const parsed = new URL(sanitizeUrl('https://example.com/api?user=<b>admin</b>&role=user&id[$ne]=5&$top=1'));
       expect(parsed.searchParams.get('user')).toBe('admin');

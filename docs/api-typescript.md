@@ -86,7 +86,7 @@ Options of `requireAuth`: user lookup, roles, permissions and ownership resoluti
 interface PasswordMiddlewareOptions
 ```
 
-_No description._ (interface)
+Options of `validatePasswordMiddleware`: the password field, the context fields and the password policy options. (interface)
 
 ### `PromptShieldMiddlewareOptions`
 
@@ -378,7 +378,7 @@ Thrown by `enforceJwtSecurity` for an insecure JWT secret in production (or with
 interface JwtSecurityCheckResult
 ```
 
-_No description._ (interface)
+Result of `enforceJwtSecurity`: allowed flag, tracking ID and the validation result. (interface)
 
 ### `JwtSecurityOptions`
 
@@ -386,7 +386,7 @@ _No description._ (interface)
 interface JwtSecurityOptions
 ```
 
-_No description._ (interface)
+Options of `enforceJwtSecurity`, such as `throwOnInsecure`. (interface)
 
 ### `JwtValidationResult`
 
@@ -394,7 +394,7 @@ _No description._ (interface)
 interface JwtValidationResult
 ```
 
-_No description._ (interface)
+Result of `validateJwtSecret`: valid flag, errors, warnings and the estimated strength in bits. (interface)
 
 ### `PasswordContext`
 
@@ -418,7 +418,7 @@ Options of the password policy. (interface)
 type PasswordStrength
 ```
 
-_No description._ (type)
+Strength label of a password check: very_weak, weak, medium, strong or very_strong. (type)
 
 ### `PasswordValidationResult`
 
@@ -950,7 +950,7 @@ Sanitizes a single string with the same rules as `sanitize`. (function)
 sanitizeUrl(urlStr: string, options?: SecurityOptions): string
 ```
 
-Sanitizes the query parameters and fragment of a URL; the path is left as it is. (function)
+Sanitizes the query parameters and fragment of an http(s) or relative URL; anything else, or a form that could point to another host, becomes `about:blank`. (function)
 
 ### `stripHtmlTags`
 

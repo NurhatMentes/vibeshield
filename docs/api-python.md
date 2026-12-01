@@ -789,6 +789,14 @@ def sanitize_string(val: str, options: Optional[Dict[str, Any]] = None) -> str
 
 Sanitizes a single string with the same rules as `sanitize`. (function)
 
+### `sanitize_url`
+
+```python
+def sanitize_url(url_str: Any, options: Optional[Dict[str, Any]] = None) -> str
+```
+
+Sanitizes the query parameters and fragment of an http(s) or relative URL; anything else, or a form that could point to another host, becomes `about:blank`. (function)
+
 ### `strip_html_tags`
 
 ```python

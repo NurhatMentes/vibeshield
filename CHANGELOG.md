@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unterminated tags (`<img src=x onerror=…`) are neutralized in Python as well, and nested payloads such as `<<b>script>` can no longer re-assemble into a tag.
 - `javascript:` detection now covers `vbscript:`, `data:text/html`, whitespace/control-character and HTML-entity obfuscation. The scheme must be followed by `:`, so words such as `JavaScript developer` are untouched, and entity-obfuscated values are prefixed rather than decoded (decoded text is never written to the output).
 - Input nested deeper than 64 levels, or circular, raises `VibeShieldSanitizationError` instead of overflowing the stack.
+- `sanitizeUrl` (TypeScript): a URL with a query and an empty fragment (`http://a/p?x=1#`) lost the end of its path and doubled the `?` (`http://a/p??x=1`). Fixed; an empty `?` or `#` marker is dropped from the result.
 
 #### Authorization
 
@@ -391,6 +392,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `test-vectors/sanitizer.json`: shared vectors that both implementations must satisfy.
 - README no longer hard-codes test counts.
+- Python `sanitize_url(url, options)`, the counterpart of `sanitizeUrl`: same results for http(s) and relative URLs (host, port and path are normalised like the WHATWG URL parser does; query pairs and the fragment are sanitized), pinned by the shared `test-vectors/sanitize-url.json`.
 
 #### Response cache
 

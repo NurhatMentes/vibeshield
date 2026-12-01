@@ -62,6 +62,7 @@ EXPECTED_PUBLIC_NAMES = [
     "sanitize_for_llm",
     "sanitize_shell_input",
     "sanitize_string",
+    "sanitize_url",
     "sanitize_traceback",
     "strip_html_tags",
     "validate_cors_config",
