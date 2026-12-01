@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createSecretKey, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
@@ -12,6 +12,7 @@ import {
   resetJwtSecurityNotices,
   VibeShieldJwtSecurityError,
 } from '../src/core/auth/jwt-security.js';
+import { DICTIONARY_WORDS } from '../src/core/auth/word-dictionary.js';
 import { ENVIRONMENT_VARIABLES, isProductionEnvironment } from '../src/core/errors/environment.js';
 
 const VECTORS = JSON.parse(readFileSync(new URL('../../../test-vectors/jwt-secret.json', import.meta.url), 'utf8'));
@@ -71,6 +72,7 @@ describe('JWT Secret Validator', () => {
     it('word lists match the pinned hashes', () => {
       expect(sha256OfWords(DEFAULT_SECRET_WORDS)).toBe(VECTORS.wordLists.defaultSecretWordsSha256);
       expect(sha256OfWords(FILLER_WORDS)).toBe(VECTORS.wordLists.fillerWordsSha256);
+      expect(sha256OfWords(DICTIONARY_WORDS)).toBe(VECTORS.wordLists.dictionaryWordsSha256);
     });
   });
 
@@ -213,7 +215,8 @@ describe('JWT Secret Validator', () => {
       ['function', () => STRONG_SECRET],
       ['symbol', Symbol('secret')],
       ['bigint', 123n],
-      ['ArrayBuffer', new ArrayBuffer(32)],
+      ['Date', new Date()],
+      ['Map', new Map([['secret', STRONG_SECRET]])],
     ])('returns a validation error for %s instead of throwing', (_name, value) => {
       expect(validateJwtSecret(value)).toEqual({
         valid: false,
@@ -221,6 +224,35 @@ describe('JWT Secret Validator', () => {
         warnings: [],
         estimatedBits: 0,
       });
+    });
+  });
+
+  describe('byte containers and key objects (L5)', () => {
+    it('accepts ArrayBuffer and every ArrayBuffer view exactly like a Buffer', () => {
+      const bytes = randomBytes(32);
+      const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      const expected = validateJwtSecret(bytes);
+      expect(expected.valid).toBe(true);
+      for (const container of [copy, new DataView(copy), new Uint16Array(copy), new Int8Array(copy), new Float64Array(copy)]) {
+        expect(validateJwtSecret(container)).toEqual(expected);
+      }
+    });
+
+    it('reads a view through its offset and length, not the whole buffer', () => {
+      const backing = new Uint8Array(64);
+      backing.set(randomBytes(32), 16);
+      expect(validateJwtSecret(new Uint8Array(backing.buffer, 16, 32)).valid).toBe(true);
+      expect(validateJwtSecret(new DataView(backing.buffer, 0, 16)).errors).toContain(JWT_SECRET_MESSAGES.tooShort);
+      expect(validateJwtSecret(new ArrayBuffer(32)).valid).toBe(false);
+    });
+
+    it('caps views by their byte length', () => {
+      expect(validateJwtSecret(new Uint32Array(2000)).errors).toEqual([JWT_SECRET_MESSAGES.tooLong]);
+    });
+
+    it('tells the caller to validate the raw secret instead of a KeyObject', () => {
+      const result = validateJwtSecret(createSecretKey(randomBytes(32)));
+      expect(result).toEqual({ valid: false, errors: [JWT_SECRET_MESSAGES.keyObject], warnings: [], estimatedBits: 0 });
     });
   });
 
@@ -235,12 +267,13 @@ describe('JWT Secret Validator', () => {
     it('counts astral characters once (JWT-7)', () => {
       const result = validateJwtSecret('😀😁😂🤣😃😄😅😆😉😊😋😎😍😘🥰😗');
       expect(result.estimatedBits).toBe(16 * 7);
-      expect(result.errors).toEqual([JWT_SECRET_MESSAGES.lowStrength]);
+      expect(result.errors).toContain(JWT_SECRET_MESSAGES.lowStrength);
     });
 
     it('treats fullwidth digits like any other non-ASCII character (G-37)', () => {
       const result = validateJwtSecret('１２３４５６７８９０１２３４５６７８９０');
-      expect(result.errors).toEqual([JWT_SECRET_MESSAGES.repeatedUnit]);
+      expect(result.errors).toContain(JWT_SECRET_MESSAGES.repeatedUnit);
+      expect(result.estimatedBits).toBe(20 * 7);
     });
   });
 
@@ -289,8 +322,104 @@ describe('JWT Secret Validator', () => {
       const before = performance.now();
       const verdicts = hostile.map((secret) => validateJwtSecret(secret).valid);
       expect(performance.now() - before).toBeLessThan(500);
-      // Hepsi farklı 4096 karakter gerçekten güçlüdür; diğerleri reddedilir.
-      expect(verdicts).toEqual([true, false, false, false, false]);
+      // İlki art arda gelen kod noktalarıdır (bir dizi); hepsi reddedilir.
+      expect(verdicts).toEqual([false, false, false, false, false]);
+    });
+  });
+});
+
+describe('JWT secret review findings', () => {
+  const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  const ALNUM = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const SYMBOLS = `${ALNUM}!@#$%^&*()-_=+[]{};:,.<>?/`;
+  const pick = (alphabet: string, length: number, bytes: (n: number) => Buffer): string => {
+    let out = '';
+    while (out.length < length) {
+      for (const value of bytes(length * 2)) {
+        if (value < 256 - (256 % alphabet.length) && out.length < length) out += alphabet[value % alphabet.length];
+      }
+    }
+    return out;
+  };
+  const SHAPES: Record<string, (bytes: (n: number) => Buffer) => string | Uint8Array> = {
+    'base64(64 bytes)': (bytes) => bytes(64).toString('base64'),
+    'HEX(32 bytes)': (bytes) => bytes(32).toString('hex').toUpperCase(),
+    'UUID pair without dashes': (bytes) => (uuidV4(bytes(16)) + uuidV4(bytes(16))).replace(/-/g, ''),
+    'raw 32 bytes': (bytes) => new Uint8Array(bytes(32)),
+    'base32': (bytes) => pick(B32, 52, bytes),
+    'base58': (bytes) => pick(B58, 44, bytes),
+    'alphanumeric 32': (bytes) => pick(ALNUM, 32, bytes),
+    'printable 32': (bytes) => pick(SYMBOLS, 32, bytes),
+    'printable 40': (bytes) => pick(SYMBOLS, 40, bytes),
+    'lower-case alphanumeric 40': (bytes) => pick('abcdefghijklmnopqrstuvwxyz0123456789', 40, bytes),
+    '64 digits': (bytes) => pick('0123456789', 64, bytes),
+    'latin-1 text of 32 bytes': (bytes) => bytes(32).toString('latin1'),
+    'test_ + hex': (bytes) => `test_${bytes(32).toString('hex')}`,
+    'sk_test_ + 48 hex': (bytes) => `sk_test_${bytes(24).toString('hex')}`,
+    'dev- + hex': (bytes) => `dev-${bytes(32).toString('hex')}`,
+    'jwt-secret- + UUID pair': (bytes) => `jwt-secret-${uuidV4(bytes(16))}${uuidV4(bytes(16))}`,
+    'secret_ + base64url': (bytes) => `secret_${bytes(32).toString('base64url')}`,
+    'whsec_ + base64': (bytes) => `whsec_${bytes(32).toString('base64')}`,
+  };
+
+  describe('M3: random secrets of every common shape are accepted, also behind a prefix', () => {
+    let seed = 7_301_000;
+    for (const [name, generate] of Object.entries(SHAPES)) {
+      it(`accepts 2000 seeded secrets: ${name}`, () => {
+        const bytes = seededBytes(seed++);
+        const rejected: string[] = [];
+        for (let i = 0; i < 2000; i++) {
+          const result = validateJwtSecret(generate(bytes));
+          if (!result.valid) rejected.push(`#${i}: ${result.errors.join(' | ')}`);
+        }
+        expect(rejected).toEqual([]);
+      });
+    }
+
+    it('a default word in a random secret only matters when little else is left', () => {
+      expect(validateJwtSecret(`secret-${'q83vZ1mXh0F7yT2cKp9LdRw4sNb6JgUeAoPiVtYx5Hk'}`).valid).toBe(true);
+      expect(validateJwtSecret('secret-q83vZ1mXh0F7yT2c-secret-key-token').errors).toContain(JWT_SECRET_MESSAGES.defaultValue);
+    });
+  });
+
+  describe('M1: published values are rejected whatever their case', () => {
+    it.each([
+      ['09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7'],
+      ['09D25E094FAA6CA2556C818166B7A9563B93F7099F6F0F4CAA6CF63B88E8D3E7'],
+      ['404e635266556a586e3272357538782f413f4428472b4b6250645367566b5970'],
+      ['secret_key_base_dummy_for_asset_precompile'],
+      ['SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c'],
+    ])('%s', (secret) => {
+      expect(validateJwtSecret(secret).errors).toContain(JWT_SECRET_MESSAGES.publicValue);
+    });
+
+    it('rejects md5, sha1, sha256 and sha512 digests (hex and base64) of every common password and of the empty string', () => {
+      for (const word of ['', 'password', '123456', 'qwerty', 'letmein', 'admin', 'galatasaray', 'a']) {
+        for (const algorithm of ['md5', 'sha1', 'sha256', 'sha512']) {
+          const digest = createHash(algorithm).update(word).digest();
+          for (const text of [digest.toString('hex'), digest.toString('hex').toUpperCase(), digest.toString('base64'), digest.toString('base64url')]) {
+            expect(validateJwtSecret(text).errors).toContain(JWT_SECRET_MESSAGES.publicValue);
+          }
+        }
+      }
+    });
+
+    it('does not ship the published values in plain text', () => {
+      const source = ['jwt-validator.ts', 'known-secret-digests.ts'].map((file) => readFileSync(new URL(`../src/core/auth/${file}`, import.meta.url), 'utf8')).join('\n');
+      expect(source).not.toContain('09d25e094faa');
+      expect(source).not.toContain('SflKxwRJ');
+    });
+  });
+
+  describe('the reviewer corpus of weak secrets', () => {
+    const corpus: string[] = JSON.parse(readFileSync(new URL('../../../test-vectors/weak-corpus.json', import.meta.url), 'utf8')).jwtSecrets;
+
+    it('rejects at least 97% of the corpus and every public default and structured sequence in it', () => {
+      expect(corpus.length).toBeGreaterThan(400);
+      const accepted = corpus.filter((secret) => validateJwtSecret(secret).valid);
+      expect(accepted.sort()).toEqual([...VECTORS.weakCorpusAccepted].sort());
+      expect(accepted.length / corpus.length).toBeLessThan(0.03);
     });
   });
 });
@@ -304,6 +433,24 @@ describe('isProductionEnvironment', () => {
 
   it('is production when nothing is set (fail closed)', () => {
     expect(isProductionEnvironment({})).toBe(true);
+  });
+
+  it('L4: non-production needs a development value and no other non-empty value', () => {
+    expect(isProductionEnvironment({ NODE_ENV: 'development' })).toBe(false);
+    expect(isProductionEnvironment({ NODE_ENV: 'development', ENV: 'local', VIBESHIELD_ENV: 'TEST' })).toBe(false);
+    expect(isProductionEnvironment({ NODE_ENV: 'development', ENV: '' })).toBe(false);
+    for (const other of ['production', 'prod', 'staging', 'testing', 'qa', 'devel', '/etc/profile']) {
+      expect(isProductionEnvironment({ NODE_ENV: other })).toBe(true);
+      expect(isProductionEnvironment({ NODE_ENV: 'development', ENV: other })).toBe(true);
+      expect(isProductionEnvironment({ VIBESHIELD_ENV: 'test', PYTHON_ENV: other })).toBe(true);
+    }
+  });
+
+  it('L1d: trims only space, tab, CR and LF', () => {
+    expect(isProductionEnvironment({ NODE_ENV: ' \t test \r\n' })).toBe(false);
+    for (const value of ['test\u00a0', '\u000btest', 'test\u000c', '\ufefftest', 'te st']) {
+      expect(isProductionEnvironment({ NODE_ENV: value })).toBe(true);
+    }
   });
 });
 

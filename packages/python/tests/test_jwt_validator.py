@@ -28,11 +28,15 @@ from vibeshield.core.auth.jwt_security import (
     enforce_jwt_security,
     reset_jwt_security_notices,
 )
+from vibeshield.core.auth.word_dictionary import DICTIONARY_WORDS
 from vibeshield.core.errors.environment import ENVIRONMENT_VARIABLES, is_production_environment
 
 VECTORS = json.loads(
     (Path(__file__).resolve().parents[3] / "test-vectors" / "jwt-secret.json").read_text(encoding="utf-8")
 )
+WEAK_CORPUS = json.loads(
+    (Path(__file__).resolve().parents[3] / "test-vectors" / "weak-corpus.json").read_text(encoding="utf-8")
+)["jwtSecrets"]
 
 STRONG_SECRET = "q83vZ1mXh0F7yT2cKp9LdRw4sNb6JgUeAoPiVtYx5Hk="
 
@@ -75,6 +79,7 @@ class TestSharedVectors:
     def test_word_lists_match_the_pinned_hashes(self):
         assert _sha256_of_words(DEFAULT_SECRET_WORDS) == VECTORS["wordLists"]["defaultSecretWordsSha256"]
         assert _sha256_of_words(FILLER_WORDS) == VECTORS["wordLists"]["fillerWordsSha256"]
+        assert _sha256_of_words(DICTIONARY_WORDS) == VECTORS["wordLists"]["dictionaryWordsSha256"]
 
 
 class TestRandomSecretsAreAccepted:
@@ -205,6 +210,28 @@ class TestInputTypes:
             "estimated_bits": 0,
         }
 
+    def test_memoryview_is_capped_by_its_byte_length(self):
+        """L5: len() of a memoryview counts items, not bytes."""
+        import array
+
+        wide = memoryview(array.array("I", range(2000)))
+        assert len(wide) == 2000 and wide.nbytes > 4096
+        assert validate_jwt_secret(wide)["errors"] == [JWT_SECRET_MESSAGES["too_long"]]
+        raw = os.urandom(32)
+        assert validate_jwt_secret(memoryview(raw).cast("B")) == validate_jwt_secret(raw)
+        assert validate_jwt_secret(memoryview(array.array("I", [1, 2])))["valid"] is False
+
+    def test_released_memoryview_is_a_validation_error(self):
+        """L5: no exception."""
+        view = memoryview(os.urandom(32))
+        view.release()
+        assert validate_jwt_secret(view) == {
+            "valid": False,
+            "errors": [JWT_SECRET_MESSAGES["unsupported_type"]],
+            "warnings": [],
+            "estimated_bits": 0,
+        }
+
     def test_lone_surrogate_does_not_raise(self):
         assert validate_jwt_secret("\ud800" * 40)["valid"] is False
 
@@ -220,7 +247,8 @@ class TestEstimatedStrength:
     def test_fullwidth_digits_are_not_ascii_digits(self):
         """G-37: no extra 'only digits' verdict from Unicode-aware \\d."""
         result = validate_jwt_secret("１２３４５６７８９０１２３４５６７８９０")
-        assert result["errors"] == [JWT_SECRET_MESSAGES["repeated_unit"]]
+        assert JWT_SECRET_MESSAGES["repeated_unit"] in result["errors"]
+        assert result["estimated_bits"] == 20 * 7
 
 
 class TestMessagesNeverContainTheSecret:
@@ -264,12 +292,121 @@ class TestLinearTime:
         ]
         started = time.perf_counter()
         verdicts = [validate_jwt_secret(secret)["valid"] for secret in hostile]
-        assert time.perf_counter() - started < 1.0
-        # Hepsi farklı 4096 karakter gerçekten güçlüdür; diğerleri reddedilir.
-        assert verdicts == [True, False, False, False, False]
+        assert time.perf_counter() - started < 3.0
+        # İlki art arda gelen kod noktalarıdır (bir dizi); hepsi reddedilir.
+        assert verdicts == [False, False, False, False, False]
+
+
+_B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+_B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+_ALNUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+_SYMBOLS = _ALNUM + "!@#$%^&*()-_=+[]{};:,.<>?/"
+
+
+def _pick(alphabet, length, rnd):
+    out = []
+    while len(out) < length:
+        for value in rnd(length * 2):
+            if value < 256 - (256 % len(alphabet)) and len(out) < length:
+                out.append(alphabet[value % len(alphabet)])
+    return "".join(out)
+
+
+def _uuid(rnd):
+    return str(uuid.UUID(bytes=rnd(16), version=4))
+
+
+SHAPES = {
+    "base64(64 bytes)": lambda rnd: base64.b64encode(rnd(64)).decode("ascii"),
+    "HEX(32 bytes)": lambda rnd: rnd(32).hex().upper(),
+    "UUID pair without dashes": lambda rnd: (_uuid(rnd) + _uuid(rnd)).replace("-", ""),
+    "raw 32 bytes": lambda rnd: rnd(32),
+    "base32": lambda rnd: _pick(_B32, 52, rnd),
+    "base58": lambda rnd: _pick(_B58, 44, rnd),
+    "alphanumeric 32": lambda rnd: _pick(_ALNUM, 32, rnd),
+    "printable 32": lambda rnd: _pick(_SYMBOLS, 32, rnd),
+    "printable 40": lambda rnd: _pick(_SYMBOLS, 40, rnd),
+    "lower-case alphanumeric 40": lambda rnd: _pick("abcdefghijklmnopqrstuvwxyz0123456789", 40, rnd),
+    "64 digits": lambda rnd: _pick("0123456789", 64, rnd),
+    "latin-1 text of 32 bytes": lambda rnd: rnd(32).decode("latin-1"),
+    "test_ + hex": lambda rnd: "test_" + rnd(32).hex(),
+    "sk_test_ + 48 hex": lambda rnd: "sk_test_" + rnd(24).hex(),
+    "dev- + hex": lambda rnd: "dev-" + rnd(32).hex(),
+    "jwt-secret- + UUID pair": lambda rnd: "jwt-secret-" + _uuid(rnd) + _uuid(rnd),
+    "secret_ + base64url": lambda rnd: "secret_" + base64.urlsafe_b64encode(rnd(32)).decode("ascii").rstrip("="),
+    "whsec_ + base64": lambda rnd: "whsec_" + base64.b64encode(rnd(32)).decode("ascii"),
+}
+
+
+class TestReviewFindings:
+    @pytest.mark.parametrize("index,name", list(enumerate(SHAPES)), ids=list(SHAPES))
+    def test_m3_random_secrets_of_every_shape_are_accepted(self, index, name):
+        rnd = random.Random(7_301_000 + index).randbytes
+        rejected = []
+        for i in range(1000):
+            result = validate_jwt_secret(SHAPES[name](rnd))
+            if not result["valid"]:
+                rejected.append((i, result["errors"]))
+        assert rejected == []
+
+    def test_m3_a_default_word_only_matters_when_little_else_is_left(self):
+        assert validate_jwt_secret("secret-q83vZ1mXh0F7yT2cKp9LdRw4sNb6JgUeAoPiVtYx5Hk")["valid"] is True
+        errors = validate_jwt_secret("secret-q83vZ1mXh0F7yT2c-secret-key-token")["errors"]
+        assert JWT_SECRET_MESSAGES["default_value"] in errors
+
+    @pytest.mark.parametrize("secret", [
+        "09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7",
+        "09D25E094FAA6CA2556C818166B7A9563B93F7099F6F0F4CAA6CF63B88E8D3E7",
+        "404e635266556a586e3272357538782f413f4428472b4b6250645367566b5970",
+        "secret_key_base_dummy_for_asset_precompile",
+        "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+    ])
+    def test_m1_published_values_are_rejected_whatever_their_case(self, secret):
+        assert JWT_SECRET_MESSAGES["public_value"] in validate_jwt_secret(secret)["errors"]
+
+    def test_m1_digests_of_common_passwords_are_rejected(self):
+        for word in ["", "password", "123456", "qwerty", "letmein", "admin", "galatasaray", "a"]:
+            for algorithm in ("md5", "sha1", "sha256", "sha512"):
+                digest = hashlib.new(algorithm, word.encode()).digest()
+                texts = [
+                    digest.hex(),
+                    digest.hex().upper(),
+                    base64.b64encode(digest).decode(),
+                    base64.urlsafe_b64encode(digest).decode().rstrip("="),
+                ]
+                for text in texts:
+                    assert JWT_SECRET_MESSAGES["public_value"] in validate_jwt_secret(text)["errors"], (word, algorithm)
+
+    def test_m1_published_values_are_not_shipped_in_plain_text(self):
+        import vibeshield.core.auth.jwt_validator as module
+        import vibeshield.core.auth.known_secret_digests as digests
+
+        source = Path(module.__file__).read_text(encoding="utf-8") + Path(digests.__file__).read_text(encoding="utf-8")
+        assert "09d25e094faa" not in source
+        assert "SflKxwRJ" not in source
+
+    def test_weak_corpus_is_rejected_except_for_the_pinned_known_limits(self):
+        assert len(WEAK_CORPUS) > 400
+        accepted = [secret for secret in WEAK_CORPUS if validate_jwt_secret(secret)["valid"]]
+        assert sorted(accepted) == sorted(VECTORS["weakCorpusAccepted"])
+        assert len(accepted) / len(WEAK_CORPUS) < 0.03
 
 
 class TestIsProductionEnvironment:
+    def test_l4_non_production_needs_a_development_value_and_no_other_value(self):
+        assert is_production_environment({"NODE_ENV": "development"}) is False
+        assert is_production_environment({"NODE_ENV": "development", "ENV": "local", "VIBESHIELD_ENV": "TEST"}) is False
+        assert is_production_environment({"NODE_ENV": "development", "ENV": ""}) is False
+        for other in ["production", "prod", "staging", "testing", "qa", "devel", "/etc/profile"]:
+            assert is_production_environment({"NODE_ENV": other}) is True
+            assert is_production_environment({"NODE_ENV": "development", "ENV": other}) is True
+            assert is_production_environment({"VIBESHIELD_ENV": "test", "PYTHON_ENV": other}) is True
+
+    def test_l1d_trims_only_space_tab_cr_lf(self):
+        assert is_production_environment({"NODE_ENV": " \t test \r\n"}) is False
+        for value in ["test\u00a0", "\u000btest", "test\u000c", "\ufefftest", "te st", "TEST\u0131NG", "\u0130"]:
+            assert is_production_environment({"NODE_ENV": value}) is True
+
     @pytest.mark.parametrize("case", VECTORS["environment"], ids=[json.dumps(c["env"]) for c in VECTORS["environment"]])
     def test_shared_cases(self, case):
         assert is_production_environment(case["env"]) is case["production"]

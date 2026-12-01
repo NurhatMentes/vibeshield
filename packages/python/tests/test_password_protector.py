@@ -35,7 +35,15 @@ VECTORS = json.loads(
 
 STRONG = "Tr0ub4dor&3Secure!"
 COMMON_ERROR = PASSWORD_MESSAGES["common"]
-OPTION_NAMES = {"minLength": "min_length", "maxLength": "max_length", "requireComplexity": "require_complexity"}
+OPTION_NAMES = {
+    "minLength": "min_length",
+    "maxLength": "max_length",
+    "requireComplexity": "require_complexity",
+    "passphraseMinLength": "passphrase_min_length",
+}
+WEAK_CORPUS = json.loads(
+    (Path(__file__).resolve().parents[3] / "test-vectors" / "weak-corpus.json").read_text(encoding="utf-8")
+)["passwords"]
 
 
 def _options(case):
@@ -48,10 +56,11 @@ def _options(case):
 def test_shared_vector(case):
     options = _options(case)
     if case.get("setupError"):
-        with pytest.raises((TypeError, ValueError), match=r"\[VibeShield\] password policy"):
-            validate_password("Xk9$mQ2#vL5@wZ8!", None, **options)
-        with pytest.raises((TypeError, ValueError), match=r"\[VibeShield\] password policy"):
-            validate_password_policy(**options)
+        with pytest.raises((TypeError, ValueError), match=r"\[VibeShield\] password"):
+            validate_password("Xk9$mQ2#vL5@wZ8!", case.get("context"), **options)
+        if options:
+            with pytest.raises((TypeError, ValueError), match=r"\[VibeShield\] password policy"):
+                validate_password_policy(**options)
         return
     result = validate_password(case.get("password"), case.get("context"), **options)
     expected = dict(case["expected"])
@@ -267,7 +276,7 @@ def test_validation_context_email_local_part():
 
 def test_validation_context_email_domain_is_ignored():
     assert validate_password("Overcoming-Fear7!", {"email": "zoe@mail.com"})["valid"] is True
-    assert validate_password("Kq7!example-Tx2v", {"email": "ab.cd@example.com"})["valid"] is True
+    assert validate_password("Kq7!zanzibar-Tx2", {"email": "ab.cd@zanzibar.com"})["valid"] is True
 
 
 def test_validation_context_birth_year():
@@ -283,7 +292,7 @@ def test_context_evasions_are_caught():
     leak = ["Password contains predictable user context information: username"]
     assert validate_password("JDoe-2025-xyzK!", {"username": "j.doe"})["errors"] == leak
     assert validate_password("4lice-2025-xyzK!", {"username": "alice"})["errors"] == leak
-    assert validate_password("ecila-2025-xyzK!", {"username": "alice"})["errors"] == leak
+    assert validate_password("okibu-2025-xyzK!", {"username": "ubiko"})["errors"] == leak
     assert validate_password("Zk-90417-xyzK!w", {"username": 90417})["errors"] == leak
 
 
@@ -322,7 +331,7 @@ def test_repetition_and_sequences_are_errors(password):
 
 
 def test_pattern_errors_name_the_reason():
-    assert validate_password("Kq7!vTx2-fedcba")["errors"] == [PASSWORD_MESSAGES["patterns"]]
+    assert PASSWORD_MESSAGES["patterns"] in validate_password("Kq7!vTx2-fedcba")["errors"]
     assert validate_password("Kq7!vTKq7!vTKq")["errors"] == [PASSWORD_MESSAGES["repeated_unit"]]
     assert PASSWORD_MESSAGES["dominant"] in validate_password("Zaaaaaaa1!bZ")["errors"]
 
@@ -337,8 +346,8 @@ def test_scoring_basic():
 
 def test_scoring_reductions():
     assert validate_password("password123")["score"] <= 10
-    with_leak = validate_password("john_doePass1!", {"username": "john_doe"})
-    without_leak = validate_password("john_doePass1!")
+    with_leak = validate_password("zanzi_barKq7!vTx", {"username": "zanzi_bar"})
+    without_leak = validate_password("zanzi_barKq7!vTx")
     assert with_leak["score"] < without_leak["score"]
     assert validate_password("Kq7!vTaaax2Lm9")["score"] < validate_password("Kq7!vTabax2Lm9")["score"]
 
@@ -421,6 +430,190 @@ def test_hostile_input_at_the_largest_max_length_is_fast():
     for password in hostile:
         validate_password(password, {"username": "pass" * 200}, max_length=1024)
     assert time.perf_counter() - started < 3.0
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# Review findings (core)
+# ══════════════════════════════════════════════════════════════════════════
+
+LOWER = "abcdefghijklmnopqrstuvwxyz"
+PUNCTUATION = "!@#$%^&*()-_=+[]{};:,.<>?/"
+ALL_CLASSES = LOWER + LOWER.upper() + "0123456789" + PUNCTUATION
+
+
+def test_weak_corpus_is_rejected_except_for_the_pinned_known_limits():
+    assert len(WEAK_CORPUS) > 700
+    accepted = [password for password in WEAK_CORPUS if validate_password(password)["valid"]]
+    assert sorted(accepted) == sorted(VECTORS["weakCorpusAccepted"])
+    assert len(accepted) / len(WEAK_CORPUS) < 0.01
+
+
+def test_h3_padding_a_weak_password_never_makes_it_valid():
+    import random
+
+    rnd = random.Random(4242)
+    known = set(VECTORS["weakCorpusAccepted"])
+    rescued = []
+    for password in WEAK_CORPUS:
+        if password in known:
+            continue
+        for round_ in range(6):
+            padding = "".join(rnd.choice(ALL_CLASSES) for _ in range(rnd.randint(1, 3)))
+            candidate = password + padding if round_ % 2 == 0 else padding + password
+            if validate_password(candidate)["valid"]:
+                rescued.append(candidate)
+    assert rescued == []
+
+
+@pytest.mark.parametrize("password", [
+    "Summer2025!!x", "ThePassword123!", "BigPassword2024!", "Password4ever!!", "NotPassword123!", "Admin@2468#97",
+    "Dragon2025#?=+",
+])
+def test_h3_a_padded_common_word_is_still_common(password):
+    res = validate_password(password)
+    assert COMMON_ERROR in res["errors"]
+    assert res["strength"] == "very_weak"
+
+
+@pytest.mark.parametrize("password", [
+    "Zaq12wsxCde3", "1qazXSW@3edc", "ZAQ!2wsxCDE#", "!@#$%^&*()Aa1", "qpwoeirutyQ1!", "azsxdcfvgbhn1A", "A1s2d3f4g5h6!",
+    "1A2b3C4d5E6f!",
+])
+def test_m4_keyboard_walks_are_rejected(password):
+    assert PASSWORD_MESSAGES["patterns"] in validate_password(password)["errors"]
+
+
+@pytest.mark.parametrize("password", [
+    "pa\u200bss\u200bwo\u200brd\u200b123!A", "P.a.s.s.w.o.r.d.1", "P\u00e1ssword123!", "Pa\u0301ssword123!",
+    "\uff30\uff41\uff53\uff53\uff57\uff4f\uff52\uff44123!", "İSTANBUL1453!a",
+])
+def test_m5_disguised_common_passwords_are_rejected(password):
+    assert COMMON_ERROR in validate_password(password)["errors"]
+
+
+def test_m5_nfc_and_nfd_get_the_same_verdict_and_invisible_characters_add_no_length():
+    import unicodedata
+
+    for password in ["Zo\u00eb-Kq7!vTx2Lm", "Cr\u00e8me-Br\u00fbl\u00e9e-7391", "P\u00e1ssword123!"]:
+        nfc = validate_password(unicodedata.normalize("NFC", password))
+        nfd = validate_password(unicodedata.normalize("NFD", password))
+        assert nfd["valid"] is nfc["valid"]
+        assert nfd["errors"] == nfc["errors"]
+    errors = validate_password("Kq7!vTx2\u200b\u200b\u200b\u200b")["errors"]
+    assert "Password is too short (minimum 12 characters required)" in errors
+
+
+@pytest.mark.parametrize("ch", ["\u1c89", "\u0378", "\ua7cb"])
+def test_l1a_characters_outside_the_frozen_tables_are_other_characters(ch):
+    assert validate_password("Kq7vTx2Lm9p" + ch)["valid"] is True
+    assert PASSWORD_MESSAGES["complexity"] in validate_password("kqvtxlmpwzrb" + ch)["errors"]
+
+
+def test_m6_context_folds_accents_and_turkish_letters_on_both_sides():
+    def leak(field):
+        return [f"Password contains predictable user context information: {field}"]
+
+    assert validate_password("Kq7!alice-Tx2vLm", {"username": "@alice"})["errors"] == leak("username")
+    assert validate_password("Kq7!jose-Tx2vLm9", {"name": "José Müller"})["errors"] == leak("name")
+    assert validate_password("Kq7!Müller-Tx2vL", {"name": "Jose Muller"})["errors"] == leak("name")
+    assert validate_password("Kq7!ışık-Tx2vLm9", {"name": "IŞIK"})["errors"] == leak("name")
+    assert validate_password("Kq7!ISIK-Tx2vLm9", {"name": "ışık"})["errors"] == leak("name")
+
+
+@pytest.mark.parametrize("value", [["alice"], {"a": 1}, True, 1.5, float("nan"), b"alice", object(), 2 ** 60])
+def test_m6_unusable_context_values_raise(value):
+    with pytest.raises(TypeError):
+        validate_password(STRONG, {"username": value})
+
+
+def test_m6_none_is_skipped_and_integral_numbers_are_text():
+    assert validate_password(STRONG, {"username": None, "email": None})["valid"] is True
+    assert validate_password("Zk-90417-xyzK!w", {"username": 90417.0})["valid"] is False
+    assert validate_password("Zk-90417-xyzK!w", {"username": 90417})["valid"] is False
+
+
+def test_l1b_context_errors_come_in_field_name_order():
+    a = validate_password("zeta-Kq7!vTx2-alfa", {"zeta": "zeta", "10": "alfa", "alfa": "alfa"})
+    b = validate_password("zeta-Kq7!vTx2-alfa", {"alfa": "alfa", "zeta": "zeta", "10": "alfa"})
+    assert a["errors"] == b["errors"]
+    assert [error.split(": ")[1] for error in a["errors"]] == ["10", "alfa", "zeta"]
+
+
+def test_h2_a_huge_context_value_costs_no_more_than_a_short_one():
+    huge = {"username": "ab " * 350_000, "email": "x" * 1_000_000 + "@example.com", "name": "é" * 1_000_000}
+    started = time.perf_counter()
+    for _ in range(20):
+        validate_password("Kq7!vTx2Lm9#pWz4", huge)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_m7_length_beats_composition():
+    assert validate_password("plum tangle vortex harbor")["valid"] is True
+    assert validate_password("plumtanglevortexhar")["errors"] == [PASSWORD_MESSAGES["complexity"]]
+    assert validate_password("plumtanglevortex", passphrase_min_length=16)["valid"] is True
+    assert validate_password("plum tangle vortex harbor", passphrase_min_length=30)["valid"] is False
+    # Uzunluk diğer kuralları kaldırmaz.
+    assert validate_password("passwordpasswordpassword")["valid"] is False
+    assert validate_password("abcdefghijklmnopqrstuvwxyz")["valid"] is False
+    assert validate_password("a" * 26)["valid"] is False
+
+
+def test_m7_random_passphrases_are_accepted():
+    import random
+
+    words = ["plum", "tangle", "vortex", "harbor", "lantern", "quartz", "meadow", "copper", "thistle", "barley",
+             "cinder", "orbit", "velvet", "gravel", "maple", "ember", "tundra", "pebble", "walnut", "saffron"]
+    rnd = random.Random(99)
+    for _ in range(2000):
+        chosen = [rnd.choice(words) for _ in range(rnd.randint(4, 6))]
+        if len(set(chosen)) < 3:
+            continue
+        assert validate_password(rnd.choice(["-", " ", "."]).join(chosen))["errors"] == []
+
+
+@pytest.mark.parametrize("value", ["x", 11, 1025, 20.0, True])
+def test_invalid_passphrase_min_length_raises(value):
+    with pytest.raises((TypeError, ValueError)):
+        validate_password(STRONG, passphrase_min_length=value)
+
+
+def test_l2_an_accepted_password_is_never_labelled_weak():
+    for case in VECTORS["cases"]:
+        if case.get("setupError") or not case["expected"]["valid"]:
+            continue
+        assert case["expected"]["score"] >= 40
+        assert case["expected"]["strength"] in ("medium", "strong", "very_strong")
+    warned = validate_password("Xaaa9!kLmQw#")
+    assert warned["valid"] is True and len(warned["warnings"]) == 2 and warned["strength"] == "medium"
+
+
+def test_l3_symbols_are_not_digit_entries_and_two_short_runs_only_warn():
+    assert validate_password("Kq7vTx2Lm9pW!!!")["errors"] == []
+    two_runs = validate_password("Kq7aaaTx2bbb")
+    assert two_runs["valid"] is True
+    assert two_runs["warnings"] == [PASSWORD_MESSAGES["repetitive_warning"]]
+
+
+def test_word_and_date_rules_reject_names_and_dates_but_not_generator_output():
+    import random
+
+    for password in ["Elizabeth123!", "JohnSmith123!", "John.Smith1!", "HelloWorld123!", "Cumhuriyet1923!", "Zanzibar#2931!"]:
+        assert validate_password(password)["valid"] is False
+    for password in ["01011990Aa!!", "01/01/1990Aa", "1990-01-01Aa!", "19901990Aa!!", "29101923Aa!!"]:
+        assert PASSWORD_MESSAGES["date_based"] in validate_password(password)["errors"]
+    rnd = random.Random(20261201)
+    rejected12 = 0
+    rejected16 = []
+    for _ in range(10000):
+        twelve = "".join(rnd.choice(ALL_CLASSES) for _ in range(12))
+        if not validate_password(twelve, require_complexity=False)["valid"]:
+            rejected12 += 1
+        sixteen = "".join(rnd.choice(ALL_CLASSES) for _ in range(16))
+        if not validate_password(sixteen, require_complexity=False)["valid"]:
+            rejected16.append(sixteen)
+    # 12 karakterlik rastgele parolalarda kabul edilen yanlış ret oranı: binde birin altında.
+    assert rejected12 < 10
+    assert rejected16 == []
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -520,7 +713,7 @@ def test_fastapi_handler_can_still_read_the_body():
 def test_fastapi_client_supplied_context_is_ignored(route):
     """P-31."""
     client, calls = _fastapi_app()
-    payload = {"password": "Alice-Zx9$mQ2#vL", "username": "alice"}
+    payload = {"password": "Ubiko-Zx9$mQ2#vL", "username": "ubiko"}
     assert client.post(route, json=payload).status_code == 400
     for context in ({"x": 1}, {}, {"username": "bob"}, "none", None, []):
         response = client.post(route, json={**payload, "context": context})
@@ -572,9 +765,9 @@ def test_fastapi_custom_field_context_fields_and_other_parameters():
     client, calls = _fastapi_app()
     assert client.post("/items/7?q=abc", json={"new_password": STRONG}).json() == {"ok": True, "item_id": 7, "q": "abc"}
     assert client.post("/items/7", json={"password": STRONG}).status_code == 400
-    leak = client.post("/items/7", json={"new_password": "Kq7!ronald-Tx2v", "login": "ronald"})
+    leak = client.post("/items/7", json={"new_password": "Kq7!quixley-Tx2", "login": "quixley"})
     assert leak.json()["details"]["errors"] == ["Password contains predictable user context information: login"]
-    assert client.post("/items/7", json={"new_password": "Kq7!ronald-Tx2v", "username": "ronald"}).status_code == 200
+    assert client.post("/items/7", json={"new_password": "Kq7!quixley-Tx2", "username": "quixley"}).status_code == 200
     assert calls == ["path-7-abc", "path-7-x"]
 
 
@@ -737,7 +930,7 @@ def test_flask_json_sent_as_text_plain_is_validated_not_skipped():
 def test_flask_client_supplied_context_is_ignored():
     """P-31."""
     client, calls = _flask_app()
-    payload = {"password": "Alice-Zx9$mQ2#vL", "username": "alice"}
+    payload = {"password": "Ubiko-Zx9$mQ2#vL", "username": "ubiko"}
     assert client.post("/register", json=payload).status_code == 400
     for context in ({"x": 1}, {}, "none", None, []):
         assert client.post("/register", json={**payload, "context": context}).status_code == 400
@@ -754,7 +947,9 @@ def test_flask_non_object_bodies_and_wrong_types_never_cause_a_500(raw):
     response = client.post("/register", data=raw, content_type="application/json")
     assert response.status_code in (200, 400)
     if b"Tr0ub4dor" in raw:
-        assert response.status_code == 200
+        # M6: a context field that is an object is refused, it does not switch the check off.
+        assert response.status_code == 400
+        assert response.get_json()["message"] == "Request fields used for the password check must be strings"
     else:
         assert response.status_code == 400
         assert response.get_json()["error"] == "Bad Request"
@@ -765,7 +960,7 @@ def test_flask_custom_field_and_view_arguments():
     client, calls = _flask_app()
     assert client.post("/change/5", json={"new_password": STRONG}).get_json() == {"ok": True, "user_id": 5}
     assert client.post("/change/5", json={"password": STRONG}).status_code == 400
-    leak = client.post("/change/5", json={"new_password": "Kq7!ronald-Tx2v", "login": "ronald"})
+    leak = client.post("/change/5", json={"new_password": "Kq7!quixley-Tx2", "login": "quixley"})
     assert leak.get_json()["details"]["errors"] == ["Password contains predictable user context information: login"]
     assert calls == ["change-5"]
 
@@ -777,3 +972,123 @@ def test_flask_async_view_is_validated():
     assert client.post("/async-register", json={"password": "123456"}).status_code == 400
     assert client.post("/async-register", json={"password": STRONG}).status_code == 200
     assert calls == ["async-register"]
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# Review findings (decorator)
+# ══════════════════════════════════════════════════════════════════════════
+
+SMUGGLED = json.dumps({"password": "123456", "username": "alice", "x": "=&password=Tr0ub4dor%263Secure%21&y="})
+FORM_TYPES = [
+    "application/x-www-form-urlencoded",
+    "application/x-www-form-urlencoded; charset=utf-8",
+    "APPLICATION/X-WWW-FORM-URLENCODED",
+]
+AMBIGUOUS_BODIES = [SMUGGLED, " \n\t" + SMUGGLED, "\ufeff" + SMUGGLED, "[" + SMUGGLED + "]"]
+
+
+@pytest.mark.parametrize("route", BODY_FREE_ROUTES)
+@pytest.mark.parametrize("content_type", FORM_TYPES)
+def test_h1_fastapi_form_typed_json_is_rejected(route, content_type):
+    """The form parse would validate the embedded strong value while the handler's JSON parse sees 123456."""
+    client, calls = _fastapi_app()
+    for body in AMBIGUOUS_BODIES:
+        response = client.post(route, content=body.encode("utf-8"), headers={"content-type": content_type})
+        assert response.status_code == 400
+    assert calls == []
+
+
+@pytest.mark.parametrize("content_type", FORM_TYPES)
+def test_h1_flask_form_typed_json_is_rejected(content_type):
+    client, calls = _flask_app()
+    for body in AMBIGUOUS_BODIES:
+        response = client.post("/register", data=body.encode("utf-8"), content_type=content_type)
+        assert response.status_code == 400
+    assert calls == []
+
+
+def test_h1_json_typed_form_and_non_object_json_are_rejected():
+    fastapi_client, fastapi_calls = _fastapi_app()
+    flask_client, flask_calls = _flask_app()
+    for body in [urlencode({"password": STRONG}), json.dumps([{"password": STRONG}])]:
+        response = fastapi_client.post("/async-request", content=body, headers={"content-type": "application/json"})
+        assert response.status_code == 400
+        assert flask_client.post("/register", data=body, content_type="application/json").status_code == 400
+    assert fastapi_calls == [] and flask_calls == []
+
+
+def test_l1e_utf8_bom_is_removed_before_the_body_is_classified():
+    from vibeshield.adapters.password_validator import parse_request_body
+
+    bom = b"\xef\xbb\xbf"
+    assert parse_request_body(bom + b'{"password":"x"}', "application/json") == {"password": "x"}
+    assert parse_request_body(bom + b'{"password":"x"}', "application/x-www-form-urlencoded") is None
+    assert parse_request_body(bom + b"password=x", "application/x-www-form-urlencoded") == {"password": "x"}
+    body = bom + json.dumps({"password": STRONG}).encode()
+    client, calls = _fastapi_app()
+    assert client.post("/async-bare", content=body, headers={"content-type": "application/json"}).status_code == 200
+    flask_client, flask_calls = _flask_app()
+    assert flask_client.post("/register", data=body, content_type="application/json").status_code == 200
+    assert calls == ["async-bare"] and flask_calls == ["register"]
+
+
+def test_form_bodies_use_ampersand_as_the_only_separator():
+    from vibeshield.adapters.password_validator import parse_request_body
+
+    parsed = parse_request_body(b"password=a;b&username=c", "application/x-www-form-urlencoded")
+    assert parsed == {"password": "a;b", "username": "c"}
+
+
+@pytest.mark.parametrize("username", [["alice"], {"name": "alice"}, True, 1.5])
+def test_m6_unusable_context_field_is_a_400(username):
+    payload = {"password": "Ubiko-2025-xyzK!", "username": username}
+    client, calls = _fastapi_app()
+    for route in FASTAPI_ROUTES[:1] + ["/sync-bare"]:
+        response = client.post(route, json=payload)
+        assert response.status_code == 400
+        assert response.json()["message"] == "Request fields used for the password check must be strings"
+    flask_client, flask_calls = _flask_app()
+    assert flask_client.post("/register", json=payload).status_code == 400
+    duplicated = flask_client.post("/register", data="password=Alice-2025-xyzK%21&username=bob&username=alice",
+                                   content_type="application/x-www-form-urlencoded")
+    assert duplicated.status_code == 400
+    assert calls == [] and flask_calls == []
+
+
+def test_h2_megabyte_context_fields_do_not_slow_the_check_down():
+    payload = json.dumps({
+        "password": STRONG,
+        "username": "ab " * 350_000,
+        "email": "x" * 1_000_000 + "@example.com",
+        "name": "q" * 1_000_000,
+    })
+    headers = {"content-type": "application/json"}
+    client, _ = _fastapi_app()
+    flask_client, _ = _flask_app()
+    started = time.perf_counter()
+    for _ in range(3):
+        assert client.post("/async-bare", content=payload, headers=headers).status_code == 200
+        assert client.post("/sync-bare", content=payload, headers=headers).status_code == 200
+        assert flask_client.post("/register", data=payload, content_type="application/json").status_code == 200
+    # 400 KB'lik bir kullanıcı adı eskiden tek istekte iki dakika sürüyordu.
+    assert time.perf_counter() - started < 5.0
+
+
+def test_a_leaked_context_value_is_found_even_when_megabytes_follow_it():
+    client, _ = _fastapi_app()
+    response = client.post("/async-bare", json={"password": "Kq7!zanzibar-Tx2", "username": "zanzibar " + "x" * 1_000_000})
+    assert response.status_code == 400
+
+
+def test_decorator_accepts_passphrase_min_length():
+    app = Flask(__name__)
+
+    @app.post("/p")
+    @validate_password_policy(passphrase_min_length=16)
+    def view():
+        return {"ok": True}
+
+    client = app.test_client()
+    assert client.post("/p", json={"password": "plumtanglevortex"}).status_code == 200
+    with pytest.raises((TypeError, ValueError)):
+        validate_password_policy(passphrase_min_length=4)

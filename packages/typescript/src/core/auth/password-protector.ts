@@ -1,34 +1,62 @@
 /**
  * VibeShield Password Policy
  *
- * Rejects passwords that are short, commonly used (also in decorated or leetspeak form),
- * dominated by repetition, sequences or keyboard walks, or built from the user's own
- * data. The rules are identical in the Python implementation and pinned by
- * `test-vectors/password.json`.
+ * Rejects passwords that are short, built on a commonly used password (however it is
+ * decorated, padded or disguised), a single word or a date with digits and symbols around
+ * it, dominated by repetition, sequences or keyboard walks, or built from the user's own
+ * data. Long passphrases are welcome: from `passphraseMinLength` characters on, the
+ * character-class rule no longer applies.
+ *
+ * The rules are identical in the Python implementation and pinned by
+ * `test-vectors/password.json`. Characters are classified and folded with frozen tables
+ * (`text-folding`), not with the regular-expression engine of the runtime.
  *
  * Submitted passwords are never echoed in results or reports. All checks are linear in
- * the password length, which is bounded by `maxLength`.
+ * the password length, which is bounded by `maxLength`; context values are cut to 256
+ * characters.
  */
 
 import { COMMON_PASSWORDS } from './common-passwords.js';
 import {
-  coveredPositions,
+  buildWordLookup,
+  collapseUniformRepeats,
+  coverWithWords,
+  deinterleave,
   estimateStrengthBits,
+  findConstantStepRuns,
   findSameSymbolRuns,
   findSequenceRuns,
-  longestRun,
+  foldLeet,
+  keyboardWalkStatistics,
+  keyPosition,
+  keysAreAdjacent,
+  LEET_MAPS,
   repeatsShortUnit,
   shannonEntropyPerSymbol,
   symbolStatistics,
+  SymbolRun,
   toCodePoints,
+  unshiftKeys,
+  WordLookup,
 } from './secret-heuristics.js';
+import {
+  classifyCodePoint,
+  isIgnorable,
+  isSkeletonAlphanumeric,
+  isSkeletonDigit,
+  isSkeletonLetter,
+  joinSpelledOut,
+  lowerCodePoint,
+  skeletonOf,
+} from './text-folding.js';
 
 export { COMMON_PASSWORDS };
 
 /**
  * Data the password must not be built from. Every entry is compared (username, e-mail
  * local part, name tokens, the year of a birth date, ...); keys are free-form and are
- * reported back as the field name. Values are strings or integers; other values are ignored.
+ * reported back as the field name. Values are strings or integers; `null` / `undefined`
+ * entries are skipped; any other value is a `TypeError`.
  */
 export interface PasswordContext {
   username?: unknown;
@@ -44,7 +72,7 @@ export type PasswordStrength = 'very_weak' | 'weak' | 'medium' | 'strong' | 'ver
 
 export interface PasswordValidationResult {
   valid: boolean;
-  /** 0-100, derived from `estimatedBits`; capped when the password is rejected. */
+  /** 0-100, derived from `estimatedBits`; at most 35 when rejected, at least 40 when accepted. */
   score: number;
   /** Shannon entropy in bits per character (alphabet spread, not strength). */
   entropy: number;
@@ -56,35 +84,58 @@ export interface PasswordValidationResult {
 }
 
 export interface PasswordPolicyOptions {
-  /** Minimum length in characters (code points). Integer 8-128, default 12. */
+  /** Minimum length in characters (code points; invisible characters do not count). Integer 8-128, default 12. */
   minLength?: number;
   /** Maximum length in characters (code points). Integer from `minLength` to 1024, default 128. */
   maxLength?: number;
   /** Require 3 of the 4 groups upper case, lower case, digits, other. Default true. */
   requireComplexity?: boolean;
+  /**
+   * From this length on the character-group rule is waived: length beats composition.
+   * Integer from `minLength` to 1024, default 20 (or `minLength` when that is larger).
+   */
+  passphraseMinLength?: number;
 }
 
 export interface ResolvedPasswordPolicy {
   minLength: number;
   maxLength: number;
   requireComplexity: boolean;
+  passphraseMinLength: number;
 }
 
 export const PASSWORD_MIN_LENGTH_FLOOR = 8;
 export const PASSWORD_MIN_LENGTH_CEILING = 128;
 export const PASSWORD_MAX_LENGTH_CEILING = 1024;
+/** Longer context values are cut to this many characters before they are compared. */
+export const PASSWORD_CONTEXT_VALUE_LIMIT = 256;
 
 const DEFAULT_MIN_LENGTH = 12;
 const DEFAULT_MAX_LENGTH = 128;
+const DEFAULT_PASSPHRASE_MIN_LENGTH = 20;
 const MIN_CONTEXT_TOKEN_LENGTH = 4;
+const MAX_CONTEXT_TOKENS = 16;
 const MIN_DISTINCT_CHARACTERS = 5;
-const MAX_STRAY_LETTERS = 2;
 const LONG_RUN_LENGTH = 6;
+const LONG_WALK_LENGTH = 10;
+const MIN_WALK_SHARE_LENGTH = 8;
+const WORD_RULE_MAX_LENGTH = 16;
+const MAX_COMMON_WORDS = 3;
+const MAX_OTHER_LETTERS = 6;
+const MIN_DIGIT_WORD_LENGTH = 6;
+const MAX_LETTERS_BESIDE_DIGIT_WORD = 5;
+const MIN_EMBEDDED_WORD_LETTERS = 5;
+const MAX_PADDING = 3;
+const MIN_PATTERN_CORE = 10;
+const MIN_REPEAT_CORE = 9;
+const DATE_RULE_MAX_REMAINDER = 8;
 const REJECTED_SCORE_CAP = 35;
 const COMMON_SCORE_CAP = 10;
 const LENGTH_SCORE_CAP = 5;
+const ACCEPTED_SCORE_FLOOR = 40;
 const WARNING_PENALTY = 15;
 const FULL_SCORE_BITS = 128;
+const MAX_SAFE_INTEGER = 9007199254740991;
 
 export const PASSWORD_MESSAGES = Object.freeze({
   notString: 'Password must be a string',
@@ -96,6 +147,8 @@ export const PASSWORD_MESSAGES = Object.freeze({
   dominant: 'Password is dominated by a single repeated character',
   repeatedUnit: 'Password repeats a short unit',
   patterns: 'Password relies on sequences, keyboard walks or repeated characters',
+  wordWithDecoration: 'Password is a single word or name with digits and symbols around it',
+  dateBased: 'Password is built around a date',
   repetitiveWarning: 'Password contains repetitive characters',
   sequentialWarning: 'Password contains sequential characters',
 });
@@ -114,7 +167,14 @@ function contextMessage(field: string): string {
 
 // ── Policy options ──────────────────────────────────────────────────────
 
-const POLICY_OPTION_NAMES: ReadonlySet<string> = new Set(['minLength', 'maxLength', 'requireComplexity']);
+const POLICY_OPTION_NAMES: ReadonlySet<string> = new Set(['minLength', 'maxLength', 'requireComplexity', 'passphraseMinLength']);
+
+function integerOption(name: string, value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new TypeError(`[VibeShield] password policy: ${name} must be an integer`);
+  }
+  return value;
+}
 
 /**
  * Validates policy options. Invalid configuration throws instead of silently
@@ -128,17 +188,11 @@ export function resolvePasswordPolicy(options?: PasswordPolicyOptions): Resolved
   for (const key of Object.keys(given)) {
     if (!POLICY_OPTION_NAMES.has(key)) throw new TypeError(`[VibeShield] password policy: unknown option "${key}"`);
   }
-  const minLength = given.minLength === undefined ? DEFAULT_MIN_LENGTH : given.minLength;
-  if (typeof minLength !== 'number' || !Number.isInteger(minLength)) {
-    throw new TypeError('[VibeShield] password policy: minLength must be an integer');
-  }
+  const minLength = integerOption('minLength', given.minLength === undefined ? DEFAULT_MIN_LENGTH : given.minLength);
   if (minLength < PASSWORD_MIN_LENGTH_FLOOR || minLength > PASSWORD_MIN_LENGTH_CEILING) {
     throw new RangeError('[VibeShield] password policy: minLength must be between 8 and 128');
   }
-  const maxLength = given.maxLength === undefined ? DEFAULT_MAX_LENGTH : given.maxLength;
-  if (typeof maxLength !== 'number' || !Number.isInteger(maxLength)) {
-    throw new TypeError('[VibeShield] password policy: maxLength must be an integer');
-  }
+  const maxLength = integerOption('maxLength', given.maxLength === undefined ? DEFAULT_MAX_LENGTH : given.maxLength);
   if (maxLength < minLength || maxLength > PASSWORD_MAX_LENGTH_CEILING) {
     throw new RangeError('[VibeShield] password policy: maxLength must be between minLength and 1024');
   }
@@ -146,161 +200,482 @@ export function resolvePasswordPolicy(options?: PasswordPolicyOptions): Resolved
   if (typeof requireComplexity !== 'boolean') {
     throw new TypeError('[VibeShield] password policy: requireComplexity must be a boolean');
   }
-  return { minLength, maxLength, requireComplexity };
+  const passphraseMinLength = integerOption(
+    'passphraseMinLength',
+    given.passphraseMinLength === undefined ? Math.max(DEFAULT_PASSPHRASE_MIN_LENGTH, minLength) : given.passphraseMinLength,
+  );
+  if (passphraseMinLength < minLength || passphraseMinLength > PASSWORD_MAX_LENGTH_CEILING) {
+    throw new RangeError('[VibeShield] password policy: passphraseMinLength must be between minLength and 1024');
+  }
+  return { minLength, maxLength, requireComplexity, passphraseMinLength };
 }
 
-// ── Character classes (Unicode general categories, same definition as Python) ──
+// ── Character groups ────────────────────────────────────────────────────
 
-const UPPERCASE = /^[\p{Lu}\p{Lt}]$/u;
-const LOWERCASE = /^\p{Ll}$/u;
-const DECIMAL_DIGIT = /^\p{Nd}$/u;
-const LETTER = /^\p{L}$/u;
-
-function isLetter(ch: string): boolean {
-  return LETTER.test(ch);
-}
-
-function isAlphanumeric(ch: string): boolean {
-  return LETTER.test(ch) || DECIMAL_DIGIT.test(ch);
-}
-
-function countComplexityGroups(chars: ReadonlyArray<string>): number {
+function countComplexityGroups(codePoints: ReadonlyArray<number>): number {
   let upper = false;
   let lower = false;
   let digit = false;
   let other = false;
-  for (const ch of chars) {
-    if (UPPERCASE.test(ch)) upper = true;
-    else if (LOWERCASE.test(ch)) lower = true;
-    else if (DECIMAL_DIGIT.test(ch)) digit = true;
-    else other = true;
+  for (const cp of codePoints) {
+    const kind = classifyCodePoint(cp);
+    if (kind === 'upper') upper = true;
+    else if (kind === 'lower') lower = true;
+    else if (kind === 'digit') digit = true;
+    else if (kind === 'other') other = true;
   }
   return Number(upper) + Number(lower) + Number(digit) + Number(other);
 }
 
-// ── Leetspeak folding ───────────────────────────────────────────────────
-
-const LEET_COMMON: ReadonlyArray<readonly [string, string]> = [
-  ['@', 'a'], ['0', 'o'], ['3', 'e'], ['4', 'a'], ['5', 's'], ['7', 't'], ['$', 's'], ['!', 'i'],
-];
-// "1" hem "l" hem "i" yerine yazılır; iki olasılık ayrı ayrı denenir.
-const LEET_ONE_AS_I: ReadonlyMap<string, string> = new Map([...LEET_COMMON, ['1', 'i']]);
-const LEET_ONE_AS_L: ReadonlyMap<string, string> = new Map([...LEET_COMMON, ['1', 'l']]);
-const LEET_MAPS: ReadonlyArray<ReadonlyMap<string, string>> = [LEET_ONE_AS_I, LEET_ONE_AS_L];
-
-function foldLeet(chars: ReadonlyArray<string>, map: ReadonlyMap<string, string>): string[] {
-  return chars.map((ch) => map.get(ch) ?? ch);
-}
-
 // ── Common passwords ────────────────────────────────────────────────────
 
-interface CommonLookup {
-  words: ReadonlySet<string>;
-  lengths: ReadonlyArray<number>;
+const HAS_LETTER = /[a-z]/;
+const COMMON_LIST = [...COMMON_PASSWORDS];
+/** Words recognised anywhere in the password; a single four-letter word is not enough (see below). */
+const EMBEDDED_WORDS = buildWordLookup(COMMON_LIST.filter((word) => word.length >= 4));
+/** Leetspeak is only undone for longer words that contain a letter (`!!!` is not `111`). */
+const EMBEDDED_LEET_WORDS = buildWordLookup(COMMON_LIST.filter((word) => word.length >= 6 && HAS_LETTER.test(word)));
+/** Short words only count when they are all the letters the password has. */
+const ALL_WORDS = buildWordLookup(COMMON_LIST);
+
+/** Letters around a common word that add nothing ("ThePassword", "Password4ever", "MyAdmin"). */
+const FILLER_WORDS: ReadonlySet<string> = new Set([
+  'the', 'my', 'big', 'not', 'new', 'old', 'is', 'a', 'i', 'for', 'ever', 'and', 'you', 'me', 'its', 'this', 'your',
+  'our', 'mr', 'mrs', 'dr', 'bir', 'ben', 'benim', 'cok', 'en', 'hey', 'hi', 'yes', 'no', 'so', 'to', 'of', 'in', 'on',
+  'at', 'it', 'we', 'us', 'am', 'be', 'do', 'go', 'up', 'or', 'if', 'as', 'an', 'by', 'he', 'she',
+]);
+
+function countLetters(text: string): number {
+  let count = 0;
+  for (const ch of text) if (isSkeletonLetter(ch)) count++;
+  return count;
 }
 
-function buildCommonLookup(): CommonLookup {
-  const words = new Set<string>();
-  const lengths = new Set<number>();
-  for (const entry of COMMON_PASSWORDS) {
-    const chars = Array.from(entry);
-    // Listedeki rakamlı girdiler ("trustno1") katlanmış biçimleriyle de bulunabilsin.
-    for (const form of [entry, ...LEET_MAPS.map((map) => foldLeet(chars, map).join(''))]) words.add(form);
-    lengths.add(chars.length);
+interface WordMaterial {
+  /** Distinct recognised words that contain a letter. */
+  distinctWords: number;
+  /** Letters that belong to recognised words. */
+  wordLetters: number;
+  /** Letters outside recognised words, filler words not counted. */
+  otherLetters: number;
+  /** Stretches of three or more such letters: each is one more word of a passphrase. */
+  otherWords: number;
+  /** Characters covered by recognised words made of digits only. */
+  digitWordCharacters: number;
+}
+
+function measureWordMaterial(chars: ReadonlyArray<string>, plain: WordLookup, leet?: WordLookup): WordMaterial {
+  const { covered, words } = coverWithWords(chars, { plain, leet });
+  const letterWords = words.filter((word) => HAS_LETTER.test(word));
+  let wordLetters = 0;
+  for (const word of letterWords) wordLetters += countLetters(word);
+  let digitWordCharacters = 0;
+  for (const word of words) if (!HAS_LETTER.test(word)) digitWordCharacters += word.length;
+  let otherLetters = 0;
+  let otherWords = 0;
+  let run = '';
+  for (let i = 0; i <= chars.length; i++) {
+    if (i < chars.length && !covered[i] && isSkeletonLetter(chars[i])) {
+      run += chars[i];
+      continue;
+    }
+    if (run && !FILLER_WORDS.has(run)) {
+      const letters = countLetters(run);
+      otherLetters += letters;
+      if (letters >= 3) otherWords++;
+    }
+    run = '';
   }
-  return { words, lengths: [...lengths].sort((a, b) => a - b) };
+  return { distinctWords: new Set(letterWords).size, wordLetters, otherLetters, otherWords, digitWordCharacters };
 }
-
-const COMMON_LOOKUP = buildCommonLookup();
 
 /**
- * True when the password is made of common passwords / base words (as written or in
- * leetspeak) plus decoration: digits and symbols anywhere, at most two stray letters,
- * and the words make up at least half of it.
- * Covers `Password123!`, `P@ssw0rd1234`, `Welcome2025!`, `passwordpassword`, `iloveyou2024!A`.
+ * True when the password is a common password or base word (as written, in leetspeak or
+ * reversed) with decoration: digits and symbols in any amount, filler words, and only a few
+ * other letters. Padding a common word never rescues it: `Summer2025!!x`, `ThePassword123!`
+ * and `Password4ever!!` are as common as `Summer2025!!`.
+ * Four or more different words are a passphrase, not a common password.
  */
-function isCommonPassword(lowerChars: ReadonlyArray<string>): boolean {
-  const n = lowerChars.length;
-  const variants = [lowerChars, ...LEET_MAPS.map((map) => foldLeet(lowerChars, map))];
-  const states = MAX_STRAY_LETTERS + 1;
-  // best[i * states + k]: ilk i karakter, k başıboş harfle kaplandığında kelimelere düşen en çok karakter (-1: yok).
-  const best = new Array<number>((n + 1) * states).fill(-1);
-  best[0] = 0;
-  for (let i = 0; i < n; i++) {
-    const letter = isLetter(lowerChars[i]);
-    let matchedLengths: number[] | undefined;
-    for (let k = 0; k < states; k++) {
-      const current = best[i * states + k];
-      if (current < 0) continue;
-      const skipTo = (i + 1) * states + (letter ? k + 1 : k);
-      if ((!letter || k < MAX_STRAY_LETTERS) && current > best[skipTo]) best[skipTo] = current;
-      matchedLengths ??= COMMON_LOOKUP.lengths.filter(
-        (length) => i + length <= n && variants.some((variant) => COMMON_LOOKUP.words.has(variant.slice(i, i + length).join(''))),
-      );
-      for (const length of matchedLengths) {
-        const target = (i + length) * states + k;
-        if (current + length > best[target]) best[target] = current + length;
-      }
+function isCommonPassword(chars: ReadonlyArray<string>): boolean {
+  for (const candidate of [chars, [...chars].reverse()]) {
+    const embedded = measureWordMaterial(candidate, EMBEDDED_WORDS, EMBEDDED_LEET_WORDS);
+    if (
+      embedded.wordLetters >= MIN_EMBEDDED_WORD_LETTERS &&
+      embedded.distinctWords + embedded.otherWords <= MAX_COMMON_WORDS &&
+      embedded.otherLetters <= Math.min(embedded.wordLetters - 1, MAX_OTHER_LETTERS)
+    ) {
+      return true;
     }
   }
-  let covered = -1;
-  for (let k = 0; k < states; k++) covered = Math.max(covered, best[n * states + k]);
-  return covered > 0 && covered * 2 >= n;
+  const whole = measureWordMaterial(chars, ALL_WORDS);
+  if (whole.distinctWords >= 1) return whole.distinctWords <= MAX_COMMON_WORDS && whole.otherLetters === 0;
+  // "147258369Aa!": listedeki bir rakam dizisi ve yanında bir iki harf.
+  return whole.digitWordCharacters >= MIN_DIGIT_WORD_LENGTH && whole.otherLetters <= MAX_LETTERS_BESIDE_DIGIT_WORD;
+}
+
+// ── Word or date with decoration ────────────────────────────────────────
+
+const VOWELS: ReadonlySet<string> = new Set(['a', 'e', 'i', 'o', 'u']);
+const MAX_CONSONANT_RUN = 4;
+const MIN_WORD_LETTERS = 3;
+const MAX_JOINED_WORDS = 3;
+
+function isLetterClass(cp: number): boolean {
+  const kind = classifyCodePoint(cp);
+  return kind === 'upper' || kind === 'lower' || (kind === 'other' && cp > 0x7f);
+}
+
+/** all lower, ALL UPPER, Capitalised or CamelCased words of at least three letters each. */
+function hasWordCasing(letters: ReadonlyArray<number>): boolean {
+  const kinds = letters.map((cp) => (classifyCodePoint(cp) === 'upper' ? 'U' : 'l'));
+  if (kinds.every((kind) => kind === 'U')) return true;
+  let lowerRun = 0;
+  for (let i = 0; i < kinds.length; i++) {
+    if (kinds[i] === 'l') {
+      lowerRun++;
+      continue;
+    }
+    // Büyük harf: bir kelime başlatır; önceki kelime (varsa) en az üç harf olmalıdır.
+    if (i > 0 && lowerRun < MIN_WORD_LETTERS - 1) return false;
+    if (i > 0 && kinds[i - 1] === 'U') return false;
+    lowerRun = 0;
+  }
+  return lowerRun >= MIN_WORD_LETTERS - 1 || kinds.every((kind) => kind === 'l');
+}
+
+/** At least a quarter vowels and no long consonant cluster; letters without an ASCII fold count as vowels. */
+function isPronounceable(letters: ReadonlyArray<number>): boolean {
+  let vowels = 0;
+  let consonantRun = 0;
+  const folded = skeletonOf(letters);
+  for (const ch of folded) {
+    if (VOWELS.has(ch) || ch.charCodeAt(0) > 0x7f) {
+      vowels++;
+      consonantRun = 0;
+    } else if (++consonantRun > MAX_CONSONANT_RUN) {
+      return false;
+    }
+  }
+  return vowels * 4 >= folded.length;
+}
+
+/**
+ * A short password that is one word or name (or up to three, joined by single separators)
+ * with only digits and symbols before and after it: `Elizabeth123!`, `John.Smith1!`,
+ * `HelloWorld123!`. Whether the word is in any list does not matter.
+ */
+function isWordWithDecoration(visible: ReadonlyArray<number>): boolean {
+  const n = visible.length;
+  if (n >= WORD_RULE_MAX_LENGTH) return false;
+  const runs: Array<readonly [number, number]> = [];
+  let start = -1;
+  for (let i = 0; i <= n; i++) {
+    const letter = i < n && isLetterClass(visible[i]);
+    if (letter && start < 0) start = i;
+    if (!letter && start >= 0) {
+      runs.push([start, i]);
+      start = -1;
+    }
+  }
+  if (runs.length === 0 || runs.length > MAX_JOINED_WORDS) return false;
+  for (let i = 0; i < runs.length; i++) {
+    const [from, to] = runs[i];
+    if (i > 0 && from - runs[i - 1][1] !== 1) return false;
+    const letters = visible.slice(from, to);
+    if (letters.length < MIN_WORD_LETTERS || !hasWordCasing(letters) || !isPronounceable(letters)) return false;
+  }
+  // Tek başına üç harf çok kısa bir işarettir; listede olan kısa kelimeleri ortak parola kuralı yakalar.
+  return runs.length > 1 || runs[0][1] - runs[0][0] > MIN_WORD_LETTERS;
+}
+
+function digitsAt(chars: ReadonlyArray<string>, start: number, count: number): number {
+  if (start + count > chars.length) return -1;
+  let value = 0;
+  for (let i = start; i < start + count; i++) {
+    if (!isSkeletonDigit(chars[i])) return -1;
+    value = value * 10 + (chars[i].charCodeAt(0) - 0x30);
+  }
+  return value;
+}
+
+function isYear(value: number): boolean {
+  return value >= 1900 && value <= 2099;
+}
+
+function isDayMonth(day: number, month: number): boolean {
+  return day >= 1 && day <= 31 && month >= 1 && month <= 12;
+}
+
+function isDateSeparator(ch: string | undefined): boolean {
+  return ch === '.' || ch === '/' || ch === '-';
+}
+
+/** Length of the date written at `start` (ddmmyyyy, mmddyyyy, yyyymmdd, with or without . / -, or a year), else 0. */
+function dateLengthAt(chars: ReadonlyArray<string>, start: number): number {
+  const a2 = digitsAt(chars, start, 2);
+  const a4 = digitsAt(chars, start, 4);
+  if (a2 >= 0) {
+    // dd mm yyyy / mm dd yyyy
+    const b2 = digitsAt(chars, start + 2, 2);
+    if (b2 >= 0 && (isDayMonth(a2, b2) || isDayMonth(b2, a2)) && isYear(digitsAt(chars, start + 4, 4))) return 8;
+    if (isDateSeparator(chars[start + 2]) && isDateSeparator(chars[start + 5])) {
+      const c2 = digitsAt(chars, start + 3, 2);
+      if (c2 >= 0 && (isDayMonth(a2, c2) || isDayMonth(c2, a2)) && isYear(digitsAt(chars, start + 6, 4))) return 10;
+    }
+  }
+  if (a4 >= 0 && isYear(a4)) {
+    // yyyy mm dd
+    const month = digitsAt(chars, start + 4, 2);
+    if (month >= 0 && isDayMonth(digitsAt(chars, start + 6, 2), month)) return 8;
+    if (isDateSeparator(chars[start + 4]) && isDateSeparator(chars[start + 7])) {
+      const separated = digitsAt(chars, start + 5, 2);
+      if (separated >= 0 && isDayMonth(digitsAt(chars, start + 8, 2), separated)) return 10;
+    }
+    return 4;
+  }
+  return 0;
+}
+
+/** A full date or two years, with at most eight other characters: `01011990Aa!!`, `1990-01-01Aa!`, `June19901990!`. */
+function isDateBased(chars: ReadonlyArray<string>): boolean {
+  let dateCharacters = 0;
+  let i = 0;
+  while (i < chars.length) {
+    const length = isSkeletonDigit(chars[i]) ? dateLengthAt(chars, i) : 0;
+    dateCharacters += length;
+    i += length > 0 ? length : 1;
+  }
+  return dateCharacters >= 8 && chars.length - dateCharacters <= DATE_RULE_MAX_REMAINDER;
+}
+
+// ── Repetition, sequences, keyboard walks ───────────────────────────────
+
+interface PatternFinding {
+  rejected: boolean;
+  /** The password without up to three characters at either end repeats a short unit. */
+  repeatedCore: boolean;
+  repetitive: boolean;
+  sequential: boolean;
+}
+
+function mark(covered: boolean[], runs: ReadonlyArray<SymbolRun>, stride: number, offset: number): void {
+  for (const run of runs) for (let i = 0; i < run.length; i++) covered[(run.start + i) * stride + offset] = true;
+}
+
+function longest(runs: ReadonlyArray<SymbolRun>): number {
+  let out = 0;
+  for (const run of runs) if (run.length > out) out = run.length;
+  return out;
+}
+
+function isAsciiDigit(cp: number): boolean {
+  return cp >= 0x30 && cp <= 0x39;
+}
+
+/** True when the digits split into runs of at least four with a constant step modulo ten (`24680`, `13579`, `7890123`). */
+function isSteppedDigitGroup(group: ReadonlyArray<number>): boolean {
+  let runLength = 1;
+  let step = -1;
+  for (let i = 1; i <= group.length; i++) {
+    const current = i < group.length ? (group[i] - group[i - 1] + 10) % 10 : -1;
+    if (i < group.length && current !== 0 && (current === step || runLength === 1)) {
+      step = current;
+      runLength++;
+      continue;
+    }
+    if (runLength < 4) return false;
+    runLength = 1;
+    step = -1;
+  }
+  return true;
+}
+
+/**
+ * Digit groups that are a pattern as a whole: every digit doubled or tripled (`112233`,
+ * `000111222`) or, from eight digits on, stepped runs (`2468013579`).
+ */
+function findPatternedDigitGroups(lower: ReadonlyArray<number>): SymbolRun[] {
+  const runs: SymbolRun[] = [];
+  let start = -1;
+  for (let i = 0; i <= lower.length; i++) {
+    const digit = i < lower.length && isAsciiDigit(lower[i]);
+    if (digit && start < 0) start = i;
+    if (!digit && start >= 0) {
+      const group = lower.slice(start, i);
+      const collapsed = group.length >= 6 ? collapseUniformRepeats(group) : undefined;
+      if (
+        (collapsed && (collapsed.length < 3 || longest(findConstantStepRuns(collapsed, 3)) === collapsed.length)) ||
+        (group.length >= 8 && isSteppedDigitGroup(group))
+      ) {
+        runs.push({ start, length: group.length });
+      }
+      start = -1;
+    }
+  }
+  return runs;
+}
+
+/** Stretches of at least `minLength` symbols in which every step goes to a touching key. */
+function findKeyboardWalks(lower: ReadonlyArray<number>, minLength: number): SymbolRun[] {
+  const runs: SymbolRun[] = [];
+  let start = 0;
+  for (let i = 1; i <= lower.length; i++) {
+    if (i < lower.length && keysAreAdjacent(keyPosition(lower[i - 1]), keyPosition(lower[i]))) continue;
+    if (i - start >= minLength) runs.push({ start, length: i - start });
+    start = i;
+  }
+  return runs;
+}
+
+function analysePatterns(lower: ReadonlyArray<number>): PatternFinding {
+  const n = lower.length;
+  const unshifted = unshiftKeys(lower);
+  const sameRuns = findSameSymbolRuns(lower, 3);
+  const sequenceMinimum = { alphabet: 3, digits: 3, keyboard: 5 };
+  const sequenceRuns = [...findSequenceRuns(lower, sequenceMinimum), ...findSequenceRuns(unshifted, sequenceMinimum)];
+  const stepRuns = [...findConstantStepRuns(lower, 4), ...findPatternedDigitGroups(lower)];
+
+  const covered = new Array<boolean>(n).fill(false);
+  mark(covered, sameRuns, 1, 0);
+  mark(covered, sequenceRuns, 1, 0);
+  mark(covered, stepRuns, 1, 0);
+  // "A1s2d3f4": çift ve tek konumlar ayrı ayrı birer dizidir.
+  const halfMinimum = { alphabet: 4, digits: 4, keyboard: 4 };
+  let longestInterleaved = 0;
+  deinterleave(unshifted).forEach((half, offset) => {
+    const halfRuns = [...findSequenceRuns(half, halfMinimum), ...findConstantStepRuns(half, 4)];
+    longestInterleaved = Math.max(longestInterleaved, longest(halfRuns));
+    mark(covered, halfRuns, 2, offset);
+  });
+  let coveredCount = 0;
+  for (const flag of covered) if (flag) coveredCount++;
+
+  const walk = keyboardWalkStatistics(lower);
+  let rejected =
+    Math.max(longest(sameRuns), longest(sequenceRuns), longest(stepRuns), longestInterleaved) >= LONG_RUN_LENGTH ||
+    coveredCount * 5 >= n * 3 ||
+    walk.longestWalk >= LONG_WALK_LENGTH ||
+    (n >= MIN_WALK_SHARE_LENGTH && walk.adjacentTransitions * 10 >= (n - 1) * 7);
+
+  // Dolgu dayanıklılığı: iki uçtan en çok üçer karakter atıldığında kalan çekirdek baştan sona
+  // desenlerden oluşuyorsa ya da kısa bir birimi yineliyorsa, eklenen karakterler parolayı kurtarmaz.
+  const core = [...covered];
+  mark(core, findKeyboardWalks(lower, 4), 1, 0);
+  deinterleave(lower).forEach((half, offset) => mark(core, findSameSymbolRuns(half, 3), 2, offset));
+  const prefix = new Array<number>(n + 1).fill(0);
+  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + (core[i] ? 1 : 0);
+  let repeatedCore = false;
+  for (let left = 0; left <= MAX_PADDING; left++) {
+    for (let right = 0; right <= MAX_PADDING; right++) {
+      const size = n - left - right;
+      if (size >= MIN_PATTERN_CORE && (prefix[n - right] - prefix[left]) * 10 >= size * 9) rejected = true;
+      if (size >= MIN_REPEAT_CORE && !repeatedCore && repeatsShortUnit(lower.slice(left, n - right))) repeatedCore = true;
+    }
+  }
+  return { rejected, repeatedCore, repetitive: sameRuns.length > 0, sequential: sequenceRuns.length > 0 };
 }
 
 // ── Context ─────────────────────────────────────────────────────────────
 
-function contextValueToString(value: unknown): string | undefined {
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' && Number.isSafeInteger(value)) return String(value);
-  return undefined;
+/** True for the values a context entry may have: string, integer, `null` / `undefined`. */
+export function isSupportedContextValue(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    typeof value === 'string' ||
+    (typeof value === 'number' && Number.isInteger(value) && Math.abs(value) <= MAX_SAFE_INTEGER)
+  );
 }
 
-/** Tokens of a context value worth comparing: the whole value, its alphanumeric tokens and their concatenation. */
-function contextTokens(value: string): string[] {
-  let lowered = value.toLowerCase();
-  // E-postanın yalnızca yerel kısmı kullanıcıya özgüdür; alan adı ve TLD ("com") değildir.
-  const at = lowered.lastIndexOf('@');
-  if (at >= 0) lowered = lowered.slice(0, at);
-  const tokens: string[] = [];
-  let current = '';
-  for (const ch of lowered) {
-    if (isAlphanumeric(ch)) {
-      current += ch;
-    } else if (current) {
-      tokens.push(current);
-      current = '';
-    }
+function compareCodePoints(a: string, b: string): number {
+  const left = toCodePoints(a);
+  const right = toCodePoints(b);
+  for (let i = 0; i < left.length && i < right.length; i++) {
+    if (left[i] !== right[i]) return left[i] - right[i];
   }
-  if (current) tokens.push(current);
-  const candidates = [lowered, tokens.join(''), ...tokens];
-  const out: string[] = [];
-  for (const candidate of candidates) {
-    const chars = Array.from(candidate);
-    for (const form of [candidate, ...LEET_MAPS.map((map) => foldLeet(chars, map).join(''))]) {
-      if (chars.length >= MIN_CONTEXT_TOKEN_LENGTH && !out.includes(form)) out.push(form);
-    }
-  }
-  return out;
+  return left.length - right.length;
 }
 
-function passwordHaystacks(lowerChars: ReadonlyArray<string>): string[] {
-  const out: string[] = [];
-  for (const variant of [lowerChars, ...LEET_MAPS.map((map) => foldLeet(lowerChars, map))]) {
-    const compact = variant.filter(isAlphanumeric);
-    out.push(variant.join(''), compact.join(''), [...variant].reverse().join(''), [...compact].reverse().join(''));
+/** Context entries with a value, as text, in a fixed order (by field name). */
+function readContext(context: PasswordContext | null | undefined): Array<readonly [string, string]> {
+  if (context === undefined || context === null) return [];
+  if (typeof context !== 'object' || Array.isArray(context)) {
+    throw new TypeError('[VibeShield] password context must be an object');
   }
-  return out;
-}
-
-function findContextLeaks(lowerChars: ReadonlyArray<string>, context: PasswordContext): string[] {
-  const haystacks = passwordHaystacks(lowerChars);
-  const fields: string[] = [];
+  const entries: Array<readonly [string, string]> = [];
   for (const field of Object.keys(context)) {
-    const value = contextValueToString(context[field]);
-    if (value === undefined) continue;
-    const tokens = contextTokens(value);
-    if (tokens.some((token) => haystacks.some((haystack) => haystack.includes(token)))) fields.push(field);
+    const value = context[field];
+    if (!isSupportedContextValue(value)) {
+      throw new TypeError('[VibeShield] password context values must be strings or integers');
+    }
+    if (value === undefined || value === null) continue;
+    entries.push([field, typeof value === 'string' ? value : String(value)]);
+  }
+  return entries.sort((a, b) => compareCodePoints(a[0], b[0]));
+}
+
+function addForms(target: Set<string>, chars: ReadonlyArray<string>): void {
+  if (chars.length < MIN_CONTEXT_TOKEN_LENGTH) return;
+  target.add(chars.join(''));
+  for (const map of LEET_MAPS) target.add(foldLeet(chars, map).join(''));
+}
+
+/** What is worth comparing of a context value: the whole value, its tokens and their concatenation. */
+function contextTokens(value: string): Set<string> {
+  // Değer en çok 256 karaktere kesilir: iş miktarı istemcinin gönderdiği uzunluğa bağlı kalmaz.
+  const codePoints = toCodePoints(value.slice(0, PASSWORD_CONTEXT_VALUE_LIMIT * 2)).slice(0, PASSWORD_CONTEXT_VALUE_LIMIT);
+  let chars = skeletonOf(codePoints);
+  let first = 0;
+  while (first < chars.length && chars[first] === '@') first++;
+  chars = chars.slice(first);
+  // E-postanın yalnızca yerel kısmı kullanıcıya özgüdür; alan adı ve TLD ("com") değildir.
+  const at = chars.lastIndexOf('@');
+  if (at >= 0) chars = chars.slice(0, at);
+
+  const tokens: string[][] = [];
+  let current: string[] = [];
+  for (const ch of chars) {
+    if (isSkeletonAlphanumeric(ch)) {
+      current.push(ch);
+    } else if (current.length > 0) {
+      tokens.push(current);
+      current = [];
+    }
+  }
+  if (current.length > 0) tokens.push(current);
+
+  const forms = new Set<string>();
+  addForms(forms, chars);
+  addForms(forms, tokens.flat());
+  for (const token of tokens.slice(0, MAX_CONTEXT_TOKENS)) addForms(forms, token);
+  return forms;
+}
+
+function passwordHaystacks(chars: ReadonlyArray<string>): string[] {
+  const out = new Set<string>();
+  for (const variant of [chars, ...LEET_MAPS.map((map) => foldLeet(chars, map))]) {
+    const compact = variant.filter(isSkeletonAlphanumeric);
+    out.add(variant.join(''));
+    out.add(compact.join(''));
+    out.add([...variant].reverse().join(''));
+    out.add([...compact].reverse().join(''));
+  }
+  return [...out];
+}
+
+function findContextLeaks(chars: ReadonlyArray<string>, entries: ReadonlyArray<readonly [string, string]>): string[] {
+  if (entries.length === 0) return [];
+  const haystacks = passwordHaystacks(chars);
+  const fields: string[] = [];
+  for (const [field, value] of entries) {
+    let leaked = false;
+    for (const token of contextTokens(value)) {
+      if (haystacks.some((haystack) => haystack.includes(token))) {
+        leaked = true;
+        break;
+      }
+    }
+    if (leaked) fields.push(field);
   }
   return fields;
 }
@@ -338,9 +713,7 @@ export function validatePassword(
   options?: PasswordPolicyOptions,
 ): PasswordValidationResult {
   const policy = resolvePasswordPolicy(options);
-  if (context !== undefined && context !== null && (typeof context !== 'object' || Array.isArray(context))) {
-    throw new TypeError('[VibeShield] password context must be an object');
-  }
+  const contextEntries = readContext(context);
 
   if (typeof password !== 'string') return rejected(PASSWORD_MESSAGES.notString);
   if (password.length === 0) return rejected(PASSWORD_MESSAGES.empty);
@@ -351,46 +724,50 @@ export function validatePassword(
 
   const errors: string[] = [];
   const warnings: string[] = [];
-  const chars = Array.from(password);
-  const lowerChars = Array.from(password.toLowerCase());
-  const lowerCodePoints = lowerChars.map((ch) => ch.codePointAt(0) as number);
-  const lowerLength = lowerCodePoints.length;
+  // Görünmez karakterler (sıfır genişlikli boşluk, birleşen işaretler) uzunluğa sayılmaz.
+  const visible = codePoints.filter((cp) => !isIgnorable(cp));
+  const length = visible.length;
+  const lower = visible.map(lowerCodePoint);
+  const skeleton = joinSpelledOut(skeletonOf(codePoints));
 
-  const tooShort = codePoints.length < policy.minLength;
+  const tooShort = length < policy.minLength;
   if (tooShort) errors.push(tooShortMessage(policy.minLength));
 
-  const common = isCommonPassword(lowerChars);
+  const common = isCommonPassword(skeleton);
   if (common) errors.push(PASSWORD_MESSAGES.common);
 
-  if (policy.requireComplexity && countComplexityGroups(chars) < 3) errors.push(PASSWORD_MESSAGES.complexity);
-
-  if (context) {
-    for (const field of findContextLeaks(lowerChars, context)) errors.push(contextMessage(field));
+  // Uzunluk bileşimden önemlidir: parola cümleleri için karakter grubu şartı aranmaz.
+  if (policy.requireComplexity && length < policy.passphraseMinLength && countComplexityGroups(visible) < 3) {
+    errors.push(PASSWORD_MESSAGES.complexity);
   }
 
-  const { distinct, maxCount } = symbolStatistics(lowerCodePoints);
+  for (const field of findContextLeaks(skeleton, contextEntries)) errors.push(contextMessage(field));
+
+  const { distinct, maxCount } = symbolStatistics(lower);
   if (distinct < MIN_DISTINCT_CHARACTERS) errors.push(PASSWORD_MESSAGES.fewDistinct);
-  if (maxCount * 2 > lowerLength) errors.push(PASSWORD_MESSAGES.dominant);
-  if (repeatsShortUnit(lowerCodePoints)) errors.push(PASSWORD_MESSAGES.repeatedUnit);
-
-  const sameRuns = findSameSymbolRuns(lowerCodePoints, 3);
-  const sequenceRuns = findSequenceRuns(lowerCodePoints, { alphabet: 3, digits: 3, keyboard: 5 });
-  const allRuns = [...sameRuns, ...sequenceRuns];
-  if (longestRun(allRuns) >= LONG_RUN_LENGTH || coveredPositions(allRuns, lowerLength) * 2 >= lowerLength) {
-    errors.push(PASSWORD_MESSAGES.patterns);
-  }
-  if (sameRuns.length > 0) warnings.push(PASSWORD_MESSAGES.repetitiveWarning);
-  if (sequenceRuns.length > 0) warnings.push(PASSWORD_MESSAGES.sequentialWarning);
+  if (maxCount * 2 > length) errors.push(PASSWORD_MESSAGES.dominant);
+  const patterns = analysePatterns(lower);
+  if (patterns.repeatedCore) errors.push(PASSWORD_MESSAGES.repeatedUnit);
+  if (patterns.rejected) errors.push(PASSWORD_MESSAGES.patterns);
+  if (!common && isWordWithDecoration(visible)) errors.push(PASSWORD_MESSAGES.wordWithDecoration);
+  if (isDateBased(skeleton)) errors.push(PASSWORD_MESSAGES.dateBased);
+  if (patterns.repetitive) warnings.push(PASSWORD_MESSAGES.repetitiveWarning);
+  if (patterns.sequential) warnings.push(PASSWORD_MESSAGES.sequentialWarning);
 
   const entropy = shannonEntropyPerSymbol(codePoints);
-  const estimatedBits = estimateStrengthBits(codePoints);
+  const estimatedBits = estimateStrengthBits(visible);
 
   let score = Math.min(100, Math.floor((estimatedBits * 100) / FULL_SCORE_BITS));
   score = Math.max(0, score - WARNING_PENALTY * warnings.length);
-  // Reddedilen bir parola asla "strong" görünmemeli.
-  if (errors.length > 0) score = Math.min(score, REJECTED_SCORE_CAP);
-  if (common) score = Math.min(score, COMMON_SCORE_CAP);
-  if (tooShort) score = Math.min(score, LENGTH_SCORE_CAP);
+  if (errors.length > 0) {
+    // Reddedilen bir parola asla "medium" veya üstü görünmemeli.
+    score = Math.min(score, REJECTED_SCORE_CAP);
+    if (common) score = Math.min(score, COMMON_SCORE_CAP);
+    if (tooShort) score = Math.min(score, LENGTH_SCORE_CAP);
+  } else {
+    // Kabul edilen bir parola "weak" olarak etiketlenmez; uyarılar ayrıca bildirilir.
+    score = Math.max(score, ACCEPTED_SCORE_FLOOR);
+  }
 
   return {
     valid: errors.length === 0,

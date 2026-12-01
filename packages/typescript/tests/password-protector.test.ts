@@ -8,7 +8,7 @@ import {
   COMMON_PASSWORDS,
   PASSWORD_MESSAGES,
 } from '../src/core/auth/password-protector.js';
-import { validatePasswordMiddleware } from '../src/adapters/http/password-validator.js';
+import { parseRequestBody, validatePasswordMiddleware } from '../src/adapters/http/password-validator.js';
 
 const VECTORS = JSON.parse(readFileSync(new URL('../../../test-vectors/password.json', import.meta.url), 'utf8'));
 
@@ -20,8 +20,8 @@ describe('Password Policy Protector', () => {
     for (const testCase of VECTORS.cases) {
       it(testCase.name, () => {
         if (testCase.setupError) {
-          expect(() => validatePassword('Xk9$mQ2#vL5@wZ8!', undefined, testCase.options)).toThrow(/\[VibeShield\] password policy/);
-          expect(() => validatePasswordMiddleware(testCase.options)).toThrow(/\[VibeShield\] password policy/);
+          expect(() => validatePassword('Xk9$mQ2#vL5@wZ8!', testCase.context, testCase.options)).toThrow(/\[VibeShield\] password/);
+          if (testCase.options) expect(() => validatePasswordMiddleware(testCase.options)).toThrow(/\[VibeShield\] password policy/);
           return;
         }
         const result = validatePassword(testCase.password, testCase.context, testCase.options);
@@ -265,7 +265,7 @@ describe('Password Policy Protector', () => {
 
     it('25. ignores the e-mail domain and TLD', () => {
       expect(validatePassword('Overcoming-Fear7!', { email: 'zoe@mail.com' }).valid).toBe(true);
-      expect(validatePassword('Kq7!example-Tx2v', { email: 'ab.cd@example.com' }).valid).toBe(true);
+      expect(validatePassword('Kq7!zanzibar-Tx2', { email: 'ab.cd@zanzibar.com' }).valid).toBe(true);
     });
 
     it('26. ignores two-digit date fragments', () => {
@@ -276,7 +276,7 @@ describe('Password Policy Protector', () => {
       const leak = ['Password contains predictable user context information: username'];
       expect(validatePassword('JDoe-2025-xyzK!', { username: 'j.doe' }).errors).toEqual(leak);
       expect(validatePassword('4lice-2025-xyzK!', { username: 'alice' }).errors).toEqual(leak);
-      expect(validatePassword('ecila-2025-xyzK!', { username: 'alice' }).errors).toEqual(leak);
+      expect(validatePassword('okibu-2025-xyzK!', { username: 'ubiko' }).errors).toEqual(leak);
       expect(validatePassword('Zk-90417-xyzK!w', { username: 90417 }).errors).toEqual(leak);
     });
 
@@ -321,7 +321,7 @@ describe('Password Policy Protector', () => {
     );
 
     it('names the reason', () => {
-      expect(validatePassword('Kq7!vTx2-fedcba').errors).toEqual([patterns]);
+      expect(validatePassword('Kq7!vTx2-fedcba').errors).toContain(patterns);
       expect(validatePassword('Kq7!vTKq7!vTKq').errors).toEqual([PASSWORD_MESSAGES.repeatedUnit]);
       expect(validatePassword('Zaaaaaaa1!bZ').errors).toContain(PASSWORD_MESSAGES.dominant);
     });
@@ -346,9 +346,9 @@ describe('Password Policy Protector', () => {
     });
 
     it('33. should apply penalty for context leak', () => {
-      const context = { username: 'john_doe' };
-      const withLeak = validatePassword('john_doePass1!', context);
-      const withoutLeak = validatePassword('john_doePass1!', undefined);
+      const context = { username: 'zanzi_bar' };
+      const withLeak = validatePassword('zanzi_barKq7!vTx', context);
+      const withoutLeak = validatePassword('zanzi_barKq7!vTx', undefined);
       expect(withLeak.score).toBeLessThan(withoutLeak.score);
     });
 
@@ -431,6 +431,196 @@ describe('Password Policy Protector', () => {
     });
   });
 
+  describe('review findings', () => {
+    const CORPUS: string[] = JSON.parse(readFileSync(new URL('../../../test-vectors/weak-corpus.json', import.meta.url), 'utf8')).passwords;
+    const KNOWN_ACCEPTED = new Set<string>(VECTORS.weakCorpusAccepted);
+
+    /** Deterministic generator (mulberry32). */
+    function seeded(seed: number): (bound: number) => number {
+      let state = seed >>> 0;
+      return (bound) => {
+        state = (state + 0x6d2b79f5) >>> 0;
+        let t = state;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) % bound;
+      };
+    }
+    const LOWER = 'abcdefghijklmnopqrstuvwxyz';
+    const DIGITS = '0123456789';
+    const PUNCTUATION = '!@#$%^&*()-_=+[]{};:,.<>?/';
+    const draw = (alphabet: string, length: number, next: (bound: number) => number): string =>
+      Array.from({ length }, () => alphabet[next(alphabet.length)]).join('');
+
+    it('rejects the weak corpus except for the pinned known limits (below 1%)', () => {
+      expect(CORPUS.length).toBeGreaterThan(700);
+      const accepted = CORPUS.filter((password) => validatePassword(password).valid);
+      expect(accepted.sort()).toEqual([...KNOWN_ACCEPTED].sort());
+      expect(accepted.length / CORPUS.length).toBeLessThan(0.01);
+    });
+
+    it('H3: padding a weak password with up to three random characters never makes it valid', () => {
+      const next = seeded(4242);
+      const alphabet = LOWER + LOWER.toUpperCase() + DIGITS + PUNCTUATION;
+      const rescued: string[] = [];
+      for (const password of CORPUS) {
+        if (KNOWN_ACCEPTED.has(password)) continue;
+        for (let round = 0; round < 6; round++) {
+          const padding = draw(alphabet, 1 + next(3), next);
+          const candidate = round % 2 === 0 ? password + padding : padding + password;
+          if (validatePassword(candidate).valid) rescued.push(candidate);
+        }
+      }
+      expect(rescued).toEqual([]);
+    });
+
+    it.each([['Summer2025!!x'], ['ThePassword123!'], ['BigPassword2024!'], ['Password4ever!!'], ['NotPassword123!'], ['Admin@2468#97'], ['Dragon2025#?=+']])(
+      'H3: %s is as common as its base word',
+      (password) => {
+        const result = validatePassword(password);
+        expect(result.errors).toContain(COMMON_ERROR);
+        expect(result.strength).toBe('very_weak');
+      },
+    );
+
+    it.each([['Zaq12wsxCde3'], ['1qazXSW@3edc'], ['ZAQ!2wsxCDE#'], ['!@#$%^&*()Aa1'], ['qpwoeirutyQ1!'], ['azsxdcfvgbhn1A'], ['A1s2d3f4g5h6!'], ['1A2b3C4d5E6f!']])(
+      'M4: keyboard walk %s is rejected',
+      (password) => {
+        expect(validatePassword(password).errors).toContain(PASSWORD_MESSAGES.patterns);
+      },
+    );
+
+    it.each([
+      ['zero-width split', 'pa\u200bss\u200bwo\u200brd\u200b123!A'],
+      ['dotted', 'P.a.s.s.w.o.r.d.1'],
+      ['NFC accent', 'P\u00e1ssword123!'],
+      ['NFD accent', 'Pa\u0301ssword123!'],
+      ['fullwidth', '\uff30\uff41\uff53\uff53\uff57\uff4f\uff52\uff44123!'],
+      ['Turkish capital dotted I', 'İSTANBUL1453!a'],
+    ])('M5: disguised common password (%s) is rejected', (_name, password) => {
+      expect(validatePassword(password).errors).toContain(COMMON_ERROR);
+    });
+
+    it('M5: NFC and NFD spellings get the same verdict and invisible characters do not add length', () => {
+      for (const password of ['Zo\u00eb-Kq7!vTx2Lm', 'Cr\u00e8me-Br\u00fbl\u00e9e-7391', 'P\u00e1ssword123!']) {
+        const nfc = validatePassword(password.normalize('NFC'));
+        const nfd = validatePassword(password.normalize('NFD'));
+        expect(nfd.valid).toBe(nfc.valid);
+        expect(nfd.errors).toEqual(nfc.errors);
+      }
+      expect(validatePassword('Kq7!vTx2\u200b\u200b\u200b\u200b').errors).toContain('Password is too short (minimum 12 characters required)');
+    });
+
+    it('L1a: characters outside the frozen tables are plain "other" characters', () => {
+      // U+1C89 (Unicode 16) ve atanmamış U+0378: tablo dışı, iki dilde de aynı sınıf.
+      for (const ch of ['\u1c89', '\u0378', '\ua7cb']) {
+        const result = validatePassword(`Kq7vTx2Lm9p${ch}`);
+        expect(result.valid).toBe(true);
+        expect(validatePassword(`kqvtxlmpwzrb${ch}`).errors).toContain(PASSWORD_MESSAGES.complexity);
+      }
+    });
+
+    it('M6: context comparison folds accents and Turkish letters on both sides', () => {
+      const leak = (field: string) => [`Password contains predictable user context information: ${field}`];
+      expect(validatePassword('Kq7!alice-Tx2vLm', { username: '@alice' }).errors).toEqual(leak('username'));
+      expect(validatePassword('Kq7!jose-Tx2vLm9', { name: 'José Müller' }).errors).toEqual(leak('name'));
+      expect(validatePassword('Kq7!Müller-Tx2vL', { name: 'Jose Muller' }).errors).toEqual(leak('name'));
+      expect(validatePassword('Kq7!ışık-Tx2vLm9', { name: 'IŞIK' }).errors).toEqual(leak('name'));
+      expect(validatePassword('Kq7!ISIK-Tx2vLm9', { name: 'ışık' }).errors).toEqual(leak('name'));
+    });
+
+    it('M6: unusable context values throw, null and undefined are skipped, integers are text', () => {
+      for (const value of [['alice'], { a: 1 }, true, 1.5, NaN, Symbol('x'), () => 'alice', 2 ** 60]) {
+        expect(() => validatePassword(STRONG, { username: value })).toThrow(TypeError);
+      }
+      expect(validatePassword(STRONG, { username: null, email: undefined }).valid).toBe(true);
+      expect(validatePassword('Zk-90417-xyzK!w', { username: 90417.0 }).valid).toBe(false);
+    });
+
+    it('L1b: context errors come in field-name order, whatever the insertion order', () => {
+      const a = validatePassword('zeta-Kq7!vTx2-alfa', { zeta: 'zeta', 10: 'alfa', alfa: 'alfa' });
+      const b = validatePassword('zeta-Kq7!vTx2-alfa', { alfa: 'alfa', zeta: 'zeta', 10: 'alfa' });
+      expect(a.errors).toEqual(b.errors);
+      expect(a.errors.map((error) => error.split(': ')[1])).toEqual(['10', 'alfa', 'zeta']);
+    });
+
+    it('H2: a huge context value costs no more than a short one', () => {
+      const huge = { username: 'ab '.repeat(350_000), email: `${'x'.repeat(1_000_000)}@example.com`, name: 'é'.repeat(1_000_000) };
+      const before = performance.now();
+      for (let i = 0; i < 20; i++) validatePassword('Kq7!vTx2Lm9#pWz4', huge);
+      expect(performance.now() - before).toBeLessThan(1000);
+    });
+
+    it('M7: from passphraseMinLength on, composition rules are waived', () => {
+      expect(validatePassword('plum tangle vortex harbor').valid).toBe(true);
+      expect(validatePassword('plumtanglevortexhar').errors).toEqual([PASSWORD_MESSAGES.complexity]);
+      expect(validatePassword('plumtanglevortex', undefined, { passphraseMinLength: 16 }).valid).toBe(true);
+      expect(validatePassword('plum tangle vortex harbor', undefined, { passphraseMinLength: 30 }).valid).toBe(false);
+      // Uzunluk diğer kuralları kaldırmaz.
+      expect(validatePassword('passwordpasswordpassword').valid).toBe(false);
+      expect(validatePassword('abcdefghijklmnopqrstuvwxyz').valid).toBe(false);
+      expect(validatePassword('aaaaaaaaaaaaaaaaaaaaaaaaaa').valid).toBe(false);
+    });
+
+    it('M7: random four-to-six-word passphrases are accepted', () => {
+      const words = ['plum', 'tangle', 'vortex', 'harbor', 'lantern', 'quartz', 'meadow', 'copper', 'thistle', 'barley', 'cinder', 'orbit', 'velvet', 'gravel', 'maple', 'ember', 'tundra', 'pebble', 'walnut', 'saffron'];
+      const next = seeded(99);
+      for (let i = 0; i < 2000; i++) {
+        const count = 4 + next(3);
+        const phrase = Array.from({ length: count }, () => words[next(words.length)]).join(['-', ' ', '.'][next(3)]);
+        if (new Set(phrase.split(/[-. ]/)).size < 3) continue;
+        expect(validatePassword(phrase).errors).toEqual([]);
+      }
+    });
+
+    it.each([[100], ['x'], [11], [1025]])('rejects passphraseMinLength %s when it is out of range for minLength 12', (value) => {
+      if (value === 100) expect(validatePassword(STRONG, undefined, { passphraseMinLength: 100 }).valid).toBe(true);
+      else expect(() => validatePassword(STRONG, undefined, { passphraseMinLength: value as any })).toThrow();
+    });
+
+    it('L2: an accepted password is never labelled weak', () => {
+      for (const testCase of VECTORS.cases) {
+        if (testCase.setupError || !testCase.expected.valid) continue;
+        expect(testCase.expected.score).toBeGreaterThanOrEqual(40);
+        expect(['medium', 'strong', 'very_strong']).toContain(testCase.expected.strength);
+      }
+      const warned = validatePassword('Xaaa9!kLmQw#');
+      expect(warned.valid).toBe(true);
+      expect(warned.warnings).toHaveLength(2);
+      expect(warned.strength).toBe('medium');
+    });
+
+    it('L3: symbols are not read as digit-only list entries, and two short runs are only a warning', () => {
+      expect(validatePassword('Kq7vTx2Lm9pW!!!').errors).toEqual([]);
+      const twoRuns = validatePassword('Kq7aaaTx2bbb');
+      expect(twoRuns.valid).toBe(true);
+      expect(twoRuns.warnings).toEqual([PASSWORD_MESSAGES.repetitiveWarning]);
+    });
+
+    it('word and date rules: a name or a date with decoration is rejected, generator output is not', () => {
+      for (const password of ['Elizabeth123!', 'JohnSmith123!', 'John.Smith1!', 'HelloWorld123!', 'Cumhuriyet1923!', 'Zanzibar#2931!']) {
+        expect(validatePassword(password).valid).toBe(false);
+      }
+      for (const password of ['01011990Aa!!', '01/01/1990Aa', '1990-01-01Aa!', '19901990Aa!!', '29101923Aa!!']) {
+        expect(validatePassword(password).errors).toContain(PASSWORD_MESSAGES.dateBased);
+      }
+      const next = seeded(20261201);
+      const all = LOWER + LOWER.toUpperCase() + DIGITS + PUNCTUATION;
+      let rejected12 = 0;
+      const rejected16: string[] = [];
+      for (let i = 0; i < 20000; i++) {
+        const twelve = validatePassword(draw(all, 12, next), undefined, { requireComplexity: false });
+        if (!twelve.valid) rejected12++;
+        const sixteenText = draw(all, 16, next);
+        const sixteen = validatePassword(sixteenText, undefined, { requireComplexity: false });
+        if (!sixteen.valid) rejected16.push(sixteenText);
+      }
+      // 12 karakterlik rastgele parolalarda kabul edilen yanlış ret oranı: binde birin altında.
+      expect(rejected12).toBeLessThan(20);
+      expect(rejected16).toEqual([]);
+    });
+  });
+
   describe('validatePasswordMiddleware - Express mode', () => {
     function createRes() {
       const res: any = {
@@ -471,7 +661,7 @@ describe('Password Policy Protector', () => {
 
     it('takes the context from the request fields; a client-supplied context is ignored (PW-2)', () => {
       const middleware = validatePasswordMiddleware();
-      const body = { username: 'alice', password: 'Alice-2025-xyzK!' };
+      const body = { username: 'ubiko', password: 'Ubiko-2025-xyzK!' };
       expect(run(middleware, body).res.statusCode).toBe(400);
       for (const context of [{ x: 1 }, {}, { username: 'bob' }, 'none', null, []]) {
         const { res, nextCalls } = run(middleware, { ...body, context });
@@ -484,18 +674,18 @@ describe('Password Policy Protector', () => {
     it('checks the default context fields username, email and name', () => {
       const middleware = validatePasswordMiddleware();
       expect(run(middleware, { email: 'zoey.k@example.com', password: 'Kq7!zoey-Tx2vLm' }).res.statusCode).toBe(400);
-      expect(run(middleware, { name: 'Ronald Smith', password: 'Kq7!ronald-Tx2v' }).res.statusCode).toBe(400);
-      expect(run(middleware, { nickname: 'ronald', password: 'Kq7!ronald-Tx2v' }).nextCalls).toEqual([[]]);
+      expect(run(middleware, { name: 'Quixley Smith', password: 'Kq7!quixley-Tx2' }).res.statusCode).toBe(400);
+      expect(run(middleware, { nickname: 'quixley', password: 'Kq7!quixley-Tx2' }).nextCalls).toEqual([[]]);
     });
 
     it('supports contextFields and a custom password field (PW-6)', () => {
       const middleware = validatePasswordMiddleware({ field: 'newPassword', contextFields: ['login', 'nickname'] });
       expect(run(middleware, { newPassword: STRONG }).nextCalls).toEqual([[]]);
       expect(run(middleware, { password: STRONG }).res.statusCode).toBe(400);
-      expect(run(middleware, { newPassword: 'Kq7!ronald-Tx2v', nickname: 'ronald' }).res.body.details.errors).toEqual([
+      expect(run(middleware, { newPassword: 'Kq7!quixley-Tx2', nickname: 'quixley' }).res.body.details.errors).toEqual([
         'Password contains predictable user context information: nickname',
       ]);
-      expect(run(middleware, { newPassword: 'Kq7!ronald-Tx2v', username: 'ronald' }).nextCalls).toEqual([[]]);
+      expect(run(middleware, { newPassword: 'Kq7!quixley-Tx2', username: 'quixley' }).nextCalls).toEqual([[]]);
     });
 
     it('accepts a URL-encoded body parsed by express.urlencoded (PW-6)', () => {
@@ -595,7 +785,7 @@ describe('Password Policy Protector', () => {
 
     it('ignores a client-supplied context (PW-2)', async () => {
       const { calls, wrapped } = wrap();
-      const response = await wrapped(jsonRequest({ username: 'alice', password: 'Alice-2025-xyzK!', context: { x: 1 } }));
+      const response = await wrapped(jsonRequest({ username: 'ubiko', password: 'Ubiko-2025-xyzK!', context: { x: 1 } }));
       expect(response.status).toBe(400);
       expect(calls).toHaveLength(0);
     });
@@ -674,6 +864,86 @@ describe('Password Policy Protector', () => {
       }) as (req: Request, context: unknown) => Promise<Response>;
       await wrapped(jsonRequest({ password: STRONG }), { params: { id: '1' } });
       expect(seen).toEqual([{ params: { id: '1' } }]);
+    });
+  });
+
+  describe('validatePasswordMiddleware - review findings', () => {
+    const URL_ = 'https://app.test/api/register';
+    const handlerCalls: string[] = [];
+    const wrapped = validatePasswordMiddleware()(async (req: Request) => {
+      handlerCalls.push(await req.text());
+      return new Response('ok');
+    }) as (req: Request) => Promise<Response>;
+    const post = (body: string, contentType: string) =>
+      wrapped(new Request(URL_, { method: 'POST', headers: { 'content-type': contentType }, body }));
+
+    it('H1: a form-typed body that is really JSON is rejected instead of being validated as a form', async () => {
+      handlerCalls.length = 0;
+      const smuggled = JSON.stringify({ password: '123456', username: 'alice', x: `=&password=${encodeURIComponent(STRONG)}&y=` });
+      for (const body of [smuggled, ` \n\t${smuggled}`, `\ufeff${smuggled}`, `[${smuggled}]`]) {
+        for (const type of ['application/x-www-form-urlencoded', 'application/x-www-form-urlencoded; charset=utf-8', 'APPLICATION/X-WWW-FORM-URLENCODED']) {
+          expect((await post(body, type)).status).toBe(400);
+        }
+      }
+      expect(handlerCalls).toEqual([]);
+    });
+
+    it('H1: a JSON-typed body that is a form, and JSON that is not an object, are rejected', async () => {
+      handlerCalls.length = 0;
+      expect((await post(`password=${encodeURIComponent(STRONG)}`, 'application/json')).status).toBe(400);
+      expect((await post(JSON.stringify([{ password: STRONG }]), 'application/json')).status).toBe(400);
+      expect(handlerCalls).toEqual([]);
+    });
+
+    it('L1e: a UTF-8 BOM is removed before the body is classified', async () => {
+      const bom = new Uint8Array([0xef, 0xbb, 0xbf]);
+      const json = new TextEncoder().encode(JSON.stringify({ password: STRONG }));
+      const body = new Uint8Array([...bom, ...json]);
+      const response = await wrapped(new Request(URL_, { method: 'POST', headers: { 'content-type': 'application/json' }, body }));
+      expect(response.status).toBe(200);
+      expect(parseRequestBody(`\ufeff{"password":"x"}`, 'application/json')).toEqual({ password: 'x' });
+      expect(parseRequestBody(`\ufeff{"password":"x"}`, 'application/x-www-form-urlencoded')).toBeUndefined();
+      expect(parseRequestBody(`\ufeffpassword=x`, 'application/x-www-form-urlencoded')).toEqual({ password: 'x' });
+    });
+
+    it('form bodies use & as the only separator', () => {
+      expect(parseRequestBody('password=a;b&username=c', 'application/x-www-form-urlencoded')).toEqual({ password: 'a;b', username: 'c' });
+    });
+
+    it('M6: a context field with an unusable type is a 400, not a silently skipped check', async () => {
+      handlerCalls.length = 0;
+      for (const username of [['alice'], { name: 'alice' }, true, 1.5]) {
+        const response = await post(JSON.stringify({ password: 'Ubiko-2025-xyzK!', username }), 'application/json');
+        expect(response.status).toBe(400);
+        expect((await response.json()).message).toBe('Request fields used for the password check must be strings');
+      }
+      const duplicated = await post(`password=${encodeURIComponent('Ubiko-2025-xyzK!')}&username=bob&username=alice`, 'application/x-www-form-urlencoded');
+      expect(duplicated.status).toBe(400);
+      expect(handlerCalls).toEqual([]);
+      const express = validatePasswordMiddleware();
+      let status = 0;
+      const next: unknown[][] = [];
+      express({ body: { password: 'Ubiko-2025-xyzK!', username: ['alice'] } }, { status: (code: number) => ((status = code), { json: () => undefined }) }, (...args: unknown[]) => next.push(args));
+      expect(status).toBe(400);
+      expect(next).toEqual([]);
+    });
+
+    it('H2: megabyte-sized context fields are handled in constant time', async () => {
+      const body = JSON.stringify({ password: STRONG, username: 'ab '.repeat(350_000), email: `${'x'.repeat(1_000_000)}@example.com`, name: 'q'.repeat(1_000_000) });
+      await post(body, 'application/json');
+      const before = performance.now();
+      for (let i = 0; i < 5; i++) expect((await post(body, 'application/json')).status).toBe(200);
+      const elapsed = performance.now() - before;
+      const small = JSON.stringify({ password: STRONG, username: 'ab', email: 'x@example.com', name: 'q' });
+      const reference = performance.now();
+      for (let i = 0; i < 5; i++) await post(small, 'application/json');
+      // Süre gövdeyi okuyup ayrıştırmaya gider; parola denetimi istemcinin gönderdiği uzunlukla büyümez.
+      expect(elapsed).toBeLessThan(Math.max(1500, (performance.now() - reference) * 400));
+    });
+
+    it('a leaked context value is found even when megabytes follow it', async () => {
+      const response = await post(JSON.stringify({ password: 'Kq7!zanzibar-Tx2', username: `zanzibar ${'x'.repeat(1_000_000)}` }), 'application/json');
+      expect(response.status).toBe(400);
     });
   });
 

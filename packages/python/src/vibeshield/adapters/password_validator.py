@@ -15,13 +15,16 @@ import sys
 from typing import Any, Callable, Dict, Iterable, Optional, Sequence, Tuple
 from urllib.parse import parse_qsl
 
-from ..core.auth.password_protector import resolve_password_policy, validate_password
+from ..core.auth.password_protector import is_supported_context_value, resolve_password_policy, validate_password
 
 _REQUEST_PARAMETER = "vibeshield_request"
 _FORM_URLENCODED = "application/x-www-form-urlencoded"
 _FORM_MULTIPART = "multipart/form-data"
 _REJECTION_MESSAGE = "Password does not meet security requirements"
 _UNREADABLE_BODY_MESSAGE = "Request body must be a JSON object or a URL-encoded form"
+_UNSUPPORTED_FIELD_MESSAGE = "Request fields used for the password check must be strings"
+_UTF8_BOM = b"\xef\xbb\xbf"
+_JSON_WHITESPACE = b" \t\n\r"
 _DEFAULT_CONTEXT_FIELDS = ("username", "email", "name")
 
 Body = Optional[Dict[str, Any]]
@@ -43,7 +46,7 @@ def _pairs_to_dict(pairs: Iterable[Tuple[str, Any]]) -> Dict[str, Any]:
 
 def _parse_form(raw: bytes) -> Body:
     try:
-        return _pairs_to_dict(parse_qsl(raw.decode("utf-8"), keep_blank_values=True))
+        return _pairs_to_dict(parse_qsl(raw.decode("utf-8"), keep_blank_values=True, separator="&"))
     except (UnicodeDecodeError, ValueError):
         return None
 
@@ -54,6 +57,22 @@ def _parse_json(raw: bytes) -> Body:
     except (UnicodeDecodeError, ValueError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+def parse_request_body(raw: bytes, media_type: str) -> Body:
+    """
+    Parses a raw body the way the declared content type says, and refuses bodies that another
+    parser would read differently: a form-typed body that is really JSON must not be validated
+    as a form while the handler reads it as JSON.
+    """
+    # UTF-8 BOM: JSON ayrıştırıcıları onu farklı ele alır; karar vermeden önce atılır.
+    if raw.startswith(_UTF8_BOM):
+        raw = raw[len(_UTF8_BOM):]
+    if media_type == _FORM_URLENCODED:
+        if raw.lstrip(_JSON_WHITESPACE)[:1] in (b"{", b"["):
+            return None
+        return _parse_form(raw)
+    return _parse_json(raw)
 
 
 def _media_type(header: Optional[str]) -> str:
@@ -88,7 +107,7 @@ async def _read_asgi_body(request: Any) -> Body:
         return _pairs_to_dict(form.multi_items())
     if raw is None:
         return None
-    return _parse_form(raw) if media_type == _FORM_URLENCODED else _parse_json(raw)
+    return parse_request_body(raw, media_type)
 
 
 def _read_asgi_body_from_worker_thread(request: Any) -> Body:
@@ -146,10 +165,10 @@ def _flask_request_active() -> bool:
 def _read_flask_body() -> Body:
     from flask import request
 
-    if request.mimetype in (_FORM_URLENCODED, _FORM_MULTIPART):
+    if request.mimetype == _FORM_MULTIPART:
         return _pairs_to_dict(request.form.items(multi=True))
-    # cache=True: işleyici aynı gövdeyi get_json()/get_data() ile yeniden okuyabilir.
-    return _parse_json(request.get_data(cache=True))
+    # cache=True: işleyici aynı gövdeyi get_json()/get_data()/form ile yeniden okuyabilir.
+    return parse_request_body(request.get_data(cache=True), request.mimetype)
 
 
 def _flask_response(payload: Dict[str, Any]) -> Any:
@@ -173,12 +192,13 @@ def validate_password_policy(
     require_complexity: bool = True,
     field: str = "password",
     context_fields: Sequence[str] = _DEFAULT_CONTEXT_FIELDS,
+    passphrase_min_length: Optional[int] = None,
 ) -> Callable:
     """
     Rejects the request with ``400`` unless the body field ``field`` satisfies the password policy.
 
     Args:
-        min_length, max_length, require_complexity: the policy (see ``validate_password``).
+        min_length, max_length, require_complexity, passphrase_min_length: the policy (see ``validate_password``).
         field: name of the body field that carries the password (e.g. ``"new_password"``).
         context_fields: names of the request's own body fields the password is compared against.
             A client-supplied ``context`` object is ignored: the client must not be able to choose
@@ -186,7 +206,7 @@ def validate_password_policy(
 
     JSON and form bodies are supported. Invalid options raise at decoration time.
     """
-    policy = resolve_password_policy(min_length, max_length, require_complexity)
+    policy = resolve_password_policy(min_length, max_length, require_complexity, passphrase_min_length)
     if not isinstance(field, str) or not field:
         raise TypeError("[VibeShield] validate_password_policy: field must be a non-empty string")
     if isinstance(context_fields, (str, bytes)) or not isinstance(context_fields, Sequence) or not all(
@@ -199,6 +219,9 @@ def validate_password_policy(
         if body is None:
             return {"error": "Bad Request", "message": _UNREADABLE_BODY_MESSAGE}
         context = {name: body.get(name) for name in context_names}
+        # Dizi ya da nesne gönderip bağlam denetimini sessizce kapatmak mümkün olmamalı.
+        if not all(is_supported_context_value(value) for value in context.values()):
+            return {"error": "Bad Request", "message": _UNSUPPORTED_FIELD_MESSAGE}
         result = validate_password(body.get(field), context, *policy)
         if result["valid"]:
             return None
