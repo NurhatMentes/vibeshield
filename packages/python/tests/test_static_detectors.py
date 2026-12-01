@@ -85,6 +85,29 @@ def test_rule_table_is_the_table_printed_in_the_readme():
     assert rows == expected
 
 
+# ---- README samples ---------------------------------------------------------------------------
+
+def test_readme_python_samples_print_what_the_code_returns():
+    samples = [
+        (detect_rce_patterns, "import subprocess\nsubprocess.run('grep ' + q, shell=True)", None, "py-subprocess-shell"),
+        (detect_unsafe_deserialization, "from pickle import loads\nloads(blob)", None, "py-pickle-load"),
+        (detect_missing_auth_middleware, "@app.route('/admin')\ndef admin(): ...", None, "auth-admin-route"),
+        (detect_rce_patterns, "eval(input)", "javascript", "js-eval"),
+    ]
+    for detect, code, language, rule in samples:
+        assert detect(code, language=language)["findings"][0]["rule"] == rule
+        assert f"# '{rule}'" in README
+    assert """detect_rce_patterns("import subprocess\\nsubprocess.run('grep ' + q, shell=True)")["findings"][0]["rule"]""" in README
+    assert """detect_rce_patterns("eval(input)", language="javascript")["findings"][0]["rule"]""" in README
+
+
+def test_readme_states_the_limits_it_enforces():
+    assert f"at most {MAX_SCAN_FINDINGS} findings" in README
+    assert f"{MAX_EXCERPT_LENGTH} characters" in README
+    assert "default 1 048 576 characters" in README
+    assert "not a replacement for a SAST tool or for code review" in README
+
+
 # ---- input handling ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("detect", ALL_DETECTORS)

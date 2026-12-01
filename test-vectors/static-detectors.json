@@ -4688,6 +4688,530 @@
     "complete": true,
     "findings": []
    }
+  },
+  {
+   "name": "blind spot: data flow is not followed",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const run = getRunner();\nrun(userInput);\nconst operations = { run: require('child_process').exec };\noperations.run(cmd);",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: timer with a string held in a variable",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "setTimeout(codeFromServer, 0);",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: computed member names",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "globalThis['ev' + 'al'](input);\nwindow[name](arg);",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: template engines and other libraries that run code",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const html = pug.render(req.query.markup);\nconst tpl = handlebars.compile(req.body.template);\nnew Worker(source, { eval: true });",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: regex literal after a closing parenthesis hides the rest of its line",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "if (ok) /'/.test(s); eval(hidden);\neval(userInput);",
+   "expect": [
+    [
+     "js-eval",
+     2
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "js-eval",
+      "line": 2,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Parse data with JSON.parse or safeJsonParse and map names to functions explicitly.",
+      "excerpt": "eval(userInput);"
+     }
+    ]
+   }
+  },
+  {
+   "name": "JSX closing tags are not regex literals",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const a = <b>x</b>; eval(y); const c = <i>z</i>;",
+   "expect": [
+    [
+     "js-eval",
+     1
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "js-eval",
+      "line": 1,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Parse data with JSON.parse or safeJsonParse and map names to functions explicitly.",
+      "excerpt": "const a = <b>x</b>; eval(y); const c = <i>z</i>;"
+     }
+    ]
+   }
+  },
+  {
+   "name": "blind spot: JSX text and self-closing tags can hide the rest of their line",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const a = <p>Don't panic</p>; eval(hidden);\nconst b = <div><A x={1} /> {eval(hidden)} <B /></div>;\neval(userInput);",
+   "expect": [
+    [
+     "js-eval",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "js-eval",
+      "line": 3,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Parse data with JSON.parse or safeJsonParse and map names to functions explicitly.",
+      "excerpt": "eval(userInput);"
+     }
+    ]
+   }
+  },
+  {
+   "name": "blind spot: data flow is not followed (Python)",
+   "detector": "rce",
+   "language": "python",
+   "code": "runner = get_runner()\nrunner(user_input)\nop = getattr(os, 'sys' + 'tem')\nop(command)",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: shell=True passed through keyword expansion",
+   "detector": "rce",
+   "language": "python",
+   "code": "options = {'shell': True}\nsubprocess.run(build(user_input), **options)",
+   "expect": [
+    [
+     "py-process-dynamic-command",
+     2
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-process-dynamic-command",
+      "line": 2,
+      "severity": "warning",
+      "pattern": "Process started with a non-literal program or argument list",
+      "suggestion": "Make sure the program is fixed or comes from an allow-list and no argument is built from a request without validation.",
+      "excerpt": "subprocess.run(build(user_input), **options)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "blind spot: template injection and other libraries that run code",
+   "detector": "rce",
+   "language": "python",
+   "code": "render_template_string('<h1>' + name + '</h1>')\nTemplate(user_text).render()\npd.eval(expr)\ntimeit.timeit(stmt)",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: importlib.import_module with a non-literal name",
+   "detector": "rce",
+   "language": "python",
+   "code": "handler = importlib.import_module('handlers.' + action)",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: deserializers the table does not know (JavaScript)",
+   "detector": "deserialization",
+   "language": "javascript",
+   "code": "const doc = yaml.load(text, { schema: yaml.DEFAULT_FULL_SCHEMA });\nconst s = cryo.parse(cookie);\nconst d = bson.deserialize(buffer, { evalFunctions: true });",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: deserializers reached indirectly (Python)",
+   "detector": "deserialization",
+   "language": "python",
+   "code": "obj = serializers[fmt].loads(blob)\ndata = YAML(typ='unsafe').load(text)\nSESSION_SERIALIZER = 'django.contrib.sessions.serializers.PickleSerializer'",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: frameworks whose routes are not understood",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "@Controller('admin')\nexport class AdminController {\n  @Delete('users/:id')\n  remove(@Param('id') id: string) { return this.users.remove(id); }\n}\nserver.route({ method: 'DELETE', path: '/admin/cache', handler: clearCache });",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: Django views and add_url_rule",
+   "detector": "auth",
+   "language": "python",
+   "code": "def delete_user(request, user_id):\n    User.objects.get(pk=user_id).delete()\n\nurlpatterns = [path('users/<int:user_id>/delete/', delete_user)]\napp.add_url_rule('/admin/users/<int:uid>/delete', view_func=delete_user, methods=['POST'])",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: list endpoints and paths with a public-looking segment",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "app.get('/api/users', (req, res) => res.json(allUsersWithHashes()));\nrouter.patch('/api/orders/:id/status', setStatus);\napp.post('/api/webhooks/deploy', deploy);",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: a guard-looking name that is not a guard hides the finding",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "app.post('/api/admin/impersonate', (req, res) => { req.session.userId = req.body.userId; res.end(); });",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: a guard-looking name that is not a guard hides the finding (Python)",
+   "detector": "auth",
+   "language": "python",
+   "code": "@router.get('/users/{user_id}/invoices')\nasync def invoices(user_id: int, db = Depends(get_session)):\n    return await repo.invoices_for(db, user_id)",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "false positive: guard in another file or behind a wildcard mount",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "router.post('/orders', ordersController.create);\nhono.use('/api/*', jwt({ secret }));\nhono.post('/api/notes', createNote);",
+   "expect": [
+    [
+     "auth-state-changing-route",
+     1
+    ],
+    [
+     "auth-state-changing-route",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-state-changing-route",
+      "line": 1,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "router.post('…', ordersController.create);"
+     },
+     {
+      "rule": "auth-state-changing-route",
+      "line": 3,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "hono.post('…', createNote);"
+     }
+    ]
+   }
+  },
+  {
+   "name": "false positive: public endpoints that change state",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "app.post('/api/feedback', saveFeedback);\napp.post('/api/analytics/events', track);",
+   "expect": [
+    [
+     "auth-state-changing-route",
+     1
+    ],
+    [
+     "auth-state-changing-route",
+     2
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-state-changing-route",
+      "line": 1,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "app.post('…', saveFeedback);"
+     },
+     {
+      "rule": "auth-state-changing-route",
+      "line": 2,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "app.post('…', track);"
+     }
+    ]
+   }
+  },
+  {
+   "name": "false positive: objects that are not routers",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "const cache = new Map();\ncache.get('/admin');\nawait request(app).delete('/api/posts/1');",
+   "expect": [
+    [
+     "auth-admin-route",
+     2
+    ],
+    [
+     "auth-state-changing-route",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-admin-route",
+      "line": 2,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "cache.get('…');"
+     },
+     {
+      "rule": "auth-state-changing-route",
+      "line": 3,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "await request(app).delete('…');"
+     }
+    ]
+   }
+  },
+  {
+   "name": "false positive: fixed programs held in a variable",
+   "detector": "rce",
+   "language": "javascript",
+   "code": "const { spawn } = require('child_process');\nspawn(process.execPath, [script]);\nconst messages = await import(`./locales/${locale}.json`);",
+   "expect": [
+    [
+     "js-child-process-dynamic-command",
+     2
+    ],
+    [
+     "js-dynamic-import",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "js-child-process-dynamic-command",
+      "line": 2,
+      "severity": "warning",
+      "pattern": "child_process spawn/execFile/fork with a non-literal program",
+      "suggestion": "Make sure the program path is fixed or comes from an allow-list, never from a request.",
+      "excerpt": "spawn(process.execPath, [script]);"
+     },
+     {
+      "rule": "js-dynamic-import",
+      "line": 3,
+      "severity": "warning",
+      "pattern": "import() with a non-literal module name",
+      "suggestion": "Use static module names, or look the name up in an allow-list before importing it.",
+      "excerpt": "const messages = await import(` ${locale} `);"
+     }
+    ]
+   }
+  },
+  {
+   "name": "false positive: argument lists with variables and loading your own files",
+   "detector": "rce",
+   "language": "python",
+   "code": "import subprocess\nsubprocess.run(['git', *args], check=True)\nsubprocess.run([sys.executable, script], check=True)",
+   "expect": [
+    [
+     "py-process-dynamic-command",
+     2
+    ],
+    [
+     "py-process-dynamic-command",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-process-dynamic-command",
+      "line": 2,
+      "severity": "warning",
+      "pattern": "Process started with a non-literal program or argument list",
+      "suggestion": "Make sure the program is fixed or comes from an allow-list and no argument is built from a request without validation.",
+      "excerpt": "subprocess.run(['…', *args], check=True)"
+     },
+     {
+      "rule": "py-process-dynamic-command",
+      "line": 3,
+      "severity": "warning",
+      "pattern": "Process started with a non-literal program or argument list",
+      "suggestion": "Make sure the program is fixed or comes from an allow-list and no argument is built from a request without validation.",
+      "excerpt": "subprocess.run([sys.executable, script], check=True)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "false positive: unpickling data the program wrote itself",
+   "detector": "deserialization",
+   "language": "python",
+   "code": "import pickle, joblib\ncopy = pickle.loads(pickle.dumps(obj))\nMODEL = joblib.load(MODEL_PATH)",
+   "expect": [
+    [
+     "py-pickle-load",
+     2
+    ],
+    [
+     "py-pickle-wrapper-load",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-pickle-load",
+      "line": 2,
+      "severity": "critical",
+      "pattern": "pickle, cPickle, dill or cloudpickle load/loads/Unpickler",
+      "suggestion": "Unpickling runs code chosen by whoever produced the data. Use JSON for data that crosses a trust boundary.",
+      "excerpt": "copy = pickle.loads(pickle.dumps(obj))"
+     },
+     {
+      "rule": "py-pickle-wrapper-load",
+      "line": 3,
+      "severity": "high",
+      "pattern": "pandas.read_pickle or joblib.load",
+      "suggestion": "These functions unpickle their input. Load only files your own code wrote.",
+      "excerpt": "MODEL = joblib.load(MODEL_PATH)"
+     }
+    ]
+   }
   }
  ]
 }

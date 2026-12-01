@@ -99,6 +99,41 @@ describe('static detectors: rule table', () => {
   });
 });
 
+describe('static detectors: README samples', () => {
+  it('prints what the code returns', () => {
+    const result = detectRcePatterns("const { exec } = require('child_process');\nexec('ls ' + dir);");
+    expect(result).toEqual({
+      safe: false,
+      heuristic: true,
+      complete: true,
+      findings: [{
+        rule: 'js-child-process-exec',
+        line: 2,
+        severity: 'critical',
+        pattern: 'child_process.exec/execSync or shelljs.exec with a non-literal command',
+        suggestion: 'exec runs its argument through a shell. Use execFile or spawn with an argument array and a fixed program.',
+        excerpt: "exec('…' + dir);"
+      }]
+    });
+    const finding = result.findings[0];
+    expect(README).toContain(`//     rule: '${finding.rule}', line: ${finding.line}, severity: '${finding.severity}',`);
+    expect(README).toContain(`//     pattern: '${finding.pattern}',`);
+    expect(README).toContain(`//     suggestion: '${finding.suggestion}',`);
+    expect(README).toContain(`//     excerpt: "${finding.excerpt}" }] }`);
+    expect(detectUnsafeDeserialization('import pickle as p\np.loads(blob)', { language: 'python' }).findings[0].rule).toBe('py-pickle-load');
+    expect(detectMissingAuthMiddleware("app.delete('/admin/users/:id', removeUser);").findings[0].rule).toBe('auth-admin-route');
+    expect(README).toContain("detectUnsafeDeserialization('import pickle as p\\np.loads(blob)', { language: 'python' }).findings[0].rule; // 'py-pickle-load'");
+    expect(README).toContain("// 'auth-admin-route'");
+  });
+
+  it('states the limits it enforces', () => {
+    expect(README).toContain(`at most ${MAX_SCAN_FINDINGS} findings`);
+    expect(README).toContain(`${MAX_EXCERPT_LENGTH} characters`);
+    expect(README).toContain('default 1 048 576 characters');
+    expect(README).toContain('not a replacement for a SAST tool or for code review');
+  });
+});
+
 describe('static detectors: input handling', () => {
   const all: Array<[string, Detector]> = [
     ['detectRcePatterns', detectRcePatterns],

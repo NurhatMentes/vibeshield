@@ -8,10 +8,12 @@
  *
  * Known limits (kept on purpose; this is not a parser):
  * - JavaScript regex literals are told apart from division by the previous token. After `)` or `]` a
- *   slash is read as division, so `if (x) /re/.test(y)` is lexed as code. A slash that has no closing
- *   slash on the same line is division, and so is every later slash on that line.
- * - JSX is not understood. Text between tags is code to the lexer; an apostrophe in it blanks the rest
- *   of that line, and `</a> ... </b>` on one line can be read as a regex literal.
+ *   slash is read as division, so the body of `if (x) /'/.test(y)` is lexed as code and its quote blanks
+ *   the rest of that line. A slash that has no closing slash on the same line is division, and so is
+ *   every later slash on that line.
+ * - JSX is not understood. Text between tags is code to the lexer: an apostrophe in it blanks the rest
+ *   of that line, and the slash of a self-closing tag after `}` (`<A x={1} /> ... <B />`) can be read
+ *   as the start of a regex literal that ends at the next slash on the line. `</` never starts one.
  * - A quote that is not closed on its line ends at the line break (a file is never blanked past it).
  *   An unterminated template literal or triple-quoted string blanks the rest of the file, as it would
  *   for the language itself.
