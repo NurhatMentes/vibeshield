@@ -125,7 +125,7 @@ def check_readme_python() -> Tuple[int, List[str]]:
                 _bind_calls(code, "vibe_fetch", vibeshield.vibe_fetch)
                 continue
             namespace = _namespace()
-            with mock.patch("socket.getaddrinfo", _local_dns), mock.patch.dict(os.environ, {"VIBESHIELD_SECRET": "s" * 40}):
+            with mock.patch("socket.getaddrinfo", _local_dns), mock.patch.dict(os.environ, {"VIBESHIELD_SECRET": "s" * 40, "JWT_SECRET": "mQ7vK2xR9tLw4NbZp8Yc1HdF6jUe3SaGoXiT5VnB0rEkPzCyAqWhDfMuJlOg"}):
                 asyncio.run(_run(code, namespace))
         except VibeShieldExecStartError:
             # safe_exec accepted the command line (policy passed); the machine just has no such program.

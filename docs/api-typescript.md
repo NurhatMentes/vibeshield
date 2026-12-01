@@ -51,7 +51,7 @@ Guard that allows only the listed roles. (function)
 ### `validatePasswordMiddleware`
 
 ```ts
-validatePasswordMiddleware(options?: PasswordPolicyOptions): (req: any, res?: any, next?: any) => any
+validatePasswordMiddleware(options?: PasswordMiddlewareOptions): (req: any, res?: any, next?: any) => any
 ```
 
 Express middleware or Next.js wrapper that validates the `password` field of a request body. (function)
@@ -79,6 +79,14 @@ interface AuthOptions
 ```
 
 Options of `requireAuth`: user lookup, roles, permissions and ownership resolution. (interface)
+
+### `PasswordMiddlewareOptions`
+
+```ts
+interface PasswordMiddlewareOptions
+```
+
+_No description._ (interface)
 
 ### `PromptShieldMiddlewareOptions`
 
@@ -271,7 +279,7 @@ Result of `sanitizeForLLM`: ok flag, boundary-wrapped text, boundary token, neut
 ### `calculateShannonEntropy`
 
 ```ts
-calculateShannonEntropy(str: string): number
+calculateShannonEntropy(text: string): number
 ```
 
 Shannon entropy of a string in bits per character. (function)
@@ -287,7 +295,7 @@ Role and permission check against a permission matrix (the default matrix when n
 ### `COMMON_PASSWORDS`
 
 ```ts
-const COMMON_PASSWORDS: Set<string>
+const COMMON_PASSWORDS: ReadonlySet<string>
 ```
 
 The embedded set of common passwords the policy rejects. (constant)
@@ -311,15 +319,15 @@ Heuristic source scanner for route definitions without an auth middleware. (func
 ### `enforceJwtSecurity`
 
 ```ts
-enforceJwtSecurity(secret: string | undefined): JwtSecurityCheckResult
+enforceJwtSecurity(secret: unknown, options?: JwtSecurityOptions): JwtSecurityCheckResult
 ```
 
-Validates a JWT secret, logs a failure with a tracking ID (never the secret in production) and returns `{ allowed, trackingId, validation }`. (function)
+Validates a JWT secret and enforces the policy: throws `VibeShieldJwtSecurityError` in production, returns `{ allowed: false }` (logged once) in development. (function)
 
 ### `generatePasswordPolicyReport`
 
 ```ts
-generatePasswordPolicyReport(password: string, context?: PasswordContext): string
+generatePasswordPolicyReport(password: unknown, context?: PasswordContext | null, options?: PasswordPolicyOptions): string
 ```
 
 Human-readable report of a password check. (function)
@@ -327,7 +335,7 @@ Human-readable report of a password check. (function)
 ### `validateJwtSecret`
 
 ```ts
-validateJwtSecret(secret: string | undefined): JwtValidationResult
+validateJwtSecret(secret: unknown): JwtValidationResult
 ```
 
 Checks a JWT secret for hard-coded values, short length, low entropy and repetitive or sequential patterns. (function)
@@ -335,7 +343,7 @@ Checks a JWT secret for hard-coded values, short length, low entropy and repetit
 ### `validatePassword`
 
 ```ts
-validatePassword(password: string, context?: PasswordContext, options?: PasswordPolicyOptions): PasswordValidationResult
+validatePassword(password: unknown, context?: PasswordContext | null, options?: PasswordPolicyOptions): PasswordValidationResult
 ```
 
 Checks a password against the policy (length, common passwords, context, entropy) and scores it from 0 to 100. (function)
@@ -356,6 +364,38 @@ new VibeShieldAuthorizationError(message: string, status?: AuthorizationStatus)
 
 Thrown by the authorization helpers; carries the HTTP status (401 or 403). (class)
 
+### `VibeShieldJwtSecurityError`
+
+```ts
+new VibeShieldJwtSecurityError(trackingId: string, errors: readonly string[])
+```
+
+Thrown by `enforceJwtSecurity` for an insecure JWT secret in production (or with `throwOnInsecure`); the message never contains the secret. (class)
+
+### `JwtSecurityCheckResult`
+
+```ts
+interface JwtSecurityCheckResult
+```
+
+_No description._ (interface)
+
+### `JwtSecurityOptions`
+
+```ts
+interface JwtSecurityOptions
+```
+
+_No description._ (interface)
+
+### `JwtValidationResult`
+
+```ts
+interface JwtValidationResult
+```
+
+_No description._ (interface)
+
 ### `PasswordContext`
 
 ```ts
@@ -371,6 +411,14 @@ interface PasswordPolicyOptions
 ```
 
 Options of the password policy. (interface)
+
+### `PasswordStrength`
+
+```ts
+type PasswordStrength
+```
+
+_No description._ (type)
 
 ### `PasswordValidationResult`
 
