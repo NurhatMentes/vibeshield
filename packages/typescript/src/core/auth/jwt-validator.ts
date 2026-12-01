@@ -67,6 +67,9 @@ const MIN_LEET_WORD_LENGTH = 5;
 const MIN_STRUCTURE_LENGTH = 8;
 const MIN_DECODED_TEXT_LENGTH = 6;
 const MIN_WALK_SHARE_LENGTH = 16;
+const MIN_ADJACENT_SHARE_LENGTH = 24;
+const FREE_CASE_WORD_LENGTH = 8;
+const MIN_WORDS_FOR_SHORT_TOKENS = 2;
 const MIN_CONSTANT_DIGITS = 16;
 const MAX_UUID_CANDIDATES = 8;
 const UUID_LENGTH = 36;
@@ -154,14 +157,39 @@ interface WordFinding {
   usesDefaultWord: boolean;
 }
 
+/** all lower, ALL UPPER or Capitalised: how a person writes a word; random text rarely does. */
+function hasSimpleCase(codePoints: ReadonlyArray<number>, start: number, end: number): boolean {
+  let upper = 0;
+  let lower = 0;
+  let firstLetterUpper = false;
+  for (let i = start; i < end; i++) {
+    const isUpper = isAsciiUpper(codePoints[i]);
+    if (!isUpper && !isAsciiLower(codePoints[i])) continue;
+    if (upper + lower === 0) firstLetterUpper = isUpper;
+    if (isUpper) upper++;
+    else lower++;
+  }
+  return upper === 0 || lower === 0 || (upper === 1 && firstLetterUpper);
+}
+
 function findWordWeakness(codePoints: ReadonlyArray<number>): WordFinding {
   const chars = skeletonOf(codePoints);
   const n = chars.length;
-  const { covered, words } = coverWithWords(chars, { plain: PLAIN_LOOKUP, leet: LEET_LOOKUP, leetAllowed: hasNonHexLetter });
+  // Katlama uzunluğu değiştirmediyse (olağan durum) özgün yazım konum konum bilinir.
+  const sameLength = n === codePoints.length;
+  const { covered, words } = coverWithWords(chars, {
+    plain: PLAIN_LOOKUP,
+    leet: LEET_LOOKUP,
+    allowed: (start, end, original, leet) =>
+      (!leet || hasNonHexLetter(original)) &&
+      (end - start >= FREE_CASE_WORD_LENGTH || !sameLength || hasSimpleCase(codePoints, start, end)),
+  });
+  if (words.length === 0) return { guessable: false, usesDefaultWord: false };
 
   // Kısa kelimeler ("to", "be", "the") yalnızca ayırıcılarla çevrili tam bir parça olduklarında sayılır.
   // Büyük harfle başlayan parçalar ("IsAGoodBoy") da ayrı parça sayılır; bunun için özgün yazım gerekir.
-  const sameLength = n === codePoints.length;
+  // Rastgele metinde de kısa parçalar çıkar; bu yüzden yalnızca en az iki kelime tanındıysa bakılır.
+  const shortTokens = words.length >= MIN_WORDS_FOR_SHORT_TOKENS;
   const startsCamelWord = (i: number): boolean =>
     sameLength &&
     i > 0 &&
@@ -171,28 +199,29 @@ function findWordWeakness(codePoints: ReadonlyArray<number>): WordFinding {
   for (let i = 0; i <= n; i++) {
     const alphanumeric = i < n && isSkeletonAlphanumeric(chars[i]);
     if (tokenStart >= 0 && (!alphanumeric || startsCamelWord(i))) {
-      if (i - tokenStart < MIN_PLAIN_WORD_LENGTH && TOKEN_WORDS.has(chars.slice(tokenStart, i).join(''))) {
+      if (shortTokens && i - tokenStart < MIN_PLAIN_WORD_LENGTH && TOKEN_WORDS.has(chars.slice(tokenStart, i).join(''))) {
         for (let j = tokenStart; j < i; j++) covered[j] = true;
       }
       tokenStart = -1;
     }
     if (alphanumeric && tokenStart < 0) tokenStart = i;
   }
-  if (words.length === 0) return { guessable: false, usesDefaultWord: false };
+  // Kalan kısım özgün yazımıyla ölçülür (büyük/küçük harf ayrımı korunur).
+  const symbolAt = (index: number): number => (sameLength ? codePoints[index] : (chars[index].codePointAt(0) as number));
 
   // Tanınan bir kelimeye (veya metnin ucuna) değen ayırıcılar da tanınmış sayılır.
   const residue: number[] = [];
   let i = 0;
   while (i < n) {
     if (isSkeletonAlphanumeric(chars[i])) {
-      if (!covered[i]) residue.push(chars[i].codePointAt(0) as number);
+      if (!covered[i]) residue.push(symbolAt(i));
       i++;
       continue;
     }
     let end = i;
     while (end < n && !isSkeletonAlphanumeric(chars[end])) end++;
     const touchesWord = i === 0 || end === n || covered[i - 1] || covered[end];
-    if (!touchesWord) for (let j = i; j < end; j++) residue.push(chars[j].codePointAt(0) as number);
+    if (!touchesWord) for (let j = i; j < end; j++) residue.push(symbolAt(j));
     i = end;
   }
   return {
@@ -248,10 +277,11 @@ function analyseStructure(view: ReadonlyArray<number>, isText: boolean): Structu
   let patterned = longest >= longRun || coveredCount * 2 >= n;
   if (!patterned && isText) {
     const walk = keyboardWalkStatistics(view);
-    // Uzun bir tuş yürüyüşü, geçişlerin yarısının komşu tuşlara gitmesi ya da tek bir harf sırasına sıkışma (klavye ezmesi).
+    // Uzun bir tuş yürüyüşü, geçişlerin üçte ikisinin komşu tuşlara gitmesi ya da tek bir harf sırasına sıkışma (klavye ezmesi).
     patterned =
       walk.longestWalk >= (distinct <= 10 ? 16 : 12) ||
-      (n >= MIN_WALK_SHARE_LENGTH && (walk.adjacentTransitions * 2 >= n - 1 || walk.sameRowSymbols * 10 >= n * 9));
+      (n >= MIN_ADJACENT_SHARE_LENGTH && walk.adjacentTransitions * 3 >= (n - 1) * 2) ||
+      (n >= MIN_WALK_SHARE_LENGTH && walk.sameRowSymbols * 10 >= n * 9);
   }
   let repeated = repeatsShortUnit(view);
   if (!patterned && !repeated) {

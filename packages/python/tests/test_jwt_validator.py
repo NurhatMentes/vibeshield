@@ -81,6 +81,20 @@ class TestSharedVectors:
         assert _sha256_of_words(FILLER_WORDS) == VECTORS["wordLists"]["fillerWordsSha256"]
         assert _sha256_of_words(DICTIONARY_WORDS) == VECTORS["wordLists"]["dictionaryWordsSha256"]
 
+    def test_generated_data_matches_the_pinned_hashes(self):
+        """The frozen Unicode tables and digest lists are identical in both languages."""
+        from vibeshield.core.auth import known_secret_digests, unicode_tables
+
+        pinned = VECTORS["wordLists"]
+        assert _sha256_of_words(known_secret_digests.KNOWN_SECRET_DIGESTS) == pinned["knownSecretDigestsSha256"]
+        assert _sha256_of_words(known_secret_digests.MATH_CONSTANT_DIGITS) == pinned["mathConstantDigitsSha256"]
+        actual = {
+            name: _sha256_of_words(getattr(unicode_tables, name).split())
+            for name in pinned["unicodeTablesSha256"]
+        }
+        assert actual == pinned["unicodeTablesSha256"]
+        assert sorted(name for name in dir(unicode_tables) if name.isupper()) == sorted(pinned["unicodeTablesSha256"])
+
 
 class TestRandomSecretsAreAccepted:
     """JWT-1, P-30, R19, T8."""

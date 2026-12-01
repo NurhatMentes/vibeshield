@@ -112,6 +112,11 @@ export function skeletonOf(codePoints: ReadonlyArray<number>): string[] {
       continue;
     }
     if (inRanges(STRIP, cp)) continue;
+    if (cp >= 0xd800 && cp <= 0xdfff) {
+      // Eşleşmemiş vekil: JS alt dizgi araması kod birimiyle, Python kod noktasıyla çalışır; ikisi de U+FFFD görür.
+      out.push('\ufffd');
+      continue;
+    }
     const digit = decimalDigitValue(cp);
     if (digit >= 0) {
       out.push(String.fromCharCode(0x30 + digit));

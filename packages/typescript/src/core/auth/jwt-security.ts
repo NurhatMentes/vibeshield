@@ -16,6 +16,7 @@
  */
 
 import { isProductionEnvironment } from '../errors/environment.js';
+import { generateTrackingId } from '../errors/tracking-id.js';
 import { validateJwtSecret, JwtValidationResult } from './jwt-validator.js';
 
 /** Thrown by {@link enforceJwtSecurity} when the secret is insecure. Carries no secret material. */
@@ -55,16 +56,6 @@ export function resetJwtSecurityNotices(): void {
   developmentWarningReported = false;
 }
 
-/** Tracking ID of format VS-JWT-XXXX. It correlates log lines; it is not a secret. */
-function generateJwtTrackingId(): string {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  let suffix = '';
-  for (let i = 0; i < 4; i++) {
-    suffix += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return `VS-JWT-${suffix}`;
-}
-
 function readOptions(options: unknown): JwtSecurityOptions {
   if (options === undefined) return {};
   if (options === null || typeof options !== 'object' || Array.isArray(options)) {
@@ -89,7 +80,7 @@ function readOptions(options: unknown): JwtSecurityOptions {
  */
 export function enforceJwtSecurity(secret: unknown, options?: JwtSecurityOptions): JwtSecurityCheckResult {
   const { throwOnInsecure } = readOptions(options);
-  const trackingId = generateJwtTrackingId();
+  const trackingId = generateTrackingId('VS-JWT-');
   const validation = validateJwtSecret(secret);
   const production = isProductionEnvironment();
 

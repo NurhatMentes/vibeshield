@@ -16,11 +16,10 @@ Zero external dependencies.
 """
 
 import logging
-import random
-import string
 from typing import Any, List, Optional
 
 from ..errors.environment import is_production_environment
+from ..errors.tracking_id import generate_tracking_id
 from .jwt_validator import validate_jwt_secret
 
 logger = logging.getLogger("VibeShield")
@@ -45,12 +44,6 @@ def reset_jwt_security_notices() -> None:
     _notices["warning"] = False
 
 
-def _generate_jwt_tracking_id() -> str:
-    """Tracking ID of format VS-JWT-XXXX. It correlates log lines; it is not a secret."""
-    chars = string.ascii_uppercase + string.digits
-    return "VS-JWT-" + "".join(random.choices(chars, k=4))
-
-
 def enforce_jwt_security(secret: Any, throw_on_insecure: Optional[bool] = None) -> dict:
     """
     Validates a JWT secret and enforces the security policy described in the module docstring.
@@ -68,7 +61,7 @@ def enforce_jwt_security(secret: Any, throw_on_insecure: Optional[bool] = None) 
     if throw_on_insecure is not None and not isinstance(throw_on_insecure, bool):
         raise TypeError("[VibeShield] enforce_jwt_security: throw_on_insecure must be a bool")
 
-    tracking_id = _generate_jwt_tracking_id()
+    tracking_id = generate_tracking_id("VS-JWT-")
     validation = validate_jwt_secret(secret)
     production = is_production_environment()
 
