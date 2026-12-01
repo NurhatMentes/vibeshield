@@ -6,6 +6,12 @@ destructuring and plain aliases (``run = subprocess.run``), so that a call is ma
 refers to and not by how it is spelled. A binding made inside a block (JavaScript ``{...}``) or a
 function body (Python ``def``) ends with it; nothing else about scopes is modelled.
 
+Next to the bindings it keeps the constants of the current scope: a name declared once with a literal
+value (``const m = 'exec'``, ``kw = {'shell': True}``, ``use_shell = True``). Such a value is followed only
+when the name has no other assignment anywhere in that scope (an index of all assignments is built once,
+on the first candidate), the definition is not inside a branch, and it is read from the same scope after
+the definition. Nothing else is followed: not into nested blocks or functions, not across calls or files.
+
 TypeScript tarafı (``call-scanner.ts``) bu dosyanın karşılığıdır; ikisi aynı kararları vermek zorundadır.
 """
 import re
@@ -41,6 +47,22 @@ _PY_KEYWORDS_BEFORE_GROUP = frozenset((
 ))
 #: Bound to a name that was redefined locally, so it no longer refers to a watched function.
 _LOCAL_BINDING = ["<local>"]
+#: At most this many constants are remembered per scope; later ones are unknown.
+_MAX_SCOPE_CONSTANTS = 512
+#: Longest chain of constant aliases (``const b = a``) and nested spreads (``{ ...a }``) that is followed.
+_MAX_VALUE_DEPTH = 4
+_JS_VALUE_KEYWORDS = frozenset(("true", "false", "null", "undefined"))
+_PY_VALUE_KEYWORDS = frozenset(("True", "False", "None"))
+#: ``if (c) const ...`` cannot occur, but ``if (c) var m = ...`` can: a declaration right after these is conditional.
+_JS_BRANCH_HEADS = frozenset(("if", "while", "for", "with"))
+#: Keywords whose next name is declared (and so assigned).
+_JS_DECLARING = frozenset(("const", "let", "var", "function", "class", "as"))
+_PY_DECLARING = frozenset(("def", "class", "as"))
+#: Python statements whose names are all assigned (or removed): ``import a, b``, ``global a``, ``del a``.
+_PY_NAME_STATEMENTS = frozenset(("import", "global", "nonlocal", "del"))
+#: Operator characters of compound assignments (``+=``, ``>>=``, ``//=``, ``**=``, ``??=``, Python ``:=``).
+_JS_ASSIGNMENT_OPERATORS = frozenset(("+", "-", "*", "/", "%", "&", "|", "^", "?", "<", ">"))
+_PY_ASSIGNMENT_OPERATORS = frozenset(("+", "-", "*", "/", "%", "&", "|", "^", "@", "<", ">", ":"))
 
 #: (rule, pattern, compiled firstArgString or None)
 _CallRule = Tuple[Dict[str, Any], Dict[str, Any], Optional["re.Pattern[str]"]]
@@ -109,13 +131,52 @@ def _compile_rules(detector: str, language: str) -> _CompiledRules:
     return compiled
 
 
-class _Scope:
-    __slots__ = ("limit", "saved")
+class _Constant:
+    """A value held by a name of the current scope (see ``_define_constant``)."""
 
-    def __init__(self, limit: int) -> None:
+    __slots__ = ("level", "token", "name", "object", "hops")
+
+    def __init__(self) -> None:
+        #: Number of open scopes when it was defined: it is only read at the same level.
+        self.level = 0
+        #: The literal token (string, number, ``true``, ``None``, ...), or -1.
+        self.token = -1
+        #: The value as a member name (``'exec'``, ``'sys' + 'tem'``), or None.
+        self.name: Optional[str] = None
+        #: ``{`` of an object or dict literal, or ``(`` of Python ``dict(...)``; -1 otherwise.
+        self.object = -1
+        #: Number of ``const b = a`` steps that led to this value.
+        self.hops = 0
+
+
+class _Scope:
+    __slots__ = ("limit", "start", "saved", "saved_constants", "constants", "body_column")
+
+    def __init__(self, limit: int, start: int) -> None:
         #: JavaScript: index of the closing brace. Python: column of the ``def`` statement.
         self.limit = limit
+        #: First token: JavaScript ``{``, Python ``def``; 0 for the module.
+        self.start = start
         self.saved: Dict[str, Optional[List[str]]] = {}
+        self.saved_constants: Dict[str, Optional[_Constant]] = {}
+        #: Constants defined in this scope so far.
+        self.constants = 0
+        #: Python: column of the first statement of the body, -1 until it is seen.
+        self.body_column = -1
+
+
+class _WriteIndex:
+    """Every place where a name is assigned, declared or possibly changed; built on demand, once per scan."""
+
+    __slots__ = ("is_write", "previous", "next", "def_end")
+
+    def __init__(self, is_write: bytearray, previous: List[int], next_write: List[int], def_end: Dict[int, int]) -> None:
+        self.is_write = is_write
+        #: Previous and next write of the same name, or -1.
+        self.previous = previous
+        self.next = next_write
+        #: Python: token at which the body of the ``def`` at each key ends.
+        self.def_end = def_end
 
 
 class _CallScanner:
@@ -126,6 +187,13 @@ class _CallScanner:
         self.globals = _JS_GLOBAL_OBJECTS if self.js else _PY_GLOBAL_OBJECTS
         self.bindings: Dict[str, List[str]] = {}
         self.scopes: List[_Scope] = []
+        #: The module (or script) scope; never left.
+        self.root = _Scope(-1, 0)
+        self.constants: Dict[str, _Constant] = {}
+        self.object_cache: Dict[Tuple[str, int], bool] = {}
+        self.writes: Optional[_WriteIndex] = None
+        #: Set by ``_literal_name`` when a part of the name came from a constant.
+        self.name_from_constant = False
         self.star_modules: List[List[str]] = []
         self.option_cache: Dict[Tuple[str, int], bool] = {}
         self.functions: Set[str] = set()
@@ -153,12 +221,15 @@ class _CallScanner:
                 statement_column = column[i]
                 while scopes and statement_column <= scopes[-1].limit:
                     self._leave_scope()
+                scope = scopes[-1] if scopes else self.root
+                if scope.body_column < 0 and (scope is self.root or statement_column > scope.limit):
+                    scope.body_column = statement_column
             token_kind = kind[i]
             if token_kind != TOKEN_IDENTIFIER:
                 if token_kind != TOKEN_PUNCTUATION:
                     continue
                 if text[i] == "{" and js and close[i] >= 0:
-                    scopes.append(_Scope(close[i]))
+                    scopes.append(_Scope(close[i], i))
                 elif text[i] == "(" and self._is_grouping(i):
                     self._reference(i)
                 continue
@@ -192,11 +263,14 @@ class _CallScanner:
                     self._shadow(text[i + 1])
                     # İşlev gövdesindeki atamalar yalnızca o gövdede geçerlidir.
                     if word == "def":
-                        scopes.append(_Scope(statement_column))
+                        scopes.append(_Scope(statement_column, i))
                     continue
                 if is_id(i - 1, "def") or is_id(i - 1, "class"):
                     continue
                 if self._starts_statement(i) and depth[i] == 0 and is_punct(i + 1, "=") and not is_punct(i + 2, "="):
+                    # Yalnızca gövdenin kendi satırındaki atama sabittir; `if x:` altındaki ya da aynı satırdaki atama dal içindedir.
+                    if first[i] and statement_column == self._current_scope().body_column:
+                        self._define_constant(i, i + 2)
                     self._bind_from([(word, None)], i + 2)
                     continue
             self._reference(i)
@@ -214,6 +288,14 @@ class _CallScanner:
                 self.bindings.pop(name, None)
             else:
                 self.bindings[name] = previous
+        for name, previous_constant in scope.saved_constants.items():
+            if previous_constant is None:
+                self.constants.pop(name, None)
+            else:
+                self.constants[name] = previous_constant
+
+    def _current_scope(self) -> _Scope:
+        return self.scopes[-1] if self.scopes else self.root
 
     def _set_binding(self, name: str, path: Optional[List[str]]) -> None:
         if self.scopes:
@@ -272,6 +354,220 @@ class _CallScanner:
     @staticmethod
     def _module_name(literal: str) -> str:
         return literal[5:] if literal.startswith("node:") else literal
+
+    # ---- constants -------------------------------------------------------------------------------
+
+    def _constant(self, name: str) -> Optional[_Constant]:
+        """The constant ``name`` holds, when it was defined in the current scope."""
+        value = self.constants.get(name)
+        return value if value is not None and value.level == len(self.scopes) else None
+
+    def _define_constant(self, at: int, start: int) -> None:
+        """Remembers the value of the name at token ``at`` when the expression at ``start`` is a constant and ``at``
+        is the only assignment of that name in the current scope (nested blocks and functions included)."""
+        scope = self._current_scope()
+        if scope.constants >= _MAX_SCOPE_CONSTANTS:
+            return
+        value = self._constant_value(start)
+        if value is None:
+            return
+        writes = self._write_index()
+        count = self.ctx.tokens.count
+        end = count
+        if scope is not self.root:
+            end = scope.limit if self.js else writes.def_end.get(scope.start, count)
+        next_write = writes.next[at]
+        if writes.is_write[at] != 1 or writes.previous[at] >= scope.start or 0 <= next_write < end:
+            return
+        name = self.ctx.tokens.text[at]
+        if name not in scope.saved_constants:
+            scope.saved_constants[name] = self.constants.get(name)
+        scope.constants += 1
+        value.level = len(self.scopes)
+        self.constants[name] = value
+
+    def _constant_value(self, start: int) -> Optional[_Constant]:
+        """The constant that starts at token ``start`` and ends the statement: string literals (joined with ``+``),
+        a number, ``true`` / ``False`` / ``None``..., an object or dict literal, Python ``dict(...)`` or a constant
+        of the same scope. None for anything else."""
+        ctx = self.ctx
+        tokens = ctx.tokens
+        kind, text, close = tokens.kind, tokens.text, tokens.close
+        value = _Constant()
+        end = start + 1
+        token_kind = kind[start]
+        if token_kind == TOKEN_STRING:
+            while end - start < _MAX_GROUP_TOKENS:
+                if ctx.is_punct(end, "+") and ctx.is_string(end + 1):
+                    end += 2
+                elif not self.js and ctx.is_string(end):
+                    end += 1
+                else:
+                    break
+            if end == start + 1:
+                value.token = start
+            value.name = self._literal_name(start, end)
+            if value.token < 0 and value.name is None:
+                return None
+        elif token_kind == TOKEN_NUMBER:
+            value.token = start
+        elif token_kind == TOKEN_IDENTIFIER:
+            word = text[start]
+            if word in (_JS_VALUE_KEYWORDS if self.js else _PY_VALUE_KEYWORDS):
+                value.token = start
+            elif not self.js and word == "dict" and ctx.is_punct(start + 1, "(") and close[start + 1] > start:
+                value.object = start + 1
+                end = close[start + 1] + 1
+            else:
+                # `const b = a`: aynı kapsamdaki bir sabitin değeri kopyalanır.
+                source = self._constant(word)
+                if source is None or source.hops >= _MAX_VALUE_DEPTH:
+                    return None
+                value.token = source.token
+                value.name = source.name
+                value.object = source.object
+                value.hops = source.hops + 1
+        elif ctx.is_punct(start, "{") and close[start] > start:
+            value.object = start
+            end = close[start] + 1
+        else:
+            return None
+        return value if self._ends_statement(end) else None
+
+    def _write_index(self) -> _WriteIndex:
+        if self.writes is None:
+            self.writes = self._collect_writes()
+        return self.writes
+
+    def _is_member(self, i: int) -> bool:
+        """True when token ``i`` is a name after a member dot (``a.b``), not after a spread (``...b``)."""
+        return self.ctx.is_punct(i - 1, ".") and not self.ctx.is_punct(i - 2, ".")
+
+    def _compound_assignment(self, j: int) -> bool:
+        """True when a compound assignment operator (``+=``, ``>>=``, ``??=``, ``:=`` ...) starts at token ``j``."""
+        ctx = self.ctx
+        tokens = ctx.tokens
+        count, kind, text = tokens.count, tokens.kind, tokens.text
+        operators = _JS_ASSIGNMENT_OPERATORS if self.js else _PY_ASSIGNMENT_OPERATORS
+        k = j
+        while k - j < 3 and k < count and kind[k] == TOKEN_PUNCTUATION and text[k] in operators:
+            k += 1
+        if k == j or not ctx.is_punct(k, "="):
+            return False
+        # `<=` ve `>=` karşılaştırmadır.
+        return not (k == j + 1 and (text[j] == "<" or text[j] == ">"))
+
+    def _collect_writes(self) -> _WriteIndex:
+        """One pass over the tokens that marks every name that may be assigned there: plain and compound
+        assignments, declarations, parameters of arrow functions and lambdas, loop and ``catch`` targets,
+        destructuring, imports, ``global`` / ``del``, and any ``name.member`` or ``name[...]`` (which may change the
+        value). A mark too many only makes a constant unknown."""
+        ctx = self.ctx
+        tokens = ctx.tokens
+        count, kind, text, close, depth, column, first = (
+            tokens.count, tokens.kind, tokens.text, tokens.close, tokens.depth, tokens.column, tokens.first
+        )
+        is_id, is_punct = ctx.is_id, ctx.is_punct
+        js = self.js
+        is_write = bytearray(count)
+        def_end: Dict[int, int] = {}
+        defs: List[Tuple[int, int]] = []
+        # Ayraçlı bir hedef (`([a, b]) =>`) bir kez işaretlenir; içindeki hedefler yeniden taranmaz.
+        marked_to = 0
+
+        def mark_range(start: int, end: int) -> None:
+            nonlocal marked_to
+            for k in range(max(start, marked_to), end):
+                if kind[k] == TOKEN_IDENTIFIER:
+                    is_write[k] = 1
+            if end > marked_to:
+                marked_to = end
+
+        # Python: 1 = names up to the end of the statement, 2 = `for` targets up to `in`, 3 = lambda parameters up to `:`.
+        mode = 0
+        mode_depth = 0
+        statement_column = 0
+        for i in range(count):
+            if not js and first[i] and depth[i] == 0:
+                statement_column = column[i]
+                while defs and statement_column <= defs[-1][0]:
+                    def_end[defs.pop()[1]] = i
+                mode = 0
+            if mode != 0 and depth[i] < mode_depth:
+                mode = 0
+            token_kind = kind[i]
+            if token_kind == TOKEN_PUNCTUATION:
+                t = text[i]
+                if (t == "(" or t == "[" or t == "{") and close[i] > i:
+                    after = close[i] + 1
+                    assigned = is_punct(after, "=") and not is_punct(after + 1, "=") and not is_punct(after + 1, ">")
+                    if js:
+                        arrow = t == "(" and is_punct(after, "=") and is_punct(after + 1, ">")
+                        declared = t != "(" and (is_id(i - 1, "const") or is_id(i - 1, "let") or is_id(i - 1, "var"))
+                        if arrow or (assigned and t != "(") or declared or (t == "(" and is_id(i - 1, "catch")):
+                            mark_range(i + 1, close[i])
+                    elif assigned and t != "{" and depth[i] == 0:
+                        mark_range(i + 1, close[i])
+                elif not js and mode == 1 and t == ";" and depth[i] == 0:
+                    mode = 0
+                elif not js and mode == 3 and t == ":" and depth[i] == mode_depth:
+                    mode = 0
+                continue
+            if token_kind != TOKEN_IDENTIFIER or self._is_member(i):
+                continue
+            word = text[i]
+            write = mode != 0
+            if not js:
+                if mode == 2 and word == "in" and depth[i] == mode_depth:
+                    mode = 0
+                    write = False
+                elif mode == 0 and (word == "for" or word == "lambda"):
+                    mode = 2 if word == "for" else 3
+                    mode_depth = depth[i]
+                elif mode == 0 and word in _PY_NAME_STATEMENTS and self._starts_statement(i):
+                    mode = 1
+                    mode_depth = 0
+                if word == "def" and is_id(i + 1):
+                    defs.append((statement_column, i))
+            if not write:
+                if is_punct(i + 1, "="):
+                    # JavaScript `m => ...` da bir parametre bildirir; Python'da ayraç içindeki `ad=` bir anahtar sözcüklü bağımsız değişkendir.
+                    write = not is_punct(i + 2, "=") and (js or depth[i] == 0)
+                elif self._compound_assignment(i + 1):
+                    write = True
+                elif (is_punct(i + 1, ".") and is_id(i + 2)) or is_punct(i + 1, "["):
+                    write = True
+                elif js:
+                    write = (
+                        (is_punct(i + 1, "+") and is_punct(i + 2, "+")) or (is_punct(i + 1, "-") and is_punct(i + 2, "-"))
+                        or (is_punct(i - 1, "+") and is_punct(i - 2, "+")) or (is_punct(i - 1, "-") and is_punct(i - 2, "-"))
+                        or (is_punct(i - 1, "(") and is_id(i - 2, "for") and (is_id(i + 1, "of") or is_id(i + 1, "in")))
+                    )
+                elif depth[i] == 0:
+                    # `a, b = ...` ve `x: int = 1`
+                    write = is_punct(i + 1, ",") or (bool(first[i]) and is_punct(i + 1, ":"))
+                if not write and is_id(i - 1) and text[i - 1] in (_JS_DECLARING if js else _PY_DECLARING):
+                    write = True
+            if write:
+                is_write[i] = 1
+        for _column, def_at in defs:
+            def_end[def_at] = count
+        previous = [-1] * count
+        next_write = [-1] * count
+        last: Dict[str, int] = {}
+        for i in range(count):
+            if is_write[i] != 1:
+                continue
+            if self._is_member(i):
+                is_write[i] = 0
+                continue
+            name = text[i]
+            before = last.get(name)
+            if before is not None:
+                previous[i] = before
+                next_write[before] = i
+            last[name] = i
+        return _WriteIndex(is_write, previous, next_write, def_end)
 
     # ---- expressions -----------------------------------------------------------------------------
 
@@ -333,10 +629,12 @@ class _CallScanner:
                     j = i + 4
                     resolved = True
             elif word in _PY_MEMBER_LOOKUPS and is_punct(i + 1, "(") and word not in self.bindings:
+                self.name_from_constant = False
                 member = self._member_lookup(i)
                 if member is not None:
-                    # `getattr` çağrısının kendi kuralı (değişken adlı `getattr`) da değerlendirilir.
-                    self._call([word], i, i + 1, False)
+                    # `getattr` çağrısının kendi kuralı (değişken adlı `getattr`) da değerlendirilir; ad bir sabitten geldiyse değişken değildir.
+                    if not self.name_from_constant:
+                        self._call([word], i, i + 1, False)
                     path, j = member
                     resolved = True
             else:
@@ -391,7 +689,8 @@ class _CallScanner:
 
     def _literal_name(self, start: int, end: int) -> Optional[str]:
         """Joins a member name written as string literals in ``[start, end)``: ``'system'``, ``'sys' + 'tem'``
-        and, in Python, ``'sys' 'tem'``. Returns None for anything else or when the result is not a plain name."""
+        and, in Python, ``'sys' 'tem'``; a name that holds such a constant counts as its value. Returns None for
+        anything else or when the result is not a plain name."""
         ctx = self.ctx
         tokens = ctx.tokens
         kind, text = tokens.kind, tokens.text
@@ -400,9 +699,15 @@ class _CallScanner:
         parts: List[str] = []
         k = start
         while True:
-            if kind[k] != TOKEN_STRING:
-                return None
-            parts.append(text[k])
+            if kind[k] == TOKEN_STRING:
+                parts.append(text[k])
+            else:
+                # Aynı kapsamda bir kez atanmış sabit: `const m = 'exec'; cp[m]`
+                value = self._constant(text[k]) if kind[k] == TOKEN_IDENTIFIER else None
+                if value is None or value.name is None:
+                    return None
+                parts.append(value.name)
+                self.name_from_constant = True
             k += 1
             if k >= end:
                 break
@@ -677,43 +982,115 @@ class _CallScanner:
         return False
 
     def _is_false_value(self, start: int, end: int) -> bool:
-        """True when the value in ``[start, end)`` is one of the literals that switch an option off."""
+        """True when the value in ``[start, end)`` is one of the literals that switch an option off, or a constant holding one."""
         tokens = self.ctx.tokens
-        if end - start != 1 or (tokens.kind[start] != TOKEN_IDENTIFIER and tokens.kind[start] != TOKEN_NUMBER):
+        kind, text = tokens.kind, tokens.text
+        false_values = _JS_FALSE_VALUES if self.js else _PY_FALSE_VALUES
+        if end - start != 1:
             return False
-        return tokens.text[start] in (_JS_FALSE_VALUES if self.js else _PY_FALSE_VALUES)
+        at = start
+        if kind[at] == TOKEN_IDENTIFIER and text[at] not in false_values:
+            value = self._constant(text[at])
+            if value is None or value.token < 0:
+                return False
+            at = value.token
+        if kind[at] != TOKEN_IDENTIFIER and kind[at] != TOKEN_NUMBER:
+            return False
+        return text[at] in false_values
 
     def _option_enabled(self, name: str, open_at: int, limit: int) -> bool:
         """True when the call passes option ``name`` with a value that is not a "false" literal: a property of
-        an object literal argument (JavaScript) or a keyword argument (Python). Only the top level counts."""
+        an object literal argument (JavaScript) or a keyword argument (Python). Only the top level counts. The
+        object may also be a constant of the current scope (``spawn(c, a, opts)``, ``{ ...opts }``, ``**kw``)."""
         key = (name, open_at)
         cached = self.option_cache.get(key)
         if cached is not None:
             return cached
         ctx = self.ctx
         text, close = ctx.tokens.text, ctx.tokens.close
-        is_id, is_punct = ctx.is_id, ctx.is_punct
         enabled = False
-        start = open_at + 1
-        while start < limit and not enabled:
-            end = self._next_comma(start, limit)
-            if self.js:
-                closing = close[start] if is_punct(start, "{") else -1
-                if start < closing < limit:
-                    entry = start + 1
-                    while entry < closing and not enabled:
-                        entry_end = self._next_comma(entry, closing)
-                        named = is_id(entry, name) or (ctx.is_string(entry) and text[entry] == name)
-                        if named and is_punct(entry + 1, ":"):
-                            enabled = not self._is_false_value(entry + 2, entry_end)
-                        elif is_id(entry, name) and entry + 1 == entry_end:
-                            enabled = True
-                        entry = entry_end + 1
-            elif is_id(start, name) and is_punct(start + 1, "=") and not is_punct(start + 2, "="):
-                enabled = not self._is_false_value(start + 2, end)
-            start = end + 1
+        if not self.js:
+            enabled = self._keywords_enable(name, open_at, limit, 0)
+        else:
+            start = open_at + 1
+            while start < limit and not enabled:
+                end = self._next_comma(start, limit)
+                if ctx.is_punct(start, "{"):
+                    closing = close[start]
+                    if start < closing < limit:
+                        enabled = self._object_enables(name, start, 0)
+                elif end == start + 1 and ctx.is_id(start):
+                    value = self._constant(text[start])
+                    if value is not None and value.object >= 0:
+                        enabled = self._object_enables(name, value.object, 1)
+                start = end + 1
         self.option_cache[key] = enabled
         return enabled
+
+    def _keywords_enable(self, name: str, open_at: int, limit: int, level: int) -> bool:
+        """Python: a keyword argument ``name=...`` in ``(open_at, limit)`` that is not false, or a ``**`` expansion that sets it."""
+        ctx = self.ctx
+        is_id, is_punct = ctx.is_id, ctx.is_punct
+        start = open_at + 1
+        while start < limit:
+            end = self._next_comma(start, limit)
+            if is_id(start, name) and is_punct(start + 1, "=") and not is_punct(start + 2, "="):
+                if not self._is_false_value(start + 2, end):
+                    return True
+            elif is_punct(start, "*") and is_punct(start + 1, "*") and self._spread_enables(name, start + 2, end, level):
+                return True
+            start = end + 1
+        return False
+
+    def _object_enables(self, name: str, open_at: int, level: int) -> bool:
+        """True when the object literal (JavaScript), dict literal or ``dict(...)`` call (Python) that opens at
+        ``open_at`` sets option ``name`` to something that is not false. Each object is read once per option name."""
+        key = (name, open_at)
+        cached = self.object_cache.get(key)
+        if cached is not None:
+            return cached
+        # Kendini yayan bir nesne (döngü) okunurken `false` görülür.
+        self.object_cache[key] = False
+        ctx = self.ctx
+        text, close = ctx.tokens.text, ctx.tokens.close
+        is_id, is_punct = ctx.is_id, ctx.is_punct
+        js = self.js
+        closing = close[open_at]
+        enabled = False
+        if is_punct(open_at, "("):
+            enabled = self._keywords_enable(name, open_at, closing, level)
+        else:
+            entry = open_at + 1
+            while entry < closing and not enabled:
+                entry_end = self._next_comma(entry, closing)
+                named = (js and is_id(entry, name)) or (ctx.is_string(entry) and text[entry] == name)
+                if named and is_punct(entry + 1, ":"):
+                    enabled = not self._is_false_value(entry + 2, entry_end)
+                elif js and is_id(entry, name) and entry + 1 == entry_end:
+                    # `{ shell }` kısaltması: değeri aynı adlı sabittir.
+                    enabled = not self._is_false_value(entry, entry_end)
+                elif js and is_punct(entry, ".") and is_punct(entry + 1, ".") and is_punct(entry + 2, "."):
+                    enabled = self._spread_enables(name, entry + 3, entry_end, level)
+                elif not js and is_punct(entry, "*") and is_punct(entry + 1, "*"):
+                    enabled = self._spread_enables(name, entry + 2, entry_end, level)
+                entry = entry_end + 1
+        self.object_cache[key] = enabled
+        return enabled
+
+    def _spread_enables(self, name: str, start: int, end: int, level: int) -> bool:
+        """The operand of ``...`` / ``**`` in ``[start, end)``: a constant, an object or dict literal, or Python ``dict(...)``."""
+        ctx = self.ctx
+        text, close = ctx.tokens.text, ctx.tokens.close
+        if level >= _MAX_VALUE_DEPTH:
+            return False
+        if end == start + 1 and ctx.is_id(start):
+            value = self._constant(text[start])
+            return value is not None and value.object >= 0 and self._object_enables(name, value.object, level + 1)
+        if ctx.is_punct(start, "{") and close[start] == end - 1:
+            return self._object_enables(name, start, level + 1)
+        if not self.js and ctx.is_id(start, "dict") and ctx.is_punct(start + 1, "(") and close[start + 1] == end - 1:
+            return self._object_enables(name, start + 1, level + 1)
+        return False
 
     def _collect_functions(self) -> None:
         """Names that are functions in this file: declarations, function-valued constants and Promise executor parameters."""
@@ -808,6 +1185,11 @@ class _CallScanner:
                     local = text[k + 2] if ctx.is_id(k + 2) else None
                 if local is not None:
                     names.append((local, member))
+            elif ctx.is_string(k) and ctx.is_punct(k + 1, ":"):
+                # `{ 'exec': run }`: tırnaklı anahtar yalnızca düz bir adsa izlenir.
+                if _MEMBER_NAME.fullmatch(text[k]) is None or not ctx.is_id(k + 2):
+                    return None
+                names.append((text[k + 2], text[k]))
             elif ctx.is_punct(k, "["):
                 # `{ ['exec']: run }`: hesaplanan anahtar yalnızca sabit bir adsa izlenir.
                 computed = self._subscript_name(k)
@@ -824,8 +1206,14 @@ class _CallScanner:
         """``const x = ..., { a, b: c } = ...``; ``j`` is the token after the keyword."""
         ctx = self.ctx
         tokens = ctx.tokens
-        count, kind, text, close = tokens.count, tokens.kind, tokens.text, tokens.close
+        count, kind, text, close, opener = tokens.count, tokens.kind, tokens.text, tokens.close, tokens.open
         is_id, is_punct = ctx.is_id, ctx.is_punct
+        # `if (c) var m = ...` ve `else var m = ...` koşullu bir atamadır: sabit sayılmaz.
+        before = j - 2
+        branch = (
+            is_id(before, "else") or is_id(before, "do")
+            or (is_punct(before, ")") and opener[before] > 0 and is_id(opener[before] - 1) and text[opener[before] - 1] in _JS_BRANCH_HEADS)
+        )
         at = j
         for _ in range(_MAX_DECLARATORS):
             names: Optional[_BindingNames] = None
@@ -852,6 +1240,8 @@ class _CallScanner:
                     return
                 at = after + 1
                 continue
+            if not branch and len(names) == 1 and names[0][1] is None and is_id(at):
+                self._define_constant(at, after + 1)
             end = self._bind_from(names, after + 1)
             if end < 0:
                 # Düz bir zincir değil: aynı bildirimin sonraki değişkenine kadar ifadeyi atla.

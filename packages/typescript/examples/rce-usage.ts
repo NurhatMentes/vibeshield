@@ -103,9 +103,23 @@ runAnalysis(
 const run = getRunner();            // returns child_process.exec
 run(userInput);                     // data flow is not followed
 const opts = { shell: true };
-require("child_process").spawn("ls", [dir], opts);   // options held in a variable
+function list(dir) {
+  require("child_process").spawn("ls", [dir], opts);   // a constant is not followed into a function
+}
   `,
   ['js-child-process-literal']
+);
+
+runAnalysis(
+  'CASE 7: Constants assigned once in the same scope are followed',
+  `
+const cp = require("child_process");
+const opts = { shell: true };
+cp.spawn("ls", [dir], opts);        // like { shell: true } written in the call
+const method = "exec";
+cp[method](userInput);              // like cp.exec(userInput)
+  `,
+  ['js-child-process-shell-option', 'js-child-process-exec']
 );
 
 runAnalysis(
