@@ -62,7 +62,8 @@ describe('README samples', () => {
       Vary: 'Origin',
     });
     expect(resolveCorsHeaders('https://acme.customers.example.com', corsConfig, { production: true })).not.toBeNull();
-    expect(resolveCorsHeaders('https://app.example.com.evil.com', corsConfig, { production: true })).toBeNull();
+    expect(resolveCorsHeaders('https://app.example.com.evil.com', corsConfig, { production: true })).toEqual({ Vary: 'Origin' });
+    expect(README).toContain('curated heuristic, not the full Public Suffix List');
     expect(README).not.toMatch(/cors: \{\s*origins:/);
   });
 });

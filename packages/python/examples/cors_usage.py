@@ -43,8 +43,8 @@ print(f"Valid: {reflect_result['valid']}")
 print(f"Errors: {reflect_result['errors']}")
 print()
 
-# === CASE 3: Subdomain wildcard over a public suffix, unanchored pattern ===
-print("--- CASE 3: Over-Broad Wildcards ---")
+# === CASE 3: Subdomain wildcard over a hosting domain, regular-expression origin (never accepted) ===
+print("--- CASE 3: Over-Broad Wildcard And Regular-Expression Origin ---")
 broad_result = validate_cors_config(
     {"allowed_origins": ["https://*.vercel.app", re.compile(r"example\.com$")]}, production=True
 )
