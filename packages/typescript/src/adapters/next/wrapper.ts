@@ -3,8 +3,14 @@ import { sanitize, sanitizeString, sanitizeUrl, isUnsafeQueryKey, VibeShieldSani
 import { resolveCacheSettings } from '../../core/cache/cache-options.js';
 import { buildCacheKey, HeaderLookup, requestCacheKey } from '../../core/cache/cache-policy.js';
 import { handleError } from '../../core/errors/errorHandler.js';
-import { processCryptoFields, resolveFieldCryptoSettings, VibeShieldCryptoError } from '../../core/crypto/crypto.js';
-import type { BytesInput, FieldCryptoOptions } from '../../core/crypto/crypto.js';
+import {
+  decryptJsonText,
+  encryptFieldValue,
+  processCryptoFields,
+  resolveFieldCryptoSettings,
+  VibeShieldCryptoError,
+} from '../../core/crypto/crypto.js';
+import type { BytesInput, FieldCryptoOptions, FieldCryptoSettings } from '../../core/crypto/crypto.js';
 import {
   assertValidSourceSchemas,
   JsonBody,
@@ -168,7 +174,9 @@ function createSanitizedRequest(
       state.formData = state.source
         .clone()
         .formData()
-        .then((formData) => (sanitizeBody ? sanitizeFormData(formData, securityOpts) : formData));
+        .then((formData) => (sanitizeBody ? sanitizeFormData(formData, securityOpts) : formData))
+        // Adı şifreli alan listesinde olan form alanları da şifrelenir (dosyalara dokunulmaz).
+        .then((formData) => (fieldCrypto ? encryptFormFields(formData, fieldCrypto) : formData));
     }
     return state.formData;
   };
@@ -236,9 +244,18 @@ interface FieldCrypto {
   fields: string[];
   secret: BytesInput;
   options: FieldCryptoOptions;
+  settings: FieldCryptoSettings;
+  maxResponseBytes: number;
 }
 
-const CRYPTO_OPTION_NAMES: ReadonlySet<string> = new Set(['secretKey', 'encryptFields', 'allowPlaintext', 'allowLegacyCiphertext']);
+const CRYPTO_OPTION_NAMES: ReadonlySet<string> = new Set([
+  'secretKey',
+  'encryptFields',
+  'allowPlaintext',
+  'allowLegacyCiphertext',
+  'maxResponseBytes',
+]);
+const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 /**
  * `crypto` seçeneklerini kurulumda doğrular. Şifrelenecek alan listesi kullanılamaz bir anahtarla
@@ -262,20 +279,33 @@ function resolveFieldCrypto(crypto: VibeShieldOptions['crypto']): FieldCrypto | 
     if (value !== undefined && typeof value !== 'boolean') throw new TypeError(`[VibeShield] crypto.${name} must be a boolean`);
     if (value !== undefined) options[name] = value;
   }
+  const maxResponseBytes = crypto.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes <= 0) {
+    throw new TypeError('[VibeShield] crypto.maxResponseBytes must be a positive integer');
+  }
   if (fields.length === 0) return null;
+  let settings: FieldCryptoSettings;
   try {
-    resolveFieldCryptoSettings(fields, crypto.secretKey, options);
+    settings = resolveFieldCryptoSettings(fields, crypto.secretKey, options);
   } catch (error) {
     if (!(error instanceof VibeShieldCryptoError)) throw error;
     throw new TypeError(
       '[VibeShield] crypto.encryptFields is set but crypto.secretKey is not a string of at least 32 characters (or a Buffer of at least 32 bytes)'
     );
   }
-  return { fields: [...fields], secret: crypto.secretKey, options };
+  return { fields: [...fields], secret: crypto.secretKey, options, settings, maxResponseBytes };
 }
 
 /** Şifrelenecek alan UTF-8 olarak yazılamıyor (eşi olmayan vekil kod noktası): istemci hatası (400). */
 class UnencodableBodyError extends Error {}
+
+/** Yanıt işlenirken oluşan her hata sunucu hatasıdır (maskeli 500); istemci suçlanmaz (400 dönmez). */
+class ResponseProcessingError extends Error {
+  constructor(reason: unknown) {
+    super(`[VibeShield] response field decryption failed: ${reason instanceof Error ? reason.message : 'unknown error'}`);
+    this.name = 'ResponseProcessingError';
+  }
+}
 
 function encryptRequestFields(data: unknown, fieldCrypto: FieldCrypto): unknown {
   try {
@@ -286,24 +316,106 @@ function encryptRequestFields(data: unknown, fieldCrypto: FieldCrypto): unknown 
   }
 }
 
+function encryptFormFields(formData: FormData, fieldCrypto: FieldCrypto): FormData {
+  const result = new FormData();
+  for (const [key, value] of (formData as any).entries() as Iterable<[string, string | File]>) {
+    if (typeof value === 'string') {
+      result.append(key, fieldCrypto.settings.fields.has(key) ? encryptFieldValue(value, key, fieldCrypto.settings) : value);
+    } else {
+      result.append(key, value, value.name);
+    }
+  }
+  return result;
+}
+
+function concatChunks(chunks: Uint8Array[], size: number): Uint8Array {
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+/** Sınırı aşan yanıt: okunan parçalar ve akışın kalanı olduğu gibi (çözülmeden) iletilir. */
+function replayResponse(response: Response, chunks: Uint8Array[], reader: ReadableStreamDefaultReader<Uint8Array>): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+    },
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
+function oversizedResponse(fieldCrypto: FieldCrypto): void {
+  if (!fieldCrypto.settings.allowPlaintext) throw new Error(`response exceeds crypto.maxResponseBytes (${fieldCrypto.maxResponseBytes})`);
+  console.warn(
+    `[VibeShield] crypto: JSON response larger than crypto.maxResponseBytes (${fieldCrypto.maxResponseBytes}) was passed through without field decryption`
+  );
+}
+
 /**
- * JSON yanıtındaki şifreli alanları çözer. Çözülemeyen alan hata fırlatır (maskeli 500); yer tutucu
- * ya da şifreli metin taşıyan bir 200 asla dönmez. JSON olarak ayrıştırılamayan gövdede çözülecek
- * alan yoktur; yanıt aynen kalır.
+ * JSON yanıtındaki şifreli alanları çözer.
+ *
+ * - Hiçbir değer çözülmediyse yanıt aynen (özgün baytlarıyla) döner.
+ * - Çözülen değerler metinde yerinde değiştirilir; geri kalan her bayt korunur.
+ * - `allowPlaintext: false` iken çözülemeyen alan hata fırlatır (maskeli 500).
+ * - Gövde en çok `maxResponseBytes` kadar belleğe alınır; daha büyük (ya da bitmeyen) yanıt
+ *   çözülmeden akmaya devam eder (`allowPlaintext: false` iken maskeli 500).
  */
 async function decryptJsonResponse(response: Response, fieldCrypto: FieldCrypto): Promise<Response> {
-  let data: unknown;
-  try {
-    data = JSON.parse(await response.clone().text());
-  } catch {
+  if (response.body === null) return response;
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > fieldCrypto.maxResponseBytes) {
+    oversizedResponse(fieldCrypto);
     return response;
   }
-  const decrypted = processCryptoFields(data, fieldCrypto.fields, false, fieldCrypto.secret, fieldCrypto.options);
-  const body = new TextEncoder().encode(JSON.stringify(decrypted));
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.byteLength;
+    if (size > fieldCrypto.maxResponseBytes) {
+      try {
+        oversizedResponse(fieldCrypto);
+      } catch (error) {
+        await reader.cancel().catch(() => {});
+        throw error;
+      }
+      return replayResponse(response, chunks, reader);
+    }
+  }
+
+  const original = concatChunks(chunks, size);
+  const init = { status: response.status, statusText: response.statusText };
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(original);
+  } catch {
+    return new Response(original as BodyInit, { ...init, headers: response.headers }); // UTF-8 değil: JSON olarak ele alınmaz
+  }
+  const result = decryptJsonText(text, fieldCrypto.settings);
+  // JSON değil ya da çözülen bir şey yok: özgün baytlar aynen döner (yeniden yazım yok).
+  if (result === null || result.decrypted === 0) return new Response(original as BodyInit, { ...init, headers: response.headers });
+
+  const body = new TextEncoder().encode(result.text);
   // Gövde değişti: işleyicinin yazdığı Content-Length artık geçersizdir; diğer başlıklar korunur.
   const headers = new Headers(response.headers);
   headers.set('content-length', String(body.byteLength));
-  return new Response(body, { status: response.status, statusText: response.statusText, headers });
+  return new Response(body, { ...init, headers });
 }
 
 /**
@@ -410,7 +522,11 @@ export function vibeShield(
       // 4b. Transparent Response Decryption: her JSON ortam tipi (`application/json`, `+json`).
       //     JSON olmayan yanıtlara dokunulmaz ve gövdeleri okunmaz.
       if (fieldCrypto && isJsonContentType(response.headers.get('content-type'))) {
-        response = await decryptJsonResponse(response, fieldCrypto);
+        try {
+          response = await decryptJsonResponse(response, fieldCrypto);
+        } catch (error) {
+          return finish(handleError(new ResponseProcessingError(error), options?.errors));
+        }
       }
 
       // 5. In-Memory Cache Write: gövde önceden okunmaz; istemci okudukça kopyalanır ve yalnızca

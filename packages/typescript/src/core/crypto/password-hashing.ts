@@ -19,6 +19,11 @@ const SALT_BYTES = 16;
 const MAX_SALT_BYTES = 64;
 const HASH_BYTES = 64;
 const LEGACY_ITERATIONS = 100_000;
+/**
+ * Parola girdisinin üst sınırı (bayt). PBKDF2-HMAC, özet bloğundan (SHA-512 için 128 bayt) uzun parolayı
+ * önce özetler; sınırsız girdi yalnızca işlemci harcatır.
+ */
+export const MAX_PASSWORD_BYTES = 4096;
 
 const ITERATIONS = /^[1-9][0-9]{0,7}$/;
 const LEGACY_SALT = /^[0-9a-f]{32}$/;
@@ -54,8 +59,14 @@ function resolveIterations(options: unknown): number {
 
 function requirePassword(password: unknown): Buffer {
   const bytes = toBytes(password);
-  if (bytes === null || bytes.length === 0) throw new VibeShieldCryptoError('invalid_input');
+  if (bytes === null || bytes.length === 0 || bytes.length > MAX_PASSWORD_BYTES) throw new VibeShieldCryptoError('invalid_input');
   return bytes;
+}
+
+/** Doğrulamada kullanılamayan parola (yanlış tür, bozuk metin, 4096 bayttan uzun) `null` olur. */
+function candidateBytes(password: unknown): Buffer | null {
+  const bytes = toBytes(password);
+  return bytes === null || bytes.length > MAX_PASSWORD_BYTES ? null : bytes;
 }
 
 function format(iterations: number, salt: Buffer, hash: Buffer): string {
@@ -97,7 +108,9 @@ function pbkdf2Async(password: Buffer, salt: Buffer, iterations: number): Promis
 }
 
 /**
- * Hashes a password with PBKDF2-HMAC-SHA512 and a random 16-byte salt.
+ * Hashes a password with PBKDF2-HMAC-SHA512 and a random 16-byte salt. The password must be 1 to
+ * 4,096 bytes of UTF-8. Note that PBKDF2-HMAC replaces a password longer than 128 bytes with its
+ * SHA-512 digest, so such a password and the raw bytes of that digest verify against the same hash.
  * BLOCKS the event loop for the whole derivation; in a server use `hashPasswordAsync`.
  */
 export function hashPassword(password: BytesInput, options?: HashPasswordOptions): string {
@@ -122,7 +135,7 @@ export async function hashPasswordAsync(password: BytesInput, options?: HashPass
  */
 export function verifyPassword(password: BytesInput, storedHash: string): boolean {
   const parsed = parse(storedHash);
-  const secret = toBytes(password);
+  const secret = candidateBytes(password);
   if (parsed === null || secret === null) return false;
   const computed = crypto.pbkdf2Sync(secret, parsed.salt, parsed.iterations, HASH_BYTES, DIGEST);
   return crypto.timingSafeEqual(computed, parsed.hash);
@@ -131,7 +144,7 @@ export function verifyPassword(password: BytesInput, storedHash: string): boolea
 /** Non-blocking `verifyPassword`. */
 export async function verifyPasswordAsync(password: BytesInput, storedHash: string): Promise<boolean> {
   const parsed = parse(storedHash);
-  const secret = toBytes(password);
+  const secret = candidateBytes(password);
   if (parsed === null || secret === null) return false;
   const computed = await pbkdf2Async(secret, parsed.salt, parsed.iterations);
   return crypto.timingSafeEqual(computed, parsed.hash);
