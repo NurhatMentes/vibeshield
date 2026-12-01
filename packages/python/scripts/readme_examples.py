@@ -107,6 +107,12 @@ async def _run(code: str, namespace: Dict[str, Any]) -> None:
         await result
 
 
+def _no_process(*args: Any, **kwargs: Any):
+    from vibeshield.core.exec.safe_exec import VibeShieldExecStartError
+
+    raise VibeShieldExecStartError("[VibeShield] README check: no process is started.")
+
+
 def check_readme_python() -> Tuple[int, List[str]]:
     """Returns (number of blocks checked, errors as `file:line: message`)."""
     import vibeshield
@@ -125,10 +131,12 @@ def check_readme_python() -> Tuple[int, List[str]]:
                 _bind_calls(code, "vibe_fetch", vibeshield.vibe_fetch)
                 continue
             namespace = _namespace()
-            with mock.patch("socket.getaddrinfo", _local_dns), mock.patch.dict(os.environ, {"VIBESHIELD_SECRET": "s" * 40, "JWT_SECRET": "mQ7vK2xR9tLw4NbZp8Yc1HdF6jUe3SaGoXiT5VnB0rEkPzCyAqWhDfMuJlOg"}):
+            # Örnekler hiçbir zaman gerçek bir program başlatmaz (ağ yok, makineye bağımlılık yok):
+            # komut satırı ilkeden geçtiyse başlatma adımı burada kesilir.
+            with mock.patch("vibeshield.core.exec.safe_exec._start_process", side_effect=_no_process), mock.patch("socket.getaddrinfo", _local_dns), mock.patch.dict(os.environ, {"VIBESHIELD_SECRET": "s" * 40, "JWT_SECRET": "mQ7vK2xR9tLw4NbZp8Yc1HdF6jUe3SaGoXiT5VnB0rEkPzCyAqWhDfMuJlOg"}):
                 asyncio.run(_run(code, namespace))
         except VibeShieldExecStartError:
-            # safe_exec accepted the command line (policy passed); the machine just has no such program.
+            # safe_exec accepted the command line (policy passed); the check starts no program.
             pass
         except BaseException as error:  # noqa: BLE001 - report every kind of failure
             errors.append(f"{where}: {type(error).__name__}: {str(error)[:200]}")
