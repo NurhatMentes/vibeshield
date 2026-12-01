@@ -31,6 +31,7 @@ from .core.exec.deserialization_protector import safe_json_parse, detect_unsafe_
 from .core.exec.safe_parser import enforce_safe_json
 from .core.validation.schema_validator import validate_schema, assert_valid_schema, VibeShieldSchemaError
 from .core.validation.request_validation import validate_query_pairs, is_json_content_type
+from .core.validation.formats import is_email, is_uuid, is_url, is_ipv4, is_ipv6, is_date, is_phone
 from .adapters.request_validator import validate_request
 from .core.auth.authorization_protector import (
     validate_resource_ownership,
@@ -126,6 +127,13 @@ __all__ = [
     "VibeShieldSchemaError",
     "validate_query_pairs",
     "is_json_content_type",
+    "is_email",
+    "is_uuid",
+    "is_url",
+    "is_ipv4",
+    "is_ipv6",
+    "is_date",
+    "is_phone",
     "validate_request",
     "validate_resource_ownership",
     "check_permission",

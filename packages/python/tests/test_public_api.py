@@ -87,6 +87,14 @@ EXPECTED_PUBLIC_NAMES = [
     "verify_password_async",
     "needs_rehash",
     "process_crypto_fields",
+    # format checkers, exported like their TypeScript counterparts (isEmail, ...)
+    "is_email",
+    "is_uuid",
+    "is_url",
+    "is_ipv4",
+    "is_ipv6",
+    "is_date",
+    "is_phone",
 ]
 
 
