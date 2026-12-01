@@ -33,9 +33,12 @@ cases = [
     ("All-Digit Secret", "98765432101234567890123456789012", False),
     ("Repeating Pattern", "abcabcabcabcabcabcabcabcabcabcabcabc", False),
     ("Long, But Built From Defaults", "super-secret-jwt-key-change-me-in-production", False),
+    ('Published Documentation Value (sha256 of "password")', "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8", False),
+    ("Structured, Not Random", "00112233445566778899aabbccddeeff", False),
     ("Keyboard Walk", "qwertyuiopasdfghjklzxcvbnm1234567890", False),
     ("Strong Secret: openssl rand -base64 48 (PASS)", base64.b64encode(os.urandom(48)).decode("ascii"), True),
     ("Strong Secret: openssl rand -hex 32 (PASS)", os.urandom(32).hex(), True),
+    ("Random Secret Behind a Prefix (PASS)", "sk_test_" + os.urandom(24).hex(), True),
 ]
 
 mismatches = 0
