@@ -509,7 +509,8 @@ not count. SQL, HTML, GraphQL, CSS and Markdown templates, tagged or not, are no
 multi-line template literals the pass added one reported file (generated worker code run with `eval: true`). Template
 literals on one line and the missing-auth detector are not part of this pass, and neither are Python triple-quoted
 strings: Python reads a triple quote in code position as the start of a string, so their content is not code for the
-interpreter either, and the lexer's view of Python matches the standard tokenizer on the measured library code.
+interpreter either, and on 1 435 files of a `site-packages` tree the identifiers the lexer treats as code are exactly
+those of Python's own `tokenize`. Read as code, their docstrings would add doctest examples (`>>> eval(expr)`) as findings.
 
 Scanning time is linear in the input; both suites run hostile input of up to 1 MB through the detectors.
 

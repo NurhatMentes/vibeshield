@@ -7449,6 +7449,84 @@
    }
   },
   {
+   "name": "raw f-string ending in an escaped backslash: a triple-quoted one does not run on to the next triple quote",
+   "detector": "rce",
+   "language": "python",
+   "code": "pattern = rf\"\"\"{name}\\\\\"\"\"\neval(x)\nhelp = \"\"\"done\"\"\"\n",
+   "expect": [
+    [
+     "py-eval",
+     2
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-eval",
+      "line": 2,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Use ast.literal_eval for literals or json.loads for data.",
+      "excerpt": "eval(x)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "raw f-strings: a backslash pairs with the next character except a brace",
+   "detector": "rce",
+   "language": "python",
+   "code": "a = rf\"{x}\\\\\" ; eval(b)\nc = rf\"\\{d}\\\"\" ; eval(e)\nf = fr'\\\\' ; eval(g)\n",
+   "expect": [
+    [
+     "py-eval",
+     1
+    ],
+    [
+     "py-eval",
+     2
+    ],
+    [
+     "py-eval",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "py-eval",
+      "line": 1,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Use ast.literal_eval for literals or json.loads for data.",
+      "excerpt": "a = \"{x} \" ; eval(b)"
+     },
+     {
+      "rule": "py-eval",
+      "line": 2,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Use ast.literal_eval for literals or json.loads for data.",
+      "excerpt": "c = \" {d} \" ; eval(e)"
+     },
+     {
+      "rule": "py-eval",
+      "line": 3,
+      "severity": "critical",
+      "pattern": "eval() with a non-literal argument",
+      "suggestion": "Do not evaluate text as code. Use ast.literal_eval for literals or json.loads for data.",
+      "excerpt": "f = '…' ; eval(g)"
+     }
+    ]
+   }
+  },
+  {
    "name": "L1: line separators end a line comment",
    "detector": "rce",
    "language": "javascript",

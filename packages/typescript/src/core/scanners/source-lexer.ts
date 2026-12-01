@@ -537,8 +537,9 @@ function lexPythonFrom(source: string, start: number, out: string[], strings: Ma
       if (ch === '\\') {
         let e = j + 2;
         if (top.raw) {
-          // Ham dizede ters bölü yalnızca kendisinden sonraki tırnağın dizeyi bitirmesini önler.
-          if (source[j + 1] !== quote) e = j + 1;
+          // Ham dizede ters bölü sonraki karakterle (tırnak ya da ters bölü) birlikte okunur: rf"\\" iki ters
+          // bölüdür ve orada biter. Yalnızca ardından gelen `{` / `}` yine bir alanı açar ya da kapatır.
+          if (source[j + 1] === '{' || source[j + 1] === '}') e = j + 1;
         } else if (source[j + 1] === 'N' && source[j + 2] === '{') {
           // \N{KARAKTER ADI} bir alan değildir.
           const close = source.indexOf('}', j + 3);
