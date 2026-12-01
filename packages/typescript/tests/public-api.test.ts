@@ -21,6 +21,7 @@ const EXPECTED_EXPORTS = [
   'VibeShieldSSRFError',
   'VibeShieldSanitizationError',
   'VibeShieldSchemaError',
+  'appendCanary',
   'assertValidSchema',
   'calculateShannonEntropy',
   'checkPermission',
