@@ -78,7 +78,13 @@ with `npx vite-node scripts/<script>`, then run both suites); the others are wri
 | `prompt-shield.json`, `prompt-shield-rules.json` | generated: `scripts/generate-prompt-shield-vectors.ts` (after editing the rule table in `core/ai/prompt-rules.ts`, run `python scripts/sync_prompt_rules.py` in `packages/python` first) |
 | `prompt-shield-unicode.json` | generated: `python scripts/generate_prompt_unicode_tables.py` in `packages/python` |
 | `prompt-shield-heldout.json` | hand-written by an independent author; never used to tune rules, the suites only assert that the figures do not get worse |
+| `jwt-secret.json`, `password.json` | generated: `scripts/generate-auth-vectors.ts` (it refuses to write a file when the implementation disagrees with a case's stated verdict; `password.json` also pins the embedded password list by SHA-256) |
+| `weak-corpus.json` | hand-written by an independent reviewer: weak JWT secrets and passwords both suites must reject (the few still accepted are listed in `weakCorpusAccepted` of the two files above) |
 | `sanitizer.json`, `safe-json.json`, `command-policy.json` | hand-written specifications |
+
+The data behind the JWT and password rules (word lists, published phrases, frozen Unicode tables, digests of published
+secrets) is generated for both languages by `python scripts/generate_auth_data.py` in `packages/python`; edit its hand-maintained
+sources (listed at the top of the script), run it, then run `generate-auth-vectors.ts` and both suites.
 
 Other generated files, each checked by a test that fails when the file is stale:
 
