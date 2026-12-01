@@ -409,10 +409,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LICENSE` file (MIT), which the README already referenced.
 - Crypto regression tests for multi-byte text and the legacy ciphertext format.
 
+#### Documentation, examples and tooling
+
+- Generated API reference of both packages: `docs/api-typescript.md` and `docs/api-python.md`, with English descriptions in `docs/api-descriptions.json`; tests fail when an export has no description or the files are stale.
+- Python exports the format checkers `is_email`, `is_uuid`, `is_url`, `is_ipv4`, `is_ipv6`, `is_date`, `is_phone`, like the TypeScript package does.
+- Every TypeScript and Python code block of the README files is compiled or run against the public entry (`npm run check:readme`, `python scripts/check_readme_examples.py`, and a test in each suite).
+- New self-checking examples for the wrapper options, `vibeFetch` / `vibe_fetch` and the budget, the stack sanitizer, the permission matrix, the `PromptShield` class and Python `validate_request`; `npm run examples` and `tests/test_examples.py` run every example and the showcase.
+- `ai-rules/` is generated from one master file (`python ai-rules/generate.py`); the templates name only real exports and cover both languages.
+- Coverage tooling (`npm run test:coverage`, `pytest --cov`), a ruff configuration, a root `Makefile`, dependabot, `CODEOWNERS` and `CODE_OF_CONDUCT.md`; CI builds the npm tarball and the Python wheel and sdist and checks their contents (no publishing).
+
 ### Changed
 
 #### Repository layout and packaging
 
+- `npm pack` builds `dist/` first (`prepack`), so a tarball can no longer be created without the compiled files. The npm package description and keywords describe the whole library.
+- `ai-rules/CODEX.md` and `ai-rules/.codex/rules.md` are removed: OpenAI Codex reads `AGENTS.md`, which stays.
 - The repository is now a monorepo: `vibeshield-ts/` moved to `packages/typescript/` and `vibeshield-python/` to `packages/python/` (history preserved with `git mv`). The package-root public API of both packages is unchanged; deep import paths changed (neither package was published yet).
 - Both implementations share one domain tree: `core/{sanitization,validation,auth,network,crypto,ai,exec,errors,cache,scanners}` for pure logic and `adapters/` for framework-facing code. `core` never imports `adapters`; the rule is enforced by `dependency-cruiser` (TypeScript, `npm run lint:arch`) and `import-linter` (Python, `lint-imports`) and guarded by an architecture test in each suite.
 - TypeScript: `middleware/ssrf-security`, `safe-exec` and `safe-parser` moved into `core/network` and `core/exec`; `core/security/crypto` became `core/crypto/crypto`; the depth constants moved to `core/sanitization/limits.ts` to remove an import cycle. `package.json` gained an `exports` map, `engines` (Node >= 20), `repository`/`bugs` metadata and a `typecheck` script that also type-checks tests, examples and scripts.
