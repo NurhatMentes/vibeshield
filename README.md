@@ -451,26 +451,52 @@ detect_missing_auth_middleware("@app.route('/admin')\ndef admin(): ...")["findin
 detect_rce_patterns("eval(input)", language="javascript")["findings"][0]["rule"]                            # 'js-eval'
 ```
 
-Both implementations scan both languages and return the same result for the same input (pinned by
-`test-vectors/static-detectors.json`). The default language is JavaScript in the TypeScript package and Python in the
-Python package; pass `language` (`'javascript'`, `'typescript'` or `'python'`) for anything else.
+Both implementations scan both languages. For every case in `test-vectors/static-detectors.json`, and for every snippet of the
+two corpora described below, the TypeScript and the Python implementation return identical results; both suites assert the
+shared cases. The default language is JavaScript in the TypeScript package and Python in the Python package; pass `language`
+(`'javascript'`, `'typescript'` or `'python'`) for anything else.
 
-**How it works.** One shared pre-pass per language classifies comments, string literals, template literals, f-strings,
+**How it works.** One shared pre-pass per language classifies comments, string literals, template literals, JSX text, f-strings,
 triple-quoted strings and regex literals in a single left-to-right scan, so a sink that is only mentioned in a comment
-or inside a string is not reported, while code inside `${...}` or an f-string field still is. The detectors then work on
-tokens: they follow `import` / `require` / destructuring / `from x import y as z` and plain aliases (`const run = cp.exec`,
-`e = eval`), so `p.loads(x)` after `import pickle as p` is found and `re.compile(p)`, `regex.exec(s)` or `model.eval()`
-are not. A call whose arguments are literals only (`eval('1 + 1')`, `exec('ls -la')`, `subprocess.run(['git', 'status'])`)
-is not reported. The missing-auth detector looks for a guard-looking identifier (`requireAuth`, `login_required`,
-`current_user`, `req.user`, ...) in the route's own code, in a handler function defined in the same file, or in a
-router-level guard (`router.use(requireAuth)`, `APIRouter(dependencies=[...])`, `@bp.before_request`).
+or inside a string is not reported, while code inside `${...}`, a JSX `{...}` expression or an f-string field still is. The
+detectors then work on tokens: they follow `import` / `require` / destructuring / `from x import y as z` and plain aliases
+(`const run = cp.exec`, `e = eval`), so `p.loads(x)` after `import pickle as p` is found and `re.compile(p)`, `regex.exec(s)`,
+`db.exec(sql)` or `model.eval()` are not. A few names are matched without a visible import because they rarely mean anything else:
+`exec`, `execSync`, `spawn`, `spawnSync`, `execFile`, `execFileSync`, `runInNewContext`, `runInContext`, `runInThisContext` in
+JavaScript and `Popen`, `check_output`, `check_call` in Python (an `exec` imported from another module, or a method called `exec`,
+is not matched). A sink passed as a value (`xs.map(eval)`, `Thread(target=os.system)`) is reported by a `...-reference` rule.
+
+A call whose arguments are constants is still reported, at a lower severity and with a suggestion that says the argument is
+constant (`eval('1 + 1')` is `high`, `exec('ls -la')` is `warning`, `os.system('clear')` is `high`); the exception is a
+`subprocess` call with a constant argument list and no shell (`subprocess.run(['git', 'status'])`), which is not reported.
+"Constant" means that the arguments consist of literals only; a variable counts as non-literal whether it holds user input or a
+fixed value.
+
+The missing-auth detector looks at calls on a router: a name bound to a framework constructor in the same file
+(`const api = express.Router()`, `bp = Blueprint(...)`) or a conventional name (`app`, `router`, `server`, `fastify`, `bp`,
+`blueprint`, or a name ending in `router`, `routes`, `app`, `_bp`, `blueprint`), plus Next.js handler exports. A route counts as
+guarded when a guard-looking identifier (`requireAuth`, `login_required`, `current_user`, `req.user`, ...; names such as `noAuth`
+or `skipAuth` do not count) appears in the route's own code, in every function of that handler name defined in the same file, or
+in a router-level guard (`router.use(requireAuth)`, `app.use('/api/*', jwt())` for paths under that prefix,
+`APIRouter(dependencies=[...])`, `@bp.before_request`).
 
 **Result.** `{ safe, heuristic: true, complete, findings }`; a finding is `{ rule, line, severity, pattern, suggestion, excerpt }`
-(the same keys in Python). `excerpt` is at most one line and 120 characters, rebuilt from tokens: comments are dropped and
-every string literal is shown as `'…'`, so secrets in the scanned file are not copied into the result. A rule is reported
+(the same keys in Python). `excerpt` is at most one line and 120 characters (code points), rebuilt from tokens: comments are
+dropped, every string literal is shown as `'…'`, and template text, regex bodies and JSX text are left out. Identifiers and
+numbers are shown as written, so the excerpt is not a guarantee that nothing sensitive is copied: a secret used as a bare
+identifier or number, or text the lexer misreads as code (see *Lexer* below), can appear in it. A rule is reported
 once per line, and a result holds at most 500 findings (`complete: false` when the list was cut). Input longer than
 `maxLength` / `max_length` (default 1 048 576 characters) is **not scanned**: the result is `safe: false`, `complete: false`
-with one `scan-limit` finding. Input that is not a string, an unknown option or an invalid limit raises `TypeError`.
+with one `scan-limit` finding. Input that is not a string, an unknown option or an invalid limit raises `TypeError`; in
+TypeScript the options must be a plain object and only its own properties are read.
+
+**Unclosed constructs are reported, not swallowed.** When a template literal, a block comment, JSX text or a triple-quoted
+string is still open at the end of the input, the result is `safe: false`, `complete: false` and contains a `scan-incomplete`
+finding (severity `high`) on the line where the construct was opened. Scanning then starts again on the following line, so
+code after the opening line is still examined. A result holds at most five `scan-incomplete` findings; after the fifth the rest
+of the input is not scanned.
+A single-line quote that is not closed ends at its line break without a finding.
+
 Scanning time is linear in the input; both suites run hostile input of up to 1 MB through the detectors.
 
 **Rules** (`STATIC_DETECTOR_RULES` in both packages; this table is generated from `test-vectors/static-detector-rules.json`
@@ -488,7 +514,7 @@ and checked by both test suites):
 | `js-timer-string` | RCE | JavaScript / TypeScript | high | setTimeout/setInterval with a string argument |
 | `js-timer-identifier` | RCE | JavaScript / TypeScript | warning | setTimeout/setInterval with an identifier that is not a function defined in this file |
 | `js-child-process-exec` | RCE | JavaScript / TypeScript | critical | child_process.exec/execSync or shelljs.exec with a non-literal command |
-| `js-child-process-shell-option` | RCE | JavaScript / TypeScript | critical | child_process spawn/execFile with a shell option that is not the literal false |
+| `js-child-process-shell-option` | RCE | JavaScript / TypeScript | critical | child_process spawn/execFile with a shell option other than false, 0, null or undefined |
 | `js-child-process-shell-binary` | RCE | JavaScript / TypeScript | critical | child_process spawn/execFile running a shell binary |
 | `js-child-process-dynamic-command` | RCE | JavaScript / TypeScript | critical | child_process spawn/execFile with a non-literal program |
 | `js-child-process-fork` | RCE | JavaScript / TypeScript | warning | child_process.fork with a non-literal module path |
@@ -510,8 +536,8 @@ and checked by both test suites):
 | `py-shell-command-literal` | RCE | Python | high | os.system, os.popen, subprocess.getoutput or asyncio.create_subprocess_shell with a constant command |
 | `py-os-exec` | RCE | Python | critical | os.exec*, os.spawn* or pty.spawn with a non-literal argument |
 | `py-os-exec-literal` | RCE | Python | high | os.exec*, os.spawn* or pty.spawn with constant arguments |
-| `py-subprocess-shell` | RCE | Python | critical | subprocess call with a shell argument that is not the literal False and a non-literal command |
-| `py-subprocess-shell-literal` | RCE | Python | high | subprocess call with a shell argument that is not the literal False and a constant command |
+| `py-subprocess-shell` | RCE | Python | critical | subprocess call with a shell argument other than False, None or 0 and a non-literal command |
+| `py-subprocess-shell-literal` | RCE | Python | high | subprocess call with a shell argument other than False, None or 0 and a constant command |
 | `py-process-dynamic-command` | RCE | Python | warning | subprocess call with a non-literal program or argument list |
 | `py-dunder-import` | RCE | Python | high | __import__() with a non-literal module name |
 | `py-dunder-import-literal` | RCE | Python | warning | __import__() with a constant module name |
@@ -525,7 +551,7 @@ and checked by both test suites):
 | `py-yaml-unsafe-load` | deserialization | Python | critical | yaml.unsafe_load/unsafe_load_all |
 | `py-shelve-open` | deserialization | Python | high | shelve.open |
 | `py-pickle-wrapper-load` | deserialization | Python | high | pandas.read_pickle or joblib.load |
-| `py-numpy-allow-pickle` | deserialization | Python | high | numpy.load with an allow_pickle argument that is not the literal False |
+| `py-numpy-allow-pickle` | deserialization | Python | high | numpy.load with an allow_pickle argument other than False, None or 0 |
 | `py-torch-load` | deserialization | Python | high | torch.load without weights_only=True |
 | `py-deserializer-reference` | deserialization | Python | high | Unsafe deserializer passed as a value |
 | `auth-admin-route` | missing auth | both | critical | Admin route without a visible authentication or role check |
@@ -534,51 +560,88 @@ and checked by both test suites):
 | `auth-unguarded-route` | missing auth | Python | warning | Read-only route in a file that shows no authentication at all |
 <!-- END STATIC DETECTOR RULES -->
 
-**Measured on a held-out corpus.** After the rules were frozen, 601 realistic snippets that are not part of the rule
-tests were written (150 vulnerable and 150 or 151 benign per language family, spread over the three detectors) and run
-through both implementations. No rule was changed afterwards.
+**Measured.** Two corpora of realistic snippets are committed, and both suites assert that detection does not fall below, and
+reports on benign snippets do not rise above, the counts recorded in them.
 
-| Corpus | Vulnerable snippets reported | Benign snippets reported | Benign reported at `high` / `critical` |
-|--------|------------------------------|--------------------------|----------------------------------------|
-| JavaScript / TypeScript | 119 of 150 (79.3 %) | 17 of 151 (11.3 %) | 11 of 151 (7.3 %) |
-| Python | 122 of 150 (81.3 %) | 22 of 150 (14.7 %) | 11 of 150 (7.3 %) |
+*Held-out set* (`test-vectors/static-detectors-heldout.json`): 400 snippets written after the current rules were frozen and never
+used to change them. They include route code and front-end / test HTTP client calls (`axios`, `fetch`, `supertest`, `requests`,
+`httpx`).
 
-By detector (reported / total, vulnerable then benign): JavaScript RCE 48/60 and 6/60, deserialization 31/40 and 1/40,
-missing auth 40/50 and 10/51; Python RCE 48/60 and 10/60, deserialization 35/40 and 3/40, missing auth 39/50 and 9/50.
-The TypeScript and the Python implementation returned identical results for all 601 snippets and all three detectors.
-**Read these numbers as an upper bound.** The corpus was written by the author of the rules, shortly after writing them,
-and is small; it contains ordinary application code, not code written to evade the scanner. On other code bases expect
-fewer detections and, for the missing-auth detector in particular, more false positives.
+| Held-out set | Vulnerable snippets reported | ... at `high` / `critical` | Benign snippets reported | ... at `high` / `critical` |
+|--------------|------------------------------|----------------------------|--------------------------|----------------------------|
+| JavaScript / TypeScript | 81 of 100 | 75 of 100 | 14 of 100 | 7 of 100 |
+| Python | 88 of 100 | 80 of 100 | 17 of 100 | 8 of 100 |
+
+By detector (reported / total, vulnerable then benign): JavaScript RCE 35/40 and 8/35, deserialization 19/25 and 0/20,
+missing auth 27/35 and 6/45; Python RCE 36/40 and 3/35, deserialization 22/25 and 0/20, missing auth 30/35 and 14/45.
+
+*Development set* (`test-vectors/static-detectors-dev-corpus.json`): 601 snippets that were written as a held-out set for the first
+version of the rules. The rules were changed afterwards with these results in view, so the numbers below describe code the
+rules have seen and say nothing about unseen code.
+
+| Development set | Vulnerable snippets reported | ... at `high` / `critical` | Benign snippets reported | ... at `high` / `critical` |
+|-----------------|------------------------------|----------------------------|--------------------------|----------------------------|
+| JavaScript / TypeScript | 120 of 150 | 109 of 150 | 27 of 151 | 12 of 151 |
+| Python | 127 of 150 | 111 of 150 | 34 of 150 | 15 of 150 |
+
+*Library code.* An independent reviewer ran an earlier revision of this branch over 300 files sampled from a `node_modules` tree
+and 300 from a Python `site-packages` tree, code that is assumed benign: 14 of 300 JavaScript files were reported (7 at `high` /
+`critical`) and 15 of 300 Python files (10 at `high` / `critical`). After that measurement the rules for constant arguments,
+`globals()` / `locals()`, dynamic `getattr` / `setattr` and the sink names matched without an import were restored. The same
+script on the current rules reports 15 of 300 JavaScript files (14 at `high` / `critical`) and 39 of 300 Python files (31 at
+`high` / `critical`); most of the Python increase is `py-dynamic-attribute`.
+
+**Read these numbers as an upper bound on quality.** Both snippet corpora were written by the author of the rules and are small;
+they contain ordinary application code, not code written to evade the scanner. A report on a benign snippet is not always
+wrong by the rule's own terms (`eval('1 + 1')` is benign and is reported on purpose), but it is still noise for the reader. On
+real code bases expect fewer detections and more noise than in the tables, as the library measurement shows.
 
 **Known blind spots** (each one is a case in `test-vectors/static-detectors.json`, so the list is checked by running):
 
 - **No data flow.** `const run = getRunner(); run(userInput)`, `{ run: require('child_process').exec }`, `getattr(os, 'sys' + 'tem')`,
   `serializers[fmt].loads(blob)`, computed member names (`globalThis['ev' + 'al']`, `window[name](arg)`) and identifier
   escapes (`\u0065val`) are not found. A variable is "non-literal" whether it holds user input or a constant, so
-  `spawn(process.execPath, [script])` and `subprocess.run(['git', *args])` are reported (as `warning`).
-- **Options held elsewhere.** `spawn('ls', [dir], opts)` with `opts = { shell: true }` and `subprocess.run(cmd, **options)` are not
-  recognised as shell execution (the Python call is still reported as a `warning`).
-- **Names without a visible origin.** A bare `exec(...)`, `spawn(...)`, `run(...)`, `system(...)` or `loads(...)` is only matched when
-  the file shows where the name comes from. `execSync`, `spawnSync`, `execFile`, `execFileSync`, `Popen`, `check_output` and
-  `check_call` are matched without an import; a module name built at run time (`require('node-' + 'serialize')`) is not.
+  `spawn(process.execPath, [script])` is reported as `critical` and `subprocess.run(['git', *args])` as `warning`.
+- **Options held elsewhere.** A `shell` property written directly in the options object of the call is reported unless its value
+  is the literal `false`, `0`, `null` or `undefined`. `spawn('ls', [dir], opts)` with `opts = { shell: true }`, `{ ...opts }` and
+  `subprocess.run(cmd, **options)` are not recognised as shell execution (the calls are still reported by the rule for the
+  command itself).
+- **Names without a visible origin.** A bare `run(...)`, `system(...)`, `fork(...)`, `popen(...)`, `loads(...)` or `unserialize(...)` is only
+  matched when the file shows where the name comes from (import, `require`, alias) or it is written with its module
+  (`os.system`). A module name built at run time (`require('node-' + 'serialize')`) is not followed.
+- **Scopes are approximate.** JavaScript blocks and Python `def` bodies are tracked, so a local `const exec = db.exec` in one function
+  does not change what `exec` means in another. Function parameters are not: `function f(exec) { exec(q) }` is reported.
+- **Timers.** `setTimeout` / `setInterval` with a string is reported; with an identifier it is a `warning` unless a function of
+  that name is defined in the file. A callback that arrives as a parameter or an import is therefore reported, and a code string
+  held in a variable (`const payload = 'go()'; setTimeout(payload, 0)`) gets only that `warning`.
 - **Sinks outside the table.** Template engines (`pug.render`, `handlebars.compile`, `render_template_string`, `jinja2.Template`),
-  `new Worker(src, { eval: true })`, a timer whose string is held in a variable, `pandas.eval`, `timeit`, `importlib.import_module(name)`,
-  `js-yaml` with a full schema, `cryo`, `bson` with `evalFunctions`, `ruamel.yaml` in unsafe mode, Django's `PickleSerializer`.
-- **Deserializing your own data is reported.** `pickle.loads(pickle.dumps(obj))`, `joblib.load(MODEL_PATH)` and `shelve.open(...)`
-  are findings; the scanner cannot know who wrote the bytes.
-- **Missing-auth detector.** It understands Express-style routers (also Koa, Fastify, Hono shapes), Next.js handler exports and
-  Flask / FastAPI decorators only: NestJS decorators, Hapi-style route objects, Django views and `add_url_rule` are not seen.
-  A guard in another file (`router.post('/orders', ordersController.create)`) or behind a wildcard mount
-  (`app.use('/api/*', jwt(...))`) is invisible, so such routes are reported. Public endpoints that change state (`POST /api/feedback`)
-  are reported unless a path segment is on the public list (`login`, `register`, `webhooks`, `status`, `search`, ...); that same list
-  hides `PATCH /api/orders/:id/status` and `POST /api/webhooks/deploy`. `GET` routes are only reported for admin paths and for
-  `/<users|orders|invoices|...>/:id`-style paths, so `GET /api/users` returning every user and Next.js `GET` handlers are not.
-  Any guard-looking name counts, including `req.session.userId = ...` and `Depends(get_session)`. A visible guard is never
-  verified: an authenticated route without an ownership check (IDOR) is not reported. Anything shaped like `x.get('/admin')`
-  is treated as a route, including a `Map` and a test client.
-- **Lexer.** JSX is not parsed: an apostrophe in JSX text, or a self-closing tag after `}`, can hide the rest of that line. A regex
-  literal directly after `)` is read as division, so a quote inside it hides the rest of that line. Only `\n`, `\r\n` and `\r`
-  count as line breaks. Scopes are not modelled: a name bound by an import keeps that meaning until it is bound again.
+  `new Worker(src, { eval: true })`, `pandas.eval`, `timeit`, `importlib.import_module(name)`, `js-yaml` with a full schema,
+  `cryo`, `bson` with `evalFunctions`, `ruamel.yaml` in unsafe mode, Django's `PickleSerializer`.
+- **Ordinary code is reported.** `globals()` / `locals()` (`warning`), `getattr(obj, name)` / `setattr(obj, name, value)` with a
+  non-literal name (`high`), dynamic `import(x)` / `require(x)` (`high`) and deserializing your own data
+  (`pickle.loads(pickle.dumps(obj))`, `joblib.load(MODEL_PATH)`, `shelve.open(...)`) are findings; the scanner cannot know
+  where the value comes from.
+- **Missing-auth detector.** It understands Express-style routers (also Koa, Fastify, Hono shapes), Next.js handlers
+  (`export function POST`, `export const POST = ...`, `export { POST }`, and for the pages API `export default function handler`,
+  `export default async (req, res) => ...` and `export default handler`) and Flask / FastAPI decorators only: NestJS decorators,
+  Hapi-style route objects, `module.exports = (req, res) => ...`, Django views and `add_url_rule` are not seen, and neither is a
+  router held in a name that is not conventional and not bound to a framework constructor in the same file.
+  A guard in another file (`router.post('/orders', ordersController.create)`) is invisible, so such routes are reported.
+  Public endpoints that change state (`POST /api/feedback`) are reported unless a path segment is on the public list (`login`,
+  `register`, `webhooks`, `health`, `search`, ...); that same list hides `POST /api/webhooks/deploy`. In JavaScript, `GET` routes are
+  only reported for admin paths and for `/<users|orders|invoices|...>/:id`-style paths, so `GET /api/users` returning every user
+  and Next.js `GET` handlers are not. In Python, a read-only route is additionally reported as a `warning`
+  (`auth-unguarded-route`) when the file shows no authentication at all and the path is not on the public list; this fires on
+  every public page of such a file. Any guard-looking name counts, including `req.session.userId = ...` and an unrelated
+  `protectedBranch` variable. A visible guard is never verified: an authenticated route without an ownership check (IDOR) is
+  not reported.
+- **Lexer.** JSX is recognised only for `<Name ...>` in expression position when a matching `</Name>` exists later in the file
+  (and for self-closing tags and fragments); TypeScript generics and comparisons are kept apart from it by that test, so an
+  old-style type assertion `<Box>value` in a file that also contains `</Box>` is read as JSX. A regex literal is recognised after an
+  `if` / `while` / `for` / `with` head, but directly after any other `)` a `/` is read as division. A stray backtick in a
+  position the lexer reads as code opens a template literal: one of them ends in a `scan-incomplete` finding, two of them pair
+  with each other and silently hide the code between them. A single-line quote that is not closed hides the rest of its line.
+  Line breaks are `\n`, `\r\n` and `\r`; U+2028 and U+2029 additionally end a `//` comment but do not start a new line number.
 
 #### 🌍 SSRF URL Validator
 
@@ -844,7 +907,7 @@ RBAC and IDOR protection, plus a heuristic route scanner:
 
 - 👮 **RBAC Engine:** Role-based + permission-based matrix
 - 🛡️ **IDOR Protection:** Compares the caller with the resource owner that **your server** resolves; a request is denied when the owner cannot be determined
-- 🔍 **Static detector (heuristic):** `detectMissingAuthMiddleware` / `detect_missing_auth_middleware` reports admin, state-changing and object-by-id routes that show no authentication check in the same file. It cannot see guards in other files and does not verify the guards it sees; see [Static Code Detectors](#-static-code-detectors-experimental-heuristics).
+- 🔍 **Static detector (heuristic):** `detectMissingAuthMiddleware` / `detect_missing_auth_middleware` reports admin, state-changing and object-by-id routes that show no authentication check in the same file (and, in Python, read-only routes of a file that shows no authentication at all). It cannot see guards in other files and does not verify the guards it sees; see [Static Code Detectors](#-static-code-detectors-experimental-heuristics).
 - 🎭 **Decorators/Middleware:** `requireAuth`, `requireRole`, `requirePermission`, `requireOwnership` (Python: `@require_auth`, `@require_role`, `@require_permission`, `@require_ownership`)
 
 Denied requests get a real `401` (no user) or `403` (not allowed) response.

@@ -1351,7 +1351,7 @@
       "rule": "js-child-process-shell-option",
       "line": 2,
       "severity": "critical",
-      "pattern": "child_process spawn/execFile with a shell option that is not the literal false",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "excerpt": "spawn('…', [userInput], { shell: '…' });"
      },
@@ -1359,7 +1359,7 @@
       "rule": "js-child-process-shell-option",
       "line": 3,
       "severity": "critical",
-      "pattern": "child_process spawn/execFile with a shell option that is not the literal false",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "excerpt": "spawn('…', [userInput], { shell: !0 });"
      },
@@ -1367,7 +1367,7 @@
       "rule": "js-child-process-shell-option",
       "line": 4,
       "severity": "critical",
-      "pattern": "child_process spawn/execFile with a shell option that is not the literal false",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "excerpt": "spawn('…', [dir], { shell: true });"
      },
@@ -2814,7 +2814,7 @@
       "rule": "py-subprocess-shell",
       "line": 3,
       "severity": "critical",
-      "pattern": "subprocess call with a shell argument that is not the literal False and a non-literal command",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "excerpt": "sp.run(cmd, shell=True)"
      },
@@ -2861,7 +2861,7 @@
       "rule": "py-subprocess-shell",
       "line": 2,
       "severity": "critical",
-      "pattern": "subprocess call with a shell argument that is not the literal False and a non-literal command",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "excerpt": "subprocess.run(cmd, shell=True)"
      },
@@ -2869,7 +2869,7 @@
       "rule": "py-subprocess-shell",
       "line": 3,
       "severity": "critical",
-      "pattern": "subprocess call with a shell argument that is not the literal False and a non-literal command",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "excerpt": "subprocess.Popen( ' {q} ', shell=True, stdout=PIPE)"
      },
@@ -2877,7 +2877,7 @@
       "rule": "py-subprocess-shell",
       "line": 4,
       "severity": "critical",
-      "pattern": "subprocess call with a shell argument that is not the literal False and a non-literal command",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "excerpt": "subprocess.check_output('…' + d, shell=True)"
      },
@@ -2885,7 +2885,7 @@
       "rule": "py-subprocess-shell",
       "line": 5,
       "severity": "critical",
-      "pattern": "subprocess call with a shell argument that is not the literal False and a non-literal command",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "excerpt": "subprocess.call("
      }
@@ -2912,7 +2912,7 @@
       "rule": "py-subprocess-shell-literal",
       "line": 3,
       "severity": "high",
-      "pattern": "subprocess call with a shell argument that is not the literal False and a constant command",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a constant command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
       "excerpt": "subprocess.run('…', shell=True)"
      }
@@ -3089,7 +3089,7 @@
       "rule": "py-subprocess-shell",
       "line": 4,
       "severity": "critical",
-      "pattern": "subprocess call with a shell argument that is not the literal False and a non-literal command",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "excerpt": "importlib.import_module('…').run(cmd, shell=True)"
      }
@@ -3143,7 +3143,7 @@
       "rule": "py-subprocess-shell",
       "line": 2,
       "severity": "critical",
-      "pattern": "subprocess call with a shell argument that is not the literal False and a non-literal command",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "excerpt": "subprocess.run("
      }
@@ -3794,7 +3794,7 @@
       "rule": "py-numpy-allow-pickle",
       "line": 8,
       "severity": "high",
-      "pattern": "numpy.load with an allow_pickle argument that is not the literal False",
+      "pattern": "numpy.load with an allow_pickle argument other than False, None or 0",
       "suggestion": "Leave allow_pickle at its default (False) for files you did not write.",
       "excerpt": "arr = np.load(path, allow_pickle=True)"
      }
@@ -6538,7 +6538,7 @@
       "rule": "js-child-process-shell-option",
       "line": 2,
       "severity": "critical",
-      "pattern": "child_process spawn/execFile with a shell option that is not the literal false",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "excerpt": "spawn('…', [d], { shell: process.platform === '…' });"
      },
@@ -6546,7 +6546,7 @@
       "rule": "js-child-process-shell-option",
       "line": 3,
       "severity": "critical",
-      "pattern": "child_process spawn/execFile with a shell option that is not the literal false",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "excerpt": "spawn('…', [d], { shell: useShell });"
      },
@@ -6554,7 +6554,7 @@
       "rule": "js-child-process-shell-option",
       "line": 4,
       "severity": "critical",
-      "pattern": "child_process spawn/execFile with a shell option that is not the literal false",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "excerpt": "spawn('…', [d], { shell });"
      },
@@ -6562,7 +6562,7 @@
       "rule": "js-child-process-shell-option",
       "line": 5,
       "severity": "critical",
-      "pattern": "child_process spawn/execFile with a shell option that is not the literal false",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "excerpt": "spawn('…', [d], { '…': true });"
      },
@@ -6570,7 +6570,7 @@
       "rule": "js-child-process-shell-option",
       "line": 6,
       "severity": "critical",
-      "pattern": "child_process spawn/execFile with a shell option that is not the literal false",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "excerpt": "spawn('…', [d], { shell: false || true });"
      },
@@ -6578,7 +6578,7 @@
       "rule": "js-child-process-shell-option",
       "line": 7,
       "severity": "critical",
-      "pattern": "child_process spawn/execFile with a shell option that is not the literal false",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "excerpt": "spawn('…', [d], { windowsHide: true , shell: true });"
      }
@@ -6700,7 +6700,7 @@
       "rule": "py-subprocess-shell",
       "line": 2,
       "severity": "critical",
-      "pattern": "subprocess call with a shell argument that is not the literal False and a non-literal command",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "excerpt": "subprocess.run(cmd, shell = True)"
      },
@@ -6708,7 +6708,7 @@
       "rule": "py-subprocess-shell",
       "line": 3,
       "severity": "critical",
-      "pattern": "subprocess call with a shell argument that is not the literal False and a non-literal command",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "excerpt": "subprocess.run(cmd, shell=use_shell)"
      },
@@ -6716,7 +6716,7 @@
       "rule": "py-subprocess-shell",
       "line": 4,
       "severity": "critical",
-      "pattern": "subprocess call with a shell argument that is not the literal False and a non-literal command",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "excerpt": "subprocess.run(cmd, shell=bool(1))"
      },
@@ -7118,7 +7118,7 @@
       "rule": "js-child-process-shell-option",
       "line": 3,
       "severity": "critical",
-      "pattern": "child_process spawn/execFile with a shell option that is not the literal false",
+      "pattern": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "excerpt": "spawn('…', [], { shell: true });"
      },
@@ -7252,7 +7252,7 @@
       "rule": "py-subprocess-shell-literal",
       "line": 6,
       "severity": "high",
-      "pattern": "subprocess call with a shell argument that is not the literal False and a constant command",
+      "pattern": "subprocess call with a shell argument other than False, None or 0 and a constant command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
       "excerpt": "subprocess.run('…', shell=True)"
      },
