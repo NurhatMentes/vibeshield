@@ -185,7 +185,7 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
         "rce"
       ],
       "severity": "critical",
-      "description": "child_process spawn/execFile with a shell option that is not the literal false",
+      "description": "child_process spawn/execFile with a shell option other than false, 0, null or undefined",
       "suggestion": "Remove the shell option and pass the program and its arguments separately.",
       "pattern": {
         "kind": "call",
@@ -648,7 +648,7 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
         "rce"
       ],
       "severity": "critical",
-      "description": "subprocess call with a shell argument that is not the literal False and a non-literal command",
+      "description": "subprocess call with a shell argument other than False, None or 0 and a non-literal command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list.",
       "pattern": {
         "kind": "call",
@@ -670,7 +670,7 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
         "rce"
       ],
       "severity": "high",
-      "description": "subprocess call with a shell argument that is not the literal False and a constant command",
+      "description": "subprocess call with a shell argument other than False, None or 0 and a constant command",
       "suggestion": "Drop shell=True and pass the program and its arguments as a list. The argument here is a constant, so nothing in it comes from input; the call is reported because the pattern is easy to extend unsafely.",
       "pattern": {
         "kind": "call",
@@ -968,7 +968,7 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
         "deserialization"
       ],
       "severity": "high",
-      "description": "numpy.load with an allow_pickle argument that is not the literal False",
+      "description": "numpy.load with an allow_pickle argument other than False, None or 0",
       "suggestion": "Leave allow_pickle at its default (False) for files you did not write.",
       "pattern": {
         "kind": "call",
