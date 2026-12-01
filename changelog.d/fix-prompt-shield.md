@@ -53,3 +53,4 @@
 ### Added — prompt shield, review round
 - `PromptShield.scanPayloadsDetailed` / `scan_payloads_detailed` (result plus the number of strings found and selected), `hasUnscannedInput` / `has_unscanned_input`, `decodeTransportLayer` / `decode_transport_layer`.
 - `test-vectors/prompt-shield-unicode.json` (the pinned tables, asserted by both suites); the review corpus, quoted-attack group, `known-miss` labels and new normalisation, sanitiser and leak cases in `test-vectors/prompt-shield.json`.
+- Added `test-vectors/prompt-shield-heldout.json`, an independently written evaluation corpus the rules were not tuned on (measured at the default threshold: 61 % of 200 English and 47 % of 120 Turkish attacks blocked; 1 of 450 benign prompts blocked). Both suites assert these figures do not regress, and the README reports them next to the development-set numbers.
