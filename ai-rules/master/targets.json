@@ -1,0 +1,127 @@
+{
+  "foreign": [
+    "DELETE",
+    "budget",
+    "catch",
+    "vibeshield",
+    "GET",
+    "HEAD",
+    "JSON.parse",
+    "OPTIONS",
+    "PATCH",
+    "POST",
+    "PUT",
+    "VIBESHIELD_SECRET",
+    "allowHosts",
+    "allowPrivateNetworks",
+    "cache.enabled",
+    "child_process.exec",
+    "compile",
+    "context.params",
+    "crypto_fields",
+    "crypto_secret",
+    "ctx.validated",
+    "dig",
+    "enum",
+    "error.message",
+    "eval",
+    "exec",
+    "fetch",
+    "format",
+    "getResourceOwnerId",
+    "getUser",
+    "host",
+    "json.loads",
+    "marshal",
+    "max",
+    "min",
+    "node-serialize",
+    "nslookup",
+    "os.system",
+    "owner_id_extractor",
+    "pickle",
+    "ping",
+    "querySchema",
+    "query_schema",
+    "req.json",
+    "req.text",
+    "required",
+    "route.ts",
+    "skipFields",
+    "skip_fields",
+    "type",
+    "validationSchema",
+    "validation_schema",
+    "whois",
+    "yaml.load",
+    "yaml.unsafe_load"
+  ],
+  "targets": [
+    {
+      "path": "CLAUDE.md",
+      "profile": "general",
+      "title": "VibeShield rules for Claude Code"
+    },
+    {
+      "path": "AGENTS.md",
+      "profile": "general",
+      "title": "VibeShield rules for coding agents (OpenAI Codex, Augment Code and other tools that read AGENTS.md)"
+    },
+    {
+      "path": ".cursorrules",
+      "profile": "general",
+      "title": "VibeShield rules for Cursor"
+    },
+    {
+      "path": ".cursor/rules/vibeshield.mdc",
+      "profile": "general",
+      "title": "VibeShield rules",
+      "frontMatter": "description: VibeShield security rules for all code generation\nglobs:\n  - \"**/*.ts\"\n  - \"**/*.tsx\"\n  - \"**/*.js\"\n  - \"**/*.py\"\nalwaysApply: true"
+    },
+    {
+      "path": "typescript/.cursorrules",
+      "profile": "nextjs",
+      "title": "VibeShield rules for Cursor (Next.js projects)"
+    },
+    {
+      "path": ".github/copilot-instructions.md",
+      "profile": "general",
+      "title": "VibeShield instructions for GitHub Copilot"
+    },
+    {
+      "path": ".windsurfrules",
+      "profile": "general",
+      "title": "VibeShield rules for Windsurf"
+    },
+    {
+      "path": ".clinerules",
+      "profile": "general",
+      "title": "VibeShield rules for Cline"
+    },
+    {
+      "path": ".aider/rules/vibeshield.md",
+      "profile": "general",
+      "title": "VibeShield rules for Aider"
+    },
+    {
+      "path": ".trae/rules/vibeshield.md",
+      "profile": "general",
+      "title": "VibeShield rules for Trae"
+    },
+    {
+      "path": ".kiro/steering/vibeshield.md",
+      "profile": "general",
+      "title": "VibeShield steering for Kiro"
+    },
+    {
+      "path": ".amazonq/rules/vibeshield.md",
+      "profile": "general",
+      "title": "VibeShield rules for Amazon Q"
+    },
+    {
+      "path": "typescript/ai-instructions.md",
+      "profile": "reference",
+      "title": "VibeShield: instruction sheet for AI assistants (TypeScript and Python)"
+    }
+  ]
+}
