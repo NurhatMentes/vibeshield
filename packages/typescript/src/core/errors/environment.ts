@@ -9,7 +9,7 @@
  */
 
 /** Variables consulted, in order. */
-const ENVIRONMENT_VARIABLES: ReadonlyArray<string> = ['NODE_ENV', 'ENV', 'PYTHON_ENV', 'VIBESHIELD_ENV'];
+export const ENVIRONMENT_VARIABLES: ReadonlyArray<string> = ['NODE_ENV', 'ENV', 'PYTHON_ENV', 'VIBESHIELD_ENV'];
 
 /** Values (case-insensitive) that mark a non-production environment. */
 const NON_PRODUCTION_VALUES: ReadonlySet<string> = new Set(['development', 'dev', 'test', 'local']);

@@ -2,67 +2,72 @@
  * VibeShield JWT Security — Usage Example
  *
  * This file demonstrates how to integrate VibeShield's JWT secret
- * validator into your application's startup routine.
+ * validator into your application's startup routine. Every case states the
+ * verdict it expects; the script exits with an error if a verdict differs.
  *
  * Run with: npx tsx examples/jwt-usage.ts
  */
 
+import { randomBytes } from 'node:crypto';
 import { validateJwtSecret } from '../src/core/auth/jwt-validator.js';
-import { enforceJwtSecurity } from '../src/core/auth/jwt-security.js';
+import { enforceJwtSecurity, VibeShieldJwtSecurityError } from '../src/core/auth/jwt-security.js';
 
 console.log('=============================================================');
 console.log('🔐 VIBESHIELD JWT SECRET VALIDATION DEMO');
 console.log('=============================================================\n');
 
-// ── Example 1: Weak AI-generated secret ─────────────────────────────
-console.log('--- CASE 1: AI-Generated Weak Secret ---');
-const weak = validateJwtSecret('mysecret');
-console.log('Input:  "mysecret"');
-console.log('Valid:', weak.valid);
-console.log('Errors:', weak.errors);
-console.log('');
+const cases: Array<{ title: string; secret: string; expectValid: boolean }> = [
+  { title: 'AI-Generated Weak Secret', secret: 'mysecret', expectValid: false },
+  { title: 'Short Secret (HS256 needs 32 bytes)', secret: 'Ab3$zQ9!', expectValid: false },
+  { title: 'All-Digit Secret', secret: '98765432101234567890123456789012', expectValid: false },
+  { title: 'Repeating Pattern', secret: 'abcabcabcabcabcabcabcabcabcabcabcabc', expectValid: false },
+  { title: 'Long, But Built From Defaults', secret: 'super-secret-jwt-key-change-me-in-production', expectValid: false },
+  { title: 'Published Documentation Value (sha256 of "password")', secret: '5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8', expectValid: false },
+  { title: 'Structured, Not Random', secret: '00112233445566778899aabbccddeeff', expectValid: false },
+  { title: 'Keyboard Walk', secret: 'qwertyuiopasdfghjklzxcvbnm1234567890', expectValid: false },
+  { title: 'Strong Secret: openssl rand -base64 48 (PASS)', secret: randomBytes(48).toString('base64'), expectValid: true },
+  { title: 'Strong Secret: openssl rand -hex 32 (PASS)', secret: randomBytes(32).toString('hex'), expectValid: true },
+  { title: 'Random Secret Behind a Prefix (PASS)', secret: `sk_test_${randomBytes(24).toString('hex')}`, expectValid: true },
+];
 
-// ── Example 2: Too-short secret ─────────────────────────────────────
-console.log('--- CASE 2: Short Secret ---');
-const short = validateJwtSecret('Ab3$z');
-console.log('Input:  "Ab3$z" (5 chars)');
-console.log('Valid:', short.valid);
-console.log('Errors:', short.errors);
-console.log('');
+let mismatches = 0;
+cases.forEach(({ title, secret, expectValid }, index) => {
+  const result = validateJwtSecret(secret);
+  console.log(`--- CASE ${index + 1}: ${title} ---`);
+  // Örnek girdiler sahte veya tek kullanımlıktır; gerçek bir sırrı asla yazdırmayın.
+  console.log(`Input:  "${secret}"`);
+  console.log('Valid:', result.valid, `(expected: ${expectValid})`);
+  console.log('Estimated strength:', result.estimatedBits, 'bits');
+  console.log('Errors:', result.errors);
+  console.log('Warnings:', result.warnings);
+  console.log('');
+  if (result.valid !== expectValid) mismatches++;
+});
 
-// ── Example 3: All-digit secret ─────────────────────────────────────
-console.log('--- CASE 3: All-Digit Secret ---');
-const digits = validateJwtSecret('98765432101234');
-console.log('Input:  "98765432101234"');
-console.log('Valid:', digits.valid);
-console.log('Errors:', digits.errors);
-console.log('');
+// ── Enforcement ──────────────────────────────────────────────────────
+console.log(`--- CASE ${cases.length + 1}: Enforcement at Startup ---`);
+const configured = process.env.JWT_SECRET || 'changeme';
 
-// ── Example 4: Repeating pattern ────────────────────────────────────
-console.log('--- CASE 4: Repeating Pattern ---');
-const repeating = validateJwtSecret('abcabcabcabc');
-console.log('Input:  "abcabcabcabc"');
-console.log('Valid:', repeating.valid);
-console.log('Errors:', repeating.errors);
-console.log('');
+// Without throwing: inspect the result yourself.
+const soft = enforceJwtSecurity(configured, { throwOnInsecure: false });
+console.log('throwOnInsecure: false -> allowed:', soft.allowed, '| tracking ID:', soft.trackingId);
 
-// ── Example 5: Valid strong secret ──────────────────────────────────
-console.log('--- CASE 5: Strong Secret (PASS) ---');
-const strong = validateJwtSecret('aB3$xYz!qW8#mL2@pQ7&nK4*jR9^tF1%');
-console.log('Input:  "aB3$xYz!qW8#mL2@pQ7&nK4*jR9^tF1%"');
-console.log('Valid:', strong.valid);
-console.log('Errors:', strong.errors);
-console.log('Warnings:', strong.warnings);
-console.log('');
-
-// ── Example 6: Full middleware enforcement ──────────────────────────
-console.log('--- CASE 6: Middleware Enforcement ---');
-const result = enforceJwtSecurity(process.env.JWT_SECRET || 'changeme');
-console.log('Allowed:', result.allowed);
-console.log('Tracking ID:', result.trackingId);
+// The production default: an insecure secret throws, so the app cannot start with it.
+try {
+  enforceJwtSecurity(configured, { throwOnInsecure: true });
+  console.log('throwOnInsecure: true  -> secret accepted');
+} catch (error) {
+  if (!(error instanceof VibeShieldJwtSecurityError)) throw error;
+  console.log('throwOnInsecure: true  -> threw VibeShieldJwtSecurityError', `[${error.trackingId}]`);
+}
 console.log('');
 
 console.log('=============================================================');
 console.log('💡 TIP: Set a strong secret via env var:');
 console.log('   export JWT_SECRET=$(openssl rand -base64 48)');
 console.log('=============================================================');
+
+if (mismatches > 0) {
+  console.error(`${mismatches} case(s) did not produce the expected verdict`);
+  process.exit(1);
+}
