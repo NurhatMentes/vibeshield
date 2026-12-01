@@ -314,9 +314,9 @@ class TestSSRFProtector:
 
     def test_enforce_safe_url_success(self):
         # Should complete silently without raising exceptions
-        enforce_safe_url("http://example.com")
-        enforce_safe_url("https://github.com/vibe")
-        enforce_safe_url("http://localhost:3000", allow_hosts=["localhost"])
+        assert enforce_safe_url("http://example.com") is None
+        assert enforce_safe_url("https://github.com/vibe") is None
+        assert enforce_safe_url("http://localhost:3000", allow_hosts=["localhost"]) is None
 
     def test_enforce_safe_url_raises_custom_error(self, caplog):
         with caplog.at_level(logging.WARNING, logger="VibeShield"):

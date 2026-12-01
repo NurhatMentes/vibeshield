@@ -271,8 +271,8 @@ describe('Sanitizer Module', () => {
   describe('sanitizeUrl', () => {
     describe('shared vectors (test-vectors/sanitize-url.json)', () => {
       const { cases } = JSON.parse(readFileSync(new URL('../../../test-vectors/sanitize-url.json', import.meta.url), 'utf8'));
-      it.each(cases)('$input', (testCase: { input: string; options?: never; expected: string }) => {
-        expect(sanitizeUrl(testCase.input, testCase.options)).toBe(testCase.expected);
+      it.each(cases as Array<{ input: string; options?: Record<string, unknown>; expected: string }>)('$input', (testCase) => {
+        expect(sanitizeUrl(testCase.input, testCase.options as never)).toBe(testCase.expected);
       });
     });
 
