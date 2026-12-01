@@ -8,7 +8,7 @@ Thanks for helping. VibeShield is one library with two mirrored implementations,
 git clone https://github.com/NurhatMentes/vibeshield.git
 cd vibeshield
 
-# TypeScript (Node >= 20)
+# TypeScript (Node >= 22.12)
 cd packages/typescript
 npm ci
 
@@ -67,6 +67,6 @@ Remove build output (`dist/`, `__pycache__`, `*.egg-info`) from the working tree
 - Branch from `main` (`feat/...`, `fix/...`, `docs/...`, `claude/...`), commit with conventional messages
   (`feat(ts): ...`, `fix(python): ...`, `refactor: ...`, `docs: ...`, `build: ...`, `test: ...`), and keep commits small and logical.
 - Open a pull request against `main` using the template (Summary, Changes, Verification, Breaking changes).
-- CI (`.github/workflows/ci.yml`) runs typecheck, architecture lint, build, tests and the examples for Node 20/22 and
+- CI (`.github/workflows/ci.yml`) runs typecheck, architecture lint, build, tests and the examples for Node 22/24 and
   Python 3.10-3.13, ruff, a coverage run and a package-contents check (no publishing); it must be green before merge.
 - Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).

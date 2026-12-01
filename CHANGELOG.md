@@ -249,6 +249,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (breaking)
 
+#### Runtime support
+
+- TypeScript: Node.js 22.12 or newer is required (`engines` was `>=20`). Node 20 reached end of life in April 2026, and the test toolchain no longer runs on it. CI tests Node 22 and 24.
+
 #### Validation, wrapper and middlewares
 
 - Unknown-field message is `Unknown field is not allowed` (it used to contain the key); at most 100 errors are reported.

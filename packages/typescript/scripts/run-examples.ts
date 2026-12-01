@@ -9,9 +9,10 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { packageBin } from './package-bin.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const viteNode = join(root, 'node_modules/vite-node/vite-node.mjs');
+const viteNode = packageBin('vite-node');
 const files = [
   ...readdirSync(join(root, 'examples')).filter((name) => name.endsWith('.ts')).sort().map((name) => `examples/${name}`),
   'scripts/showcase.ts',

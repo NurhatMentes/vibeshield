@@ -120,7 +120,7 @@ await vibeFetch('https://api.example.com/v1/chat', init, {
 > **Pre-release.** `0.1.0` has not been released: there is no release tag and nothing is published to npm or PyPI yet.
 > Until it is, install from a clone of this repository. Once published, the package names will be `vibeshield-core` on both registries.
 
-### TypeScript / Next.js (Node.js 20 or newer)
+### TypeScript / Next.js (Node.js 22.12 or newer)
 
 ```bash
 git clone https://github.com/NurhatMentes/vibeshield.git
@@ -1244,7 +1244,7 @@ Other responses: `400` when a JSON/form body cannot be parsed, and in Express wh
 1. **SSRF check, on by default.** The URL goes through the DNS-aware check described under *SSRF URL Validator*. `ssrf: { ... }` takes the same options; `ssrf: false` (Python `"ssrf": False`) turns the check off explicitly.
 2. **Manual redirects.** The runtime never follows a redirect on its own. Each `Location` is validated with the same check and at most 5 hops are followed. `301`/`302` turn a `POST` into `GET`, `303` turns everything except `GET`/`HEAD` into `GET`. A `Location` with spaces or non-ASCII characters is followed percent-encoded; one with control characters or a backslash is rejected.
 3. **Headers on a cross-origin redirect.** When a redirect leaves the origin, only `accept`, `accept-language`, `accept-encoding` and `user-agent` are sent on, plus `content-type` when the body is sent again. Everything else is dropped: `Authorization`, `Cookie`, and API-key headers under any name (`X-Api-Key`, `x-goog-api-key`, `api-key`, …). List headers that must cross origins in `forwardHeadersOnRedirect` / `forward_headers_on_redirect`.
-4. **Timeout.** 30 seconds by default. `timeoutMs` in TypeScript covers the DNS check, redirects, waiting for the budget and budget accounting until the final response headers; reading the returned body is bounded by your own `signal`, which keeps working after `vibeFetch` returns (Node 20.3 or later; on 20.0–20.2 abort the body through the `Response` itself). `timeout` (seconds) in Python covers the whole call including the body: every socket operation gets the time that is left and the connection is closed at the deadline.
+4. **Timeout.** 30 seconds by default. `timeoutMs` in TypeScript covers the DNS check, redirects, waiting for the budget and budget accounting until the final response headers; reading the returned body is bounded by your own `signal`, which keeps working after `vibeFetch` returns. `timeout` (seconds) in Python covers the whole call including the body: every socket operation gets the time that is left and the connection is closed at the deadline.
 5. **Response size.** TypeScript returns a `Response`; the body is a stream that you read (or cap) yourself. Python reads the body into memory and refuses one larger than `max_response_bytes` (default 50 MiB) with `VibeShieldFetchError` (`code == "response_too_large"`).
 6. **Budget**, when `budget.enabled` is `true`.
 

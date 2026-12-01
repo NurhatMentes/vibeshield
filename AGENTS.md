@@ -42,7 +42,7 @@ make coverage   # both suites with coverage (do not put percentages in documenta
 Or per package:
 
 ```bash
-# TypeScript (Node >= 20)
+# TypeScript (Node >= 22.12)
 cd packages/typescript
 npm ci
 npm run typecheck     # src, plus tests/examples/scripts via tsconfig.check.json
