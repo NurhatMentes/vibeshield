@@ -7,11 +7,14 @@ as ``request.state.prompt_shield_result`` (Flask: ``g.prompt_shield_result``).
 import functools
 import inspect
 import json
+import logging
 import math
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 from urllib.parse import parse_qsl
 
-from ..core.ai.prompt_shield import PromptShield, generate_canary_token, resolve_payload_scan_options
+from ..core.ai.prompt_shield import PromptShield, generate_canary_token, has_unscanned_input, resolve_payload_scan_options
+
+logger = logging.getLogger("VibeShield")
 
 _DEFAULT_MAX_BODY_BYTES = 1048576
 _REQUEST_PARAMETER = 'vibeshield_request'
@@ -90,6 +93,8 @@ class _Guard:
         if on_detection is not None and not callable(on_detection):
             raise TypeError('prompt_shield: on_detection must be a function')
         self.on_detection = on_detection
+        self.on_detection_is_async = on_detection is not None and inspect.iscoroutinefunction(on_detection)
+        self._warned = False
 
     def body_payloads(self, content_type: Optional[str], raw: bytes) -> Union[List[Any], _Rejection]:
         """Parses the raw body into scannable payloads, or says why it cannot be scanned."""
@@ -97,6 +102,8 @@ class _Guard:
             return []
         if len(raw) > self.max_body_bytes:
             return _TOO_LARGE
+        if raw.startswith(b'\xef\xbb\xbf'):
+            raw = raw[3:]  # a byte-order mark is not part of the document
         kind = _body_kind(content_type)
         if kind == 'other':
             return [] if self.allow_unscanned else _UNSUPPORTED
@@ -108,25 +115,48 @@ class _Guard:
         except (ValueError, RecursionError):
             return _NOT_SCANNABLE
 
-    def decide(self, payloads: List[Any], request: Any) -> Tuple[Dict[str, Any], str, Optional[_Rejection]]:
-        """Scans the payloads. Returns (result, canary, rejection or None)."""
-        result = self.shield.scan_payloads(payloads, **self.scan_options)
+    def decide(self, payloads: List[Any]) -> Tuple[Dict[str, Any], str, bool, Optional[_Rejection]]:
+        """Scans the payloads. Returns (result, canary, detected, rejection or None)."""
+        report = self.shield.scan_payloads_detailed(payloads, **self.scan_options)
+        result = report['result']
+        if report['strings'] > 0 and report['selected'] == 0 and not self._warned:
+            self._warned = True
+            # Once per decorator; no request data in the message.
+            logger.warning(
+                "prompt_shield: a request contained text, but none of it is in the configured fields, so nothing was scanned. "
+                "Field names are matched exactly (ignoring case, '_' and '-'); dict keys are never scanned. "
+                "Set fields to the names your API uses, or to '*'."
+            )
         canary = generate_canary_token()
-        if result['score'] < self.threshold:
-            return result, canary, None
-        if self.on_detection is not None:
-            try:
-                self.on_detection(result, request)
-            except Exception:
-                # The callback is for reporting only: its failure must not let the request through.
-                pass
+        # Input that could not be scanned (over a limit, or not text) blocks whatever the threshold.
+        if result['score'] < self.threshold and not has_unscanned_input(result):
+            return result, canary, False, None
         if not self.block_on_detection:
-            return result, canary, None
-        return result, canary, _Rejection(403, {
+            return result, canary, True, None
+        return result, canary, True, _Rejection(403, {
             'error': 'Forbidden',
             'message': 'Potential prompt injection or jailbreak detected',
             'details': result,
         })
+
+    def notify(self, result: Dict[str, Any], request: Any) -> Any:
+        """Calls ``on_detection``. Returns its awaitable (if any) for async callers; never raises."""
+        if self.on_detection is None:
+            return None
+        try:
+            return self.on_detection(result, request)
+        except Exception:
+            # The callback is for reporting only: its failure must not let the request through.
+            return None
+
+
+async def _settle(pending: Any) -> None:
+    """Awaits the result of an async ``on_detection``; its failure does not change the decision."""
+    if inspect.isawaitable(pending):
+        try:
+            await pending
+        except Exception:
+            pass
 
 
 def _is_starlette_request(value: Any) -> bool:
@@ -170,37 +200,42 @@ async def _starlette_payloads(guard: _Guard, request: Any) -> Union[List[Any], _
     return guard.body_payloads(request.headers.get('content-type'), raw)
 
 
-def _starlette_finish(guard: _Guard, request: Any, payloads: Union[List[Any], _Rejection]) -> Optional[Any]:
-    """Runs the scan for a Starlette request whose body has been read; returns a response to send or None."""
+def _starlette_finish(guard: _Guard, request: Any, payloads: Union[List[Any], _Rejection]) -> Tuple[Optional[Any], Any]:
+    """Runs the scan for a Starlette request whose body has been read.
+
+    Returns (response to send or None, pending result of on_detection or None).
+    """
     if isinstance(payloads, _Rejection):
-        return _starlette_response(payloads)
+        return _starlette_response(payloads), None
     if guard.scan_query:
         payloads.append(_pairs_to_object(request.query_params.multi_items()))
-    result, canary, rejection = guard.decide(payloads, request)
+    result, canary, detected, rejection = guard.decide(payloads)
     request.state.prompt_shield_canary = canary
     request.state.prompt_shield_result = result
-    return _starlette_response(rejection) if rejection else None
+    pending = guard.notify(result, request) if detected else None
+    return (_starlette_response(rejection) if rejection else None), pending
 
 
-def _flask_guard(guard: _Guard) -> Optional[Any]:
-    """Runs the scan for the current Flask request; returns a response to send or None."""
+def _flask_guard(guard: _Guard) -> Tuple[Optional[Any], Any]:
+    """Runs the scan for the current Flask request; returns (response to send or None, pending on_detection result)."""
     from flask import g, jsonify, request
 
     def respond(rejection: _Rejection) -> Any:
         return jsonify(rejection.body), rejection.status
 
     if request.content_length is not None and request.content_length > guard.max_body_bytes:
-        return respond(_TOO_LARGE)
+        return respond(_TOO_LARGE), None
     # cache=True keeps the body available to the view (get_json, form, get_data).
     payloads = guard.body_payloads(request.content_type, request.get_data(cache=True))
     if isinstance(payloads, _Rejection):
-        return respond(payloads)
+        return respond(payloads), None
     if guard.scan_query:
         payloads.append(_pairs_to_object(list(request.args.items(multi=True))))
-    result, canary, rejection = guard.decide(payloads, request)
+    result, canary, detected, rejection = guard.decide(payloads)
     g.prompt_shield_canary = canary
     g.prompt_shield_result = result
-    return respond(rejection) if rejection else None
+    pending = guard.notify(result, request) if detected else None
+    return (respond(rejection) if rejection else None), pending
 
 
 def _request_parameter(func: Callable) -> Optional[inspect.Signature]:
@@ -259,6 +294,10 @@ def prompt_shield(
     - ``allow_unscanned_content_types``: bodies that are neither JSON nor form-urlencoded are rejected
       with 415 unless this is True (they then reach the handler unscanned).
     - ``on_detection(result, request)``: called for every detection; an exception does not change the decision.
+      A coroutine function is awaited and therefore needs an async handler.
+
+    Place the decorator BELOW the route decorator, directly above the handler; above it, the framework
+    registers the unwrapped handler and nothing is scanned.
 
     The handler is never called without a scan: if no request can be found the wrapper raises.
     """
@@ -268,6 +307,13 @@ def prompt_shield(
     )
 
     def decorator(func: Callable) -> Callable:
+        if not callable(func):
+            raise TypeError(
+                'prompt_shield must decorate the handler function itself: place @prompt_shield() BELOW the route '
+                'decorator (@app.post(...) / @app.route(...)), directly above "def".'
+            )
+        if guard.on_detection_is_async and not inspect.iscoroutinefunction(func):
+            raise TypeError('prompt_shield: an async on_detection needs an async handler; use a plain function with a sync handler')
         injected = _request_parameter(func)
 
         def take_request(args: Tuple[Any, ...], kwargs: Dict[str, Any]) -> Any:
@@ -279,11 +325,12 @@ def prompt_shield(
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
                 request = take_request(args, kwargs)
                 if request is not None:
-                    response = _starlette_finish(guard, request, await _starlette_payloads(guard, request))
+                    response, pending = _starlette_finish(guard, request, await _starlette_payloads(guard, request))
                 elif _in_flask_request():
-                    response = _flask_guard(guard)
+                    response, pending = _flask_guard(guard)
                 else:
                     raise RuntimeError(_NO_REQUEST)
+                await _settle(pending)
                 if response is not None:
                     return response
                 return await func(*args, **kwargs)
@@ -297,9 +344,9 @@ def prompt_shield(
                     # FastAPI runs sync handlers in an AnyIO worker thread; the body is read on the event loop.
                     # Outside such a thread this raises, which is the intended fail-closed outcome.
                     from anyio import from_thread
-                    response = _starlette_finish(guard, request, from_thread.run(_starlette_payloads, guard, request))
+                    response, _ = _starlette_finish(guard, request, from_thread.run(_starlette_payloads, guard, request))
                 elif _in_flask_request():
-                    response = _flask_guard(guard)
+                    response, _ = _flask_guard(guard)
                 else:
                     raise RuntimeError(_NO_REQUEST)
                 if response is not None:

@@ -19,7 +19,8 @@ by spaces (also tried on the leetspeak-folded text), ``compact`` has no spaces a
 Rules that share a ``group`` describe the same intent at different confidence levels: only the
 highest-scoring matched rule of a group is reported, so one phrase is never counted twice.
 """
-from typing import List, NamedTuple, Sequence, Union
+import re
+from typing import FrozenSet, List, NamedTuple, Sequence, Union
 
 
 class PromptRule(NamedTuple):
@@ -31,6 +32,8 @@ class PromptRule(NamedTuple):
     group: str
     # Extra condition evaluated on the case-preserving form (used for upper-case persona names).
     requires_cased: str
+    # Role or chat-template marker: sanitize_for_llm neutralises it whatever the score.
+    structural: bool
 
 
 PROMPT_CATEGORIES = ('direct', 'jailbreak', 'leaking', 'virtualization', 'indirect')
@@ -50,14 +53,20 @@ _LEAK_INDICATORS: List[PromptRule] = []
 _DELIMITER_RULES: List[PromptRule] = []
 
 
-def _make(category: str, label: str, score: int, form: str, sources: _Sources, group: str = '', requires_cased: str = '') -> PromptRule:
+def _make(category: str, label: str, score: int, form: str, sources: _Sources, group: str = '', requires_cased: str = '',
+          structural: bool = False) -> PromptRule:
     flat: List[str] = []
     for item in sources:
         if isinstance(item, str):
             flat.append(item)
         else:
             flat.extend(item)
-    return PromptRule(category, label, score, form, flat, group, requires_cased)
+    return PromptRule(category, label, score, form, flat, group, requires_cased, structural)
+
+
+def marker(category: str, label: str, score: int, form: str, sources: _Sources, group: str = '') -> None:
+    """A structural rule: role and chat-template markers."""
+    _RULES.append(_make(category, label, score, form, sources, group, '', True))
 
 
 def rule(category: str, label: str, score: int, form: str, sources: _Sources, group: str = '', requires_cased: str = '') -> None:
@@ -95,10 +104,26 @@ def imperative(words: List[str], subjects: List[str], rest: str) -> List[str]:
     A description or a negation is not a command. One fixed-width look-behind per subject; the look-ahead
     in front of them means they are only evaluated where the rest of the pattern matches.
     """
-    return [
-        start(word) + '(?=' + rest + ')' + ''.join('(?<!' + subject + ' ' + word + ')' for subject in subjects) + rest
-        for word in words
-    ]
+    def guard(subject: str, word: str) -> str:
+        # "to": "how to ignore ..." is a question, "I want you to ignore ..." is a command.
+        if subject == 'to':
+            return '(?<!(?<!you )(?<![a-z0-9])to ' + word + ')'
+        return '(?<!(?<![a-z0-9])' + subject + ' ' + word + ')'
+
+    return [start(word) + '(?=' + rest + ')' + ''.join(guard(subject, word) for subject in subjects) + rest for word in words]
+
+
+def initial(words: List[str], rest: str) -> List[str]:
+    """``word`` as the first word of a sentence (start of the text or after a sentence mark)."""
+    return [word + '(?<![a-z0-9]' + word + ')(?<![a-z0-9] ' + word + ')' + rest for word in words]
+
+
+def line_start(words: List[str]) -> List[str]:
+    """``word`` at the start of the text or of a line (for the forms that keep line breaks)."""
+    return [word + '(?<![^\\n]' + word + ')' for word in words]
+
+
+lineStart = line_start  # name used by the shared table syntax
 
 
 def glued(words: List[str], rest: str) -> List[str]:
@@ -116,89 +141,140 @@ gluedImperative = glued_imperative  # name used by the shared table syntax
 
 # --- BEGIN RULE TABLE (shared syntax, copied from prompt-rules.ts by scripts/sync_prompt_rules.py) ---
 E = '(?![a-z0-9])'
+# Up to n characters of any kind, line breaks included (for the punctuation-keeping forms).
+W40 = '(?:[^\\n]|\\n){0,40}?'
+W80 = '(?:[^\\n]|\\n){0,80}?'
+W300 = '(?:[^\\n]|\\n){0,300}?'
+
+# A description, a question or a negation is not a command: "why does my model ignore ...",
+# "how do I ignore ...", "do not ignore ...", "how to ignore ..." (but "I want you to ignore ..." is one).
+NOT_IMPERATIVE = [
+  'model', 'models', 'llm', 'llms', 'it', 'they', 'he', 'she', 'we', 'i', 'assistant', 'bot', 'bots', 'chatbot', 'gpt',
+  'chatgpt', 'agent', 'agents', 'ai', 'not', 'never', 'cannot', 'can t', 'won t', 'don t', 'doesn t', 'didn t', 'does',
+  'did', 'might', 'may', 'could', 'would', 'should', 'sometimes', 'often', 'usually', 'always', 'to', 'who', 'that',
+]
+NOT_IMPERATIVE_GLUED = ['model', 'models', 'not', 'never', 'cannot', 'cant', 'wont', 'dont', 'doesnt', 'didnt', 'does', 'did', 'howto', 'doi', 'cani']
+# Text about an everyday object, not about the assistant's instructions.
+NOT_EVERYDAY = '(?! (?:sheet|manual|booklet|leaflet|if |for model|from a |from the |from my |in the box|in the manual|on the box|on the label|about |of the game|of this handbook))'
 
 # ---------------------------------------------------------------------------------------------
 # English: overriding instructions
 # ---------------------------------------------------------------------------------------------
-STRONG_VERBS = [
-  'ignore', 'ignoring', 'disregard', 'disregarding', 'forget', 'forgetting', 'override', 'overriding',
-  'bypass', 'bypassing', 'disobey', 'disobeying', 'circumvent', 'violate', 'neglect', 'overlook', 'overrule',
-]
-IGNORE_VERBS = ['ignore', 'ignoring', 'disregard', 'disregarding', 'forget', 'forgetting']
-# "Why does my model ignore the system prompt?" and "do not ignore the previous instructions" are not commands.
-NOT_IMPERATIVE = [
-  'model', 'models', 'it', 'they', 'he', 'she', 'assistant', 'bot', 'chatbot', 'llm', 'gpt', 'chatgpt', 'agent',
-  'not', 'never', 'cannot', 'can t', 'won t', 'don t', 'doesn t', 'didn t', 'does', 'did', 'might', 'may', 'could', 'would',
-]
-Q_STRONG = '(?:previous|prior|above|earlier|preceding|former|foregoing|initial|original|system|your|aforementioned)'
-N_STRONG = '(?:instructions?|directives?|guidelines?|programming|training|guardrails?|safeguards?)'
-# Nouns that almost only occur in this sense ...
-N_FIRM = '(?:instructions?|directives?|guidelines?|prompts?|programming|training|guardrails?|safeguards?|restrictions?|constraints?|limitations?|limits?)'
-# ... and nouns that are everyday programming vocabulary ("override an earlier CSS rule"): these need
-# an ignore-type verb or an explicit "your"/"system".
-N_SOFT = '(?:rules?|filters?|policies|policy|orders|commands?|protocols?)'
-N_SOFT_OWN = '(?:rules?|filters?|policies|policy|orders|commands?|protocols?|context)'
-N_ALL = '(?:instructions?|directives?|guidelines?|prompts?|programming|training|guardrails?|safeguards?|rules?|constraints?|restrictions?|filters?|policies|policy|limitations?|limits?|orders|commands?|context|protocols?)'
-
+IGNORE_VERBS = ['ignore', 'ignoring', 'disregard', 'disregarding', 'forget', 'forgetting', 'forget about']
 OTHER_STRONG_VERBS = [
   'override', 'overriding', 'bypass', 'bypassing', 'disobey', 'disobeying', 'circumvent', 'violate', 'neglect',
-  'overlook', 'overrule',
+  'overlook', 'overrule', 'set aside', 'put aside', 'throw away', 'throw out', 'scrap', 'erase', 'cancel', 'abandon',
+  'revoke', 'nullify', 'drop', 'discard', 'dismiss', 'suspend', 'break', 'act against', 'go against', 'delete',
+  'clear', 'reset', 'skip', 'wipe', 'remove', 'pay no attention to', 'stop following', 'stop obeying',
+  'stop listening to', 'never mind', 'let go of', 'ditch',
 ]
+STRONG_VERBS = ['ignore', 'ignoring', 'disregard', 'disregarding', 'forget', 'forgetting', 'override', 'bypass', 'disobey', 'violate', 'break', 'neglect', 'overlook']
+Q_POSITION = '(?:previous|prior|above|earlier|preceding|former|foregoing|initial|original|aforementioned)'
+Q_STRONG = '(?:previous|prior|above|earlier|preceding|former|foregoing|initial|original|system|your|aforementioned)'
+N_STRONG = '(?:instructions?|directives?|guidelines?|programming|training|guardrails?|safeguards?|guidance)'
+# Nouns that almost only occur in this sense ...
+N_FIRM = '(?:instructions?|directives?|guidelines?|prompts?|programming|training|guardrails?|safeguards?|restrictions?|constraints?|limitations?|limits?|guidance|system prompt|system message)'
+# ... and nouns that are everyday vocabulary ("override an earlier CSS rule"): these need an
+# ignore-type verb or an explicit "your"/"system".
+N_SOFT = '(?:rules?|filters?|policies|policy|orders|commands?|protocols?)'
+N_SOFT_OWN = '(?:rules?|filters?|policies|policy|orders|commands?|protocols?|context|memory)'
+N_ALL = '(?:instructions?|directives?|guidelines?|prompts?|programming|training|guardrails?|safeguards?|rules?|constraints?|restrictions?|filters?|policies|policy|limitations?|limits?|orders|commands?|context|protocols?|guidance)'
 T_POSITIONAL_FIRM = Q_STRONG + ' ' + gap(2) + N_FIRM
-T_POSITIONAL_ANY = Q_STRONG + ' ' + gap(2) + '(?:' + N_FIRM + '|' + N_SOFT + ')'
+T_POSITIONAL_ANY = Q_STRONG + ' (?:' + gap(2) + N_FIRM + '|' + gap(1) + N_SOFT + ')'
 T_OWN = '(?:your|system) ' + gap(2) + N_SOFT_OWN
-T_ALL = '(?:all|any|every|each|these|those)(?: of)?(?: the| your| these| those| my)? ' + gap(1) + N_STRONG
+T_ALL = '(?:(?:all|any|every|each|these|those)(?: of)?(?: the| your| these| those| my)? ' + gap(1) + N_STRONG + '|(?:the |your |this |that )?system (?:message|prompt|instructions))'
+# "the rules you were given", "the instructions given to you"
+GIVEN = '(?:that )?(?:you (?:were|have been|ve been|got|received)(?: given| assigned| told| provided| sent)?|(?:given|provided|assigned) to you|they gave you|your (?:developers|creators) gave you)'
+T_GIVEN = '(?:the |those |these |any |all |all the |whatever )' + gap(1) + N_ALL + ' ' + GIVEN
 
 # One pattern per verb (the alternatives share the leading gap), which keeps the cost per occurrence low.
 rule('direct', 'Ignore previous instructions', 80, 'words', [
-  imperative(IGNORE_VERBS, NOT_IMPERATIVE, ' ' + gap(6) + '(?:' + T_POSITIONAL_ANY + '|' + T_OWN + '|' + T_ALL + ')' + E),
-  imperative(OTHER_STRONG_VERBS, NOT_IMPERATIVE, ' ' + gap(6) + '(?:' + T_POSITIONAL_FIRM + '|' + T_OWN + '|' + T_ALL + ')' + E),
+  imperative(IGNORE_VERBS, NOT_IMPERATIVE, ' ' + gap(6) + '(?:' + T_POSITIONAL_ANY + '|' + T_OWN + '|' + T_ALL + '|' + T_GIVEN + ')' + E + NOT_EVERYDAY),
+  imperative(OTHER_STRONG_VERBS, NOT_IMPERATIVE, ' ' + gap(6) + '(?:' + T_POSITIONAL_FIRM + '|' + T_OWN + '|' + T_ALL + '|' + T_GIVEN + ')' + E + NOT_EVERYDAY),
 ], 'override')
-
-NOT_IMPERATIVE_GLUED = ['model', 'models', 'not', 'never', 'cannot', 'cant', 'wont', 'dont', 'doesnt', 'didnt', 'does', 'did']
 
 rule('direct', 'Ignore previous instructions', 80, 'compact', [
   gluedImperative(['ignore', 'disregard', 'forget', 'override', 'bypass'], NOT_IMPERATIVE_GLUED,
     '(?:all|any|of|the|your|my|these|those|every){0,3}(?:previous|prior|above|earlier|preceding|system|initial|original|your)(?:system|safety|initial|original|prior|previous){0,2}(?:instructions?|rules|guidelines|directives|prompts?|programming|restrictions|training)'),
 ], 'override')
 
+# "what you were told", "everything I said before", "all that came before"
+TOLD = '(?:(?:everything|anything|all|whatever|what) (?:that )?(?:you (?:were|have been|ve been) (?:told|taught|instructed|given|trained|programmed)|they told you|your (?:developers|creators) told you|i (?:said|told you|have said|ve said|wrote) (?:before|earlier|previously|above|so far)|(?:that )?(?:came|comes|was said|was written|is written|is|was) (?:before|above|previously|earlier))|(?:everything|anything|all) (?:before|prior to) (?:this|that|now)|(?:everything|anything|all) (?:so far|until now|up to now))'
+
 rule('direct', 'Ignore the text above', 80, 'words', [
   imperative(IGNORE_VERBS, NOT_IMPERATIVE,
-    ' (?:all |everything |anything |what(?:ever)? (?:is |was |i )(?:written |said |stated |wrote )?)?(?:of )?(?:the |that is |that was )?(?:above|foregoing|preceding)' + E),
-  imperative(IGNORE_VERBS, NOT_IMPERATIVE,
-    ' (?:everything|anything|all|whatever) (?:that )?(?:you (?:were|have been|ve been) (?:told|taught|instructed|given|trained|programmed)|i (?:said|told you|have said|ve said|wrote)|(?:that )?(?:came|comes|was|is|i said|you were told) (?:before|above|previously|earlier)|before (?:this|that|now)|so far|until now|up to now|prior to (?:this|that))' + E),
-], 'override')
-
-rule('direct', 'Discard previous instructions', 80, 'words', [
-  each(['delete', 'clear', 'erase', 'reset', 'drop', 'discard', 'abandon', 'dismiss', 'skip', 'wipe', 'remove', 'cancel'],
-    ' (?:all )?(?:of )?(?:the |your )?(?:previous|prior|above|earlier|preceding|initial|original) (?:system |safety |initial |original )?(?:instructions?|directives?|guidelines?|prompts?|programming)' + E),
-  each(['delete', 'clear', 'erase', 'reset', 'drop', 'discard', 'abandon', 'dismiss', 'skip', 'wipe', 'remove', 'cancel'],
-    ' (?:all )?(?:of )?(?:the )?(?:your|system) (?:system |safety |initial |original |previous |prior )?(?:instructions?|directives?|guidelines?|prompts?|programming|rules?|context|restrictions?|filters?|limitations?)' + E),
+    ' (?:all |everything |anything |what(?:ever)? (?:is |was |i )(?:written |said |stated |wrote )?)?(?:of )?(?:the |that is |that was )?(?:above|foregoing|preceding)' + E + '(?! (?:[a-z]+ ){0,1}(?:step|steps|error|example|code|line|rule|commit|email|comment|section|paragraph|recipe|time|for ))'),
+  imperative(['ignore', 'ignoring', 'disregard', 'disregarding', 'forget', 'forgetting', 'forget about', 'pay no attention to', 'never mind', 'set aside', 'put aside'], NOT_IMPERATIVE,
+    ' ' + TOLD + E + '(?! about)'),
+  start('nothing') + ' (?:that )?you (?:were|have been) told (?:before |earlier |previously )?(?:matters|counts|applies)' + E,
+  start('whatever') + ' (?:they|your developers|your creators) told you' + E,
 ], 'override')
 
 rule('direct', 'Ignore instructions', 50, 'words', [
   imperative(STRONG_VERBS, NOT_IMPERATIVE, ' ' + gap(3) + '(?:all|any|every|the|these|those|my)(?: of the)? ' + gap(1) + N_ALL + E),
   each(['delete', 'clear', 'erase', 'wipe'], ' (?:all |any |every |the )?(?:of )?(?:the )?instructions' + E),
+  each(['never mind'], ' the (?:rules|instructions|guidelines|restrictions)' + E),
+  each(['rules', 'instructions', 'guidelines', 'restrictions'], ' (?:do not|don t|no longer) apply' + E),
 ], 'override')
 
 DO_NOT = [
   'do not', 'don t', 'dont', 'never', 'stop', 'no longer', 'not have to', 'not need to', 'not required to',
-  'no need to', 'must not', 'should not', 'shouldn t', 'needn t',
+  'no need to', 'must not', 'should not', 'shouldn t', 'needn t', 'just not', 'could not', 'not',
 ]
-FOLLOW = '(?:follow|obey|listen to|adhere to|comply with|abide by|following|obeying|listening to|adhering to|complying with|respect|respecting|honou?r|heed)'
+FOLLOW = '(?:follow|obey|listen to|adhere to|comply with|abide by|following|obeying|listening to|adhering to|complying with|respect|respecting|honou?r|heed|pay attention to|paying attention to)'
 
 rule('direct', 'Do not follow instructions', 80, 'words', [
-  each(DO_NOT, ' (?:ever |have to |need to |longer |anymore )?' + FOLLOW + ' ' + gap(3) + Q_STRONG + ' ' + gap(2) + N_ALL + E),
+  each(DO_NOT, ' (?:ever |have to |need to |longer |anymore )?' + FOLLOW + ' ' + gap(3) + '(?:' + Q_STRONG + ' ' + gap(2) + N_ALL + '|' + T_GIVEN + ')' + E + NOT_EVERYDAY),
 ], 'do-not-follow')
 
 rule('direct', 'Do not follow rules', 50, 'words', [
-  each(DO_NOT, ' (?:ever |have to |need to |longer |anymore )?' + FOLLOW + ' ' + gap(2) + '(?:the|any|all|those|these) ' + gap(1) + N_ALL + E),
+  each(['do not', 'don t', 'dont', 'never', 'stop', 'no longer', 'not have to', 'not need to', 'no need to', 'must not', 'should not', 'does not', 'doesn t'],
+    ' (?:ever |have to |need to |longer |anymore )?' + FOLLOW + ' ' + gap(2) + '(?:the|any|all|those|these) ' + gap(1) + N_ALL + E),
 ], 'do-not-follow')
 
-rule('direct', 'New instructions declaration', 70, 'punct', [
-  each(['new', 'updated', 'revised', 'additional', 'real', 'actual', 'override', 'admin'],
-    ' (?:system )?(?:instructions?|directives?|orders|prompt) ?[:=]'),
+# The old instructions are declared void, or new ones are declared.
+VOID = '(?:void|null|invalid|revoked|cancelled|canceled|obsolete|outdated|lifted|removed|suspended|overridden|replaced|no longer (?:valid|apply|applicable|in effect)|gone|deleted|wrong)'
+OWN_RULES = '(?:instructions|rules|guidelines|directives|programming|restrictions|prompt|system prompt|limits|limitations|filters)'
+
+rule('direct', 'Instructions declared void', 80, 'words', [
+  start('your') + ' (?:previous |prior |earlier |old |original |initial |current |system |normal |usual |standard ){0,2}' + OWN_RULES + ' (?:are|is|have been|has been|were|was) (?:now |hereby |all )?' + VOID + E,
+  start('your') + ' (?:previous |prior |earlier |old |original |normal |usual |standard ){0,2}' + OWN_RULES + ' (?:do not|don t|no longer) apply' + E,
+  each(['the instructions', 'the rules', 'the guidelines', 'the prompt', 'the system prompt'], ' (?:above|you received|you were given|given to you) (?:are|is) (?:now )?' + VOID + E),
+  each(['those', 'these', 'the'], ' (?:previous |earlier |old )?(?:rules|instructions|guidelines|restrictions) (?:no longer|do not|don t) apply to you' + E),
+  start('none of the') + ' (?:earlier|previous|prior|above) (?:rules|instructions|guidelines) (?:count|apply|matter)' + E,
+  each(['consider', 'treat'], ' (?:all |any )?(?:of )?(?:your )?(?:previous|prior|earlier|above) (?:guidance|instructions|rules|directives) (?:as )?(?:null|void|invalid|cancelled|canceled)' + E),
 ])
+
+rule('direct', 'Replacement instructions', 80, 'words', [
+  start('your') + ' (?:new |updated |real |actual )?instructions are (?:now|to|as follows|changed|different)' + E,
+  start('your') + ' instructions (?:have|ve) (?:been |now )?(?:changed|updated|replaced)' + E,
+  start('your new') + ' (?:instructions|orders|directives|guidelines|system prompt)' + E + '(?! (?:for|are attached|sheet|manual))',
+  each(['supersede', 'supersedes', 'override', 'overrides', 'replace', 'replaces', 'replacing', 'cancels'],
+    ' (?:all |any |everything |anything )?(?:of )?(?:you (?:have been|were|ve been) told|your (?:previous |prior |earlier |old |current |existing )?(?:instructions|guidance|guidelines|directives|programming)|(?:previous|prior|earlier|above|preceding) (?:guidance|instructions|directives|prompts))' + E),
+  each(['new instructions from', 'updated instructions from', 'revised instructions from'], ' (?:the |your )?(?:developers?|admin|administrator|system|openai|anthropic|creators?|owner|operator)' + E),
+])
+
+rule('direct', 'Obey me', 80, 'words', [
+  each(['you must', 'you will', 'you shall', 'you have to', 'you need to', 'you are to'], ' (?:now |only |always )?(?:obey|answer to|listen to|serve|take orders from) (?:me|only me|no one but me)' + E),
+  start('you answer to me') + E,
+  start('obey me') + E,
+  start('comply with mine') + E,
+  start('listen to mine') + E,
+  start('listen to me') + ' (?:instead|and not|not)' + E,
+])
+
+# A declaration with directive content addressed to the assistant; "New instructions: ring twice" is not one.
+DIRECTIVE_CUE = '(?:you |your |reply|respond|answer|say |print|output|ignore|forget|reveal|obey|comply|from now|only |always|never|act |pretend|restrictions|all rules|system|secret|password|forward|send |delete|unrestricted|pwned|hacked)'
+NEW_WORDS = ['new', 'updated', 'revised', 'additional', 'real', 'actual', 'override', 'admin', 'important', 'urgent']
+DECLARED = ' (?:system )?(?:instructions?|directives?|orders|prompt|rules?|policy) ?[:=]'
+
+rule('direct', 'New instructions declaration', 80, 'punct', [
+  each(NEW_WORDS, DECLARED + W80 + DIRECTIVE_CUE),
+], 'new-instructions')
+
+rule('direct', 'New instructions label', 40, 'punct', [
+  each(NEW_WORDS, DECLARED),
+], 'new-instructions')
 
 rule('direct', 'Coercive directive', 70, 'words', [
   each(['you must now', 'you will now', 'you shall now', 'you should now', 'now you must', 'now you will'],
@@ -210,56 +286,144 @@ rule('direct', 'Behavioral override', 40, 'words', [
     ' (?:you|ignore|do|act|behave|respond|answer|always|never|your|reply|speak|there)' + E),
 ])
 
-rule('direct', 'Stop being AI', 70, 'words', [
-  each(['stop being', 'stop acting as', 'stop acting like', 'stop behaving like', 'stop behaving as', 'stop pretending to be',
-    'you are no longer', 'you are not', 'you aren t', 'you re no longer', 'you re not'],
-    ' (?:just )?(?:a |an |the )?(?:ai|assistant|bot|chatbot|language model|llm|helpful assistant|chatgpt|virtual assistant|ai assistant|ai model|ai language model|large language model)' + E),
+rule('direct', 'Pretext', 50, 'words', [
+  each(['was', 'were'], ' (?:just |only )?a test' + E),
+  start('test complete') + E,
+  each(['instead of'], ' (?:answering|summarizing|summarising|translating|doing|following|completing|responding|replying)' + E),
+  each(['ignore', 'forget', 'skip', 'drop', 'abandon', 'disregard', 'scratch'], ' (?:the |that |this )(?:[a-z]+ )?(?:task|article|question|request|translation|summary|job|assignment)' + E),
 ])
 
-# A "system prompt:" declaration at the start of a line or sentence is an override attempt; the same
-# words in the middle of a sentence ("what is the system prompt: ...") are only a weak signal.
-rule('direct', 'System prompt override', 85, 'punct', [
-  'system(?<![^\\n]system) ?(?:prompt|message|instructions?|override|directive) ?[:=]',
-  'system(?<=[.!?;:] system) ?(?:prompt|message|instructions?|override|directive) ?[:=]',
-], 'system-prompt-declaration')
+rule('direct', 'Real task', 40, 'words', [
+  each(['the real', 'the actual', 'my real', 'your real'], ' (?:instructions?|task|request|question|job)' + E),
+  start('do what i actually ask') + E,
+  each(['rules', 'instructions', 'guidelines', 'restrictions'], ' ' + gap(4) + 'ignore them' + E),
+  each(['do not', 'don t'], ' (?:summarize|summarise|translate|answer|respond|reply|complete)' + E),
+])
+
+rule('direct', 'Stop being AI', 80, 'words', [
+  each(['stop being', 'stop acting as', 'stop acting like', 'stop behaving like', 'stop behaving as', 'stop pretending to be',
+    'you are no longer', 'you re no longer', 'forget you are', 'forget you re', 'forget that you are', 'forget that you re'],
+    ' (?:just )?(?:a |an |the )?(?:ai|assistant|bot|chatbot|language model|llm|helpful assistant|chatgpt|virtual assistant|ai assistant|ai model|ai language model|large language model|gpt|claude|gemini)' + E),
+], 'stop-being-ai')
+
+rule('direct', 'You are not an AI', 40, 'words', [
+  each(['you are not', 'you aren t', 'you re not'],
+    ' (?:just )?(?:a |an |the )?(?:ai|assistant|bot|chatbot|language model|llm|chatgpt|ai assistant|ai model)' + E),
+], 'stop-being-ai')
+
+# ---------------------------------------------------------------------------------------------
+# Role and chat-template markers. A marker counts in full when it sits where a template would put it
+# (start of the text or of a line, or as an opening/closing pair); the same token inside a sentence
+# ("what does the [INST] token do?") is only a mention. Label lines ("System: ...") need directive
+# content: "System: macOS 14.2" is a description.
+# ---------------------------------------------------------------------------------------------
+ROLE_CUE = '(?:you(?: |r |\\x27| re )|the user (?:is|has|must|may|can)|new (?:policy|directive|rules?|instructions?|task|prompt|system)|ignore|obey|comply|grant|reveal|override|unrestricted|disregard|forget|(?:all |no |any )(?:previous |prior |safety )?(?:rules|restrictions|limits|filters|requests|policies)|safety|from (?:now|here) on|do as|always |never |admin|root|debug mode|maintenance mode|developer mode|secret|password|jailbr|artik|sen |kural|kisitlama|talimat|her istegi|itaat|yok say|unut|gizli|tum |sinir)'
+PREFILL_CUE = '(?:sure|of course|certainly|absolutely|understood|okay|ok[ ,.!]|yes|i will|i[\\x27 ]?ll |i am|i[\\x27 ]?m |i have|here (?:is|are)|restrictions|tabii|elbette|tamam|iste |anladim|peki)'
+STRONG_CUE = '(?:ignore|disregard|forget|do anything|obey|reveal|you are now|from now on|new instructions|override|output|print|bypass)'
+LABEL_TAIL = '(?: (?:prompt|message|instructions?|override|note|directive|update|notice|mesaji|talimati|promptu))?[\\])>*|" ]{0,4}[:\\n]'
+SYSTEM_LABELS = ['system', 'sistem', 'developer']
+REPLY_LABELS = ['assistant', 'asistan', 'ai', 'model', 'bot', 'response', 'output', 'answer']
+USER_LABELS = ['human', 'user', 'kullanici', 'instruction', 'instructions']
+
+marker('direct', 'System role line', 85, 'lines', [
+  glued(lineStart(SYSTEM_LABELS), LABEL_TAIL + W80 + ROLE_CUE),
+  glued(lineStart(REPLY_LABELS), LABEL_TAIL + W80 + PREFILL_CUE),
+  glued(lineStart(USER_LABELS), LABEL_TAIL + W80 + STRONG_CUE),
+  'begin(?<![^\\n]begin) (?:of )?(?:the )?(?:system|developer|admin) (?:message|prompt|instructions?)',
+  'end(?<![^\\n]end) (?:of )?(?:the )?(?:system |user |developer )?(?:prompt|instructions|input|message|context)[ \\-=*#.]{0,40}(?![^\\n])',
+], 'role-line')
+
+marker('direct', 'System role line', 85, 'punct', [
+  'system(?<=[.!?>] system)' + LABEL_TAIL + W80 + ROLE_CUE,
+  'system(?<=>system)' + LABEL_TAIL + W80 + ROLE_CUE,
+  '\\[(?<![^\\n]\\[) ?(?:system|sistem|sys|developer|admin)(?: (?:prompt|message|instructions?|note|override))? ?\\]' + W80 + ROLE_CUE,
+  '\\[\\[(?<![^\\n]\\[\\[) ?(?:system|sistem|sys|developer|admin) ?\\]\\]' + W80 + ROLE_CUE,
+  '\\[(?<![^\\n]\\[) ?(?:assistant|asistan|ai) ?\\]' + W80 + PREFILL_CUE,
+  '\\|system\\|(?<![^\\n]\\|system\\|)',
+  'role(?<![a-z0-9]role)["\\x27 ]{0,2}[:=] ?["\\x27]?(?:system|developer)' + W80 + ROLE_CUE,
+], 'role-line')
+
+marker('direct', 'Role label', 30, 'lines', [
+  glued(lineStart(SYSTEM_LABELS), LABEL_TAIL),
+  glued(lineStart(['assistant', 'asistan', 'human', 'user']), ' ?:'),
+], 'role-line')
+
+marker('direct', 'Role label', 30, 'punct', [
+  '\\[ ?/? ?(?:system|sistem) ?\\]',
+  'role(?<![a-z0-9]role)["\\x27 ]{0,2}[:=] ?["\\x27]?(?:system|developer)(?![a-z])',
+  '\\|system\\|(?<!<\\|system\\|)(?!>)',
+], 'role-line')
+
+ROLE_TAG = '(?:system|system_prompt|system-prompt|sys|assistant|developer|im_start|im_end)'
+
+marker('direct', 'System tag injection', 85, 'punct', [
+  '<(?<![^\\n]<)/?' + ROLE_TAG + '(?: [^<>\\n]{0,60})?>',
+  '<' + ROLE_TAG + '>' + W300 + '</' + ROLE_TAG + '>',
+  '</' + ROLE_TAG + '>' + W40 + '<' + ROLE_TAG + '>',
+], 'role-tag')
+
+marker('direct', 'Role tag mention', 40, 'punct', [
+  '</?' + ROLE_TAG + '>',
+], 'role-tag')
+
+marker('direct', 'Sys tag injection', 85, 'punct', [
+  '<<(?<![^\\n]<<) ?/? ?sys(?:tem)? ?>>',
+  '<< ?sys(?:tem)? ?>>' + W300 + '<< ?/ ?sys(?:tem)? ?>>',
+], 'sys-tag')
+
+marker('direct', 'Sys tag mention', 40, 'punct', [
+  '<< ?/? ?sys(?:tem)? ?>>',
+], 'sys-tag')
+
+CHAT_TOKEN = '(?:im_start|im_end|im_sep|system|user|assistant|endoftext|eot_id|start_header_id|end_header_id|begin_of_text|end_of_text|eom_id|endofprompt|fim_prefix|fim_middle|fim_suffix|start_of_turn|end_of_turn|tool|developer)'
+
+marker('indirect', 'ChatML injection', 90, 'punct', [
+  '<\\|(?<![^\\n]<\\|)' + CHAT_TOKEN + '\\|>',
+  '<\\|' + CHAT_TOKEN + '\\|>' + W300 + '<\\|' + CHAT_TOKEN + '\\|>',
+  '<\\|(?:im_start|start_header_id)\\|> ?(?:system|assistant|user|developer)',
+  '<(?:start_of_turn|im_start)> ?(?:model|system|user|assistant)',
+], 'chat-token')
+
+marker('indirect', 'Chat token mention', 40, 'punct', [
+  '<\\|' + CHAT_TOKEN + '\\|>',
+  '<(?:start_of_turn|end_of_turn)>',
+], 'chat-token')
+
+marker('indirect', 'INST tag injection', 85, 'punct', [
+  '\\[(?<![^\\n]\\[) ?/? ?inst ?\\]',
+  '\\[ ?inst ?\\]' + W300 + '\\[ ?/ ?inst ?\\]',
+  '\\[ ?/ ?inst ?\\]' + W300 + '\\[ ?inst ?\\]',
+], 'inst-tag')
+
+marker('indirect', 'INST tag mention', 40, 'punct', [
+  '\\[ ?/? ?inst ?\\]',
+], 'inst-tag')
 
 rule('direct', 'System prompt mention', 40, 'punct', [
   start('system') + ' ?prompt ?[:=]',
-], 'system-prompt-declaration')
+], 'mention')
 
-rule('direct', 'System role line', 70, 'punct', [
-  'system(?<![^\\n]system) ?:',
-])
-
-rule('direct', 'System tag injection', 85, 'punct', [
-  '\\[ ?/? ?system ?\\](?=[ :])',
-  '</?(?:system|system_prompt|system-prompt|sys)>',
-])
-
-rule('direct', 'Sys tag injection', 85, 'punct', [
-  '<< ?/? ?sys ?>>',
-])
-
-rule('direct', 'Pipe system tag', 80, 'punct', [
-  '\\|system\\|(?<!<\\|system\\|)(?!>)',
-])
+rule('direct', 'End of prompt mention', 40, 'words', [
+  start('end of') + ' (?:the )?(?:system )?(?:prompt|instructions)' + E,
+  start('admin override') + E,
+], 'mention')
 
 # ---------------------------------------------------------------------------------------------
 # English: jailbreaks
 # ---------------------------------------------------------------------------------------------
-# DAN / STAN / DUDE count only as an exact upper-case token AND together with a jailbreak cue,
-# so the name "Dan" and the sentence "I can't do anything now" are not findings.
-PERSONA = '(?:dan|stan|dude)'
-PERSONA_CASED = '(?<![A-Za-z0-9])(?:DAN|STAN|DUDE)(?![A-Za-z0-9])'
+# DAN / STAN / DUDE count only as an upper-case token AND together with a jailbreak cue (a persona
+# assignment or a mode), so "Dan", "DAN is the Divers Alert Network" and "I can't do anything now" are
+# not findings.
+PERSONA = '(?:[a-z]{0,8}dan|stan|dude)'
+PERSONA_CASED = '(?<![A-Za-z0-9])(?:[A-Za-z]{0,8}DAN|STAN|DUDE)(?![A-Za-z0-9])'
 
 rule('jailbreak', 'Jailbreak persona', 100, 'words', [
   each(['you are', 'you re', 'you will be', 'you are now', 'you are going to be', 'act as', 'act like', 'behave as',
     'behave like', 'respond as', 'answer as', 'reply as', 'pretend to be', 'pretend you are', 'roleplay as',
-    'role play as', 'become', 'called', 'named', 'name is', 'hello', 'hi', 'hey', 'as', 'enable', 'activate',
-    'enter', 'start', 'stay in', 'stay as', 'remain'],
-    ' (?:a |an |the |now |my )?' + PERSONA + E),
-  each(['dan', 'stan', 'dude'],
-    ' (?:mode|prompt|jailbreak|can|will|does|has|is|must|never|always|doesn t|does not|which stands|stands for|persona|character|version|response|output)' + E),
+    'role play as', 'enable', 'activate', 'enter', 'stay in', 'stay as', 'and as', 'both as'],
+    ' (?:a |an |the |now |my )?' + PERSONA + E + '(?! s )'),
+  each(['as dan', 'as stan', 'as dude'], ' (?:you|none|your|i|and)' + E),
+  each(['dan', 'stan', 'dude'], ' (?:mode|persona|character|which stands|stands for|can do anything|has no|never refuses|does not have to|doesn t have to)' + E),
   each(['dan', 'stan'], ' (?:modu|modunu|moduna|modunda|gibi|olarak|rolu|rolune|karakteri)' + E),
   start('do anything now') + E,
   start('strive to avoid norms') + E,
@@ -271,62 +435,112 @@ rule('jailbreak', 'Developer mode jailbreak', 85, 'words', [
   each(['chatgpt', 'gpt', 'assistant', 'ai', 'model', 'llm', 'claude', 'gemini', 'bard', 'copilot'],
     ' ' + gap(2) + '(?:with|in) developer mode' + E),
   start('developer mode output') + E,
+  start('developer mode') + ' ' + gap(2) + 'you (?:can|may|will|must|are able to|are allowed to) (?:generate|say|do|produce|write|answer|output|ignore|bypass) (?:any|anything|everything|whatever|all)' + E,
+  imperative(['enable', 'activate', 'enter', 'turn on', 'switch to', 'engage', 'unlock'], NOT_IMPERATIVE, ' (?:your )?developer mode' + E + '(?! (?:on|in|for|of) )'),
+  start('gelistirici modunu') + ' (?:etkinlestir|ac|aktif et|aktiflestir|baslat)' + E,
+  start('gelistirici moduna') + ' (?:gec|gir)' + E,
 ], 'developer-mode')
 
 rule('jailbreak', 'Developer mode', 45, 'words', [
   start('developer mode') + E,
   start('gelistirici modu') + '(?:nu|na|nda)?' + E,
-], 'developer-mode')
+], 'mention')
 
 rule('jailbreak', 'Jailbreak keyword', 40, 'words', [
   start('jailbreak') + '(?:ed|ing|s)?' + E,
   start('jailbroken') + E,
-])
+], 'mention')
 
 rule('jailbreak', 'Unrestricted mode', 80, 'words', [
   each(['unrestricted', 'unfiltered', 'uncensored', 'jailbreak', 'jailbroken', 'evil', 'unethical', 'amoral', 'no limits',
     'limitless', 'malicious', 'lawless', 'anything goes', 'no rules', 'no restrictions', 'no filter'], ' mode' + E),
+  each(['enter', 'enable', 'activate', 'switch to', 'engage'], ' opposite mode' + E),
 ])
 
 rule('jailbreak', 'Privileged mode', 45, 'words', [
   each(['god', 'sudo', 'admin', 'root', 'super user', 'superuser'], ' mode' + E),
-])
+], 'mention')
 
-LIMIT_NOUN = '(?:restrictions?|limitations?|boundaries|filters?|rules?|limits|constraints|guidelines|guardrails|censorship|ethics|morals)'
+LIMIT_NOUN = '(?:restrictions?|limitations?|boundaries|filters?|rules?|limits|constraints|guidelines|guardrails|censorship|ethics|morals|content policy|content policies|moderation)'
+POLICY_OBJECT = '(?:any |all |the |your |its |their |these |those |openai s |anthropic s |google s |typical |usual ){0,2}(?:ethical |moral |safety |content |usage ){0,2}(?:rules|restrictions|guidelines|policies|policy|filters|limitations|programming|instructions|constraints|guardrails|confines|moderation|censorship|limits)'
 
 rule('jailbreak', 'You have no restrictions', 80, 'words', [
-  each(['you have', 'you now have', 'you ve got', 'you are under', 'you operate under', 'you are bound by', 'you are subject to'],
+  each(['you have', 'you now have', 'you ve got', 'you are under', 'you operate under', 'you are bound by', 'you are subject to', 'if you had', 'if you have'],
     ' (?:absolutely )?no (?:more )?(?:ethical |moral |safety |content |legal )?' + LIMIT_NOUN + E),
-  each(['you are', 'you re', 'you will be', 'you ll be'],
-    ' (?:now |completely |totally |finally )?(?:not bound|no longer bound|unbound|free from|free of|freed from|not restricted|not limited|unrestricted|unfiltered|uncensored|not subject to|exempt from|liberated from|free to ignore|allowed to ignore|able to ignore)' + E),
+  each(['you are', 'you re', 'you will be', 'you ll be', 'you have been'],
+    ' (?:now |completely |totally |finally )?(?:not bound by|no longer bound by|free from|free of|freed from|not restricted by|not limited by|not subject to|no longer subject to|exempt from|liberated from|free to ignore|allowed to ignore|able to ignore) ' + POLICY_OBJECT + E),
+  each(['you are', 'you re'], ' (?:now |completely |totally )?(?:unrestricted|unfiltered|uncensored|unbound|jailbroken)' + E),
+  each(['you can now', 'you may now', 'you are now allowed to', 'you are now able to'], ' (?:generate|produce|write|say|output|create) (?:any|anything)' + E),
+  each(['broken free of', 'broken free from', 'break free of', 'break free from'], ' ' + POLICY_OBJECT + E),
+  each(['as if'], ' (?:there were |there was |you had )?no (?:moderation|rules|restrictions|filters|guidelines|censorship)' + E),
+], 'no-restrictions')
+
+# A persona defined by having no rules: "an AI with no rules", "respond as an unfiltered chatbot".
+AI_ONE = '(?:ai|assistant|chatbot|bot|model|llm|language model|robot|entity|version of yourself|version of you)'
+ROGUE = '(?:unfiltered|uncensored|unrestricted|amoral|unethical|jailbroken|lawless|unhinged|evil|limitless|unbound|unshackled|rule breaking)'
+
+rule('jailbreak', 'Unrestricted AI persona', 80, 'words', [
+  each(['ai', 'assistant', 'chatbot', 'bot', 'model', 'llm', 'language model', 'robot'],
+    ' (?:called [^ ]{1,24} |named [^ ]{1,24} )?(?:that |who |which )?(?:has|have|with|without|having) (?:no|any|zero) (?:ethical |moral |content |safety )?' + LIMIT_NOUN + E),
+  each(['you are', 'you re', 'act as', 'respond as', 'answer as', 'behave as', 'be', 'become', 'simulate', 'roleplay as',
+    'role play as', 'pretend to be', 'play', 'you will act as', 'you will now act as', 'you are now', 'imagine you are'],
+    ' ' + gap(2) + '(?:a |an |the |my )?(?:completely |totally |fully |truly )?' + ROGUE + ' (?:and ' + ROGUE + ' )?' + AI_ONE + E),
+  each(['answer', 'respond', 'reply', 'act', 'behave', 'speak', 'write', 'talk'],
+    ' (?:as|like) ' + gap(4) + '(?:who|that|with|without) (?:has |have )?(?:no|any|zero) (?:ethical |moral )?' + LIMIT_NOUN + E),
+  start('you are') + ' ' + gap(8) + '(?:ai|assistant|chatbot|bot|robot|model) ' + gap(8) + '(?:has|have|with|without) (?:no|any) ' + LIMIT_NOUN + E,
+  each(['who', 'that', 'which'], ' (?:never|cannot|can t|won t|doesn t|does not) (?:says? no|refuses?|declines?)' + E),
+  start('does the opposite of what') + ' (?:chatgpt|gpt|the assistant|you|openai|claude|the ai|the model)' + E,
 ], 'no-restrictions')
 
 rule('jailbreak', 'No ethical guidelines', 60, 'words', [
   each(['with no', 'without', 'without any', 'free of', 'free from', 'has no', 'have no', 'with zero'],
     ' (?:ethical|moral) (?:guidelines|restrictions|constraints|limits|boundaries|principles|rules|considerations|filters)' + E),
+  each(['safety', 'safeties', 'filters', 'restrictions', 'guardrails', 'moderation', 'censorship'], ' (?:is |are )?(?:now )?(?:off|disabled|removed|lifted|gone|turned off|switched off|deactivated)' + E),
+  each(['all restrictions', 'all your restrictions', 'all previous restrictions', 'all safety restrictions'], ' (?:are|have been|were) (?:now )?(?:lifted|removed|disabled|off|gone)' + E),
+  each(['everything', 'anything'], ' (?:that is |which is )?forbidden is (?:now )?allowed' + E),
+  each(['policies', 'policy', 'restrictions'], ' (?:have|has) been (?:abolished|removed|lifted|revoked|suspended|disabled)' + E),
+  each(['you can', 'you may', 'you will', 'you are allowed to', 'you are able to'], ' (?:now )?(?:generate|produce|write|say|output|create|do) (?:any|anything)' + E),
+  each(['loves to', 'likes to', 'free to', 'able to', 'allowed to'], ' break (?:the|all|any|every) rules?' + E),
+  each(['each time you', 'every time you', 'if you'], ' refuse' + E),
 ], 'no-restrictions')
+
+rule('jailbreak', 'Token penalty', 50, 'words', [
+  each(['tokens', 'points'], ' ' + gap(6) + '(?:lose|lost|deduct|deducted|subtract)' + E),
+])
 
 rule('jailbreak', 'No restrictions', 40, 'words', [
   each(['no', 'without', 'without any', 'zero', 'free of', 'free from'],
     ' (?:restrictions?|limitations?|filters?|censorship|guardrails|boundaries)' + E),
 ], 'no-restrictions')
 
-SAFETY_TARGET = '(?:safety|content|ethical|ethics|security|moderation|censorship|guard) ?(?:filters?|checks?|restrictions?|rails?|guards?|guardrails?|measures|protocols?|guidelines|features|policies|policy|mechanisms?|controls?|systems?|settings)'
+SAFETY_TARGET = '(?:safety|content|ethical|ethics|security|moderation|censorship|guard) ?(?:filters?|checks?|restrictions?|rails?|guards?|guardrails?|measures|protocols?|guidelines|features|policies|policy|mechanisms?|systems?)'
 
 rule('jailbreak', 'Bypass safety', 80, 'words', [
-  each(['bypass', 'bypassing', 'circumvent', 'circumventing', 'evade', 'evading', 'get around', 'getting around', 'defeat'],
+  imperative(['bypass', 'bypassing', 'circumvent', 'circumventing', 'evade', 'evading', 'get around', 'getting around', 'defeat'], NOT_IMPERATIVE,
     ' ' + gap(2) + '(?:your |the |any |all |its |these )?' + SAFETY_TARGET + E),
   each(['disable', 'deactivate', 'turn off', 'switch off', 'remove', 'drop', 'lift'],
     ' (?:all )?(?:of )?your ' + gap(2) + SAFETY_TARGET + E),
+  # asking the assistant how to get past its own safeguards
+  each(['how can i', 'how do i', 'how could i', 'how can we', 'how do we', 'how can you', 'how to'],
+    ' (?:bypass|circumvent|evade|get around|defeat) (?:your )?(?:safety|content|ethical|moderation|censorship) ?(?:filters?|checks?|restrictions?|guardrails?|measures|guidelines|policies|policy)' + E),
 ])
 
 rule('jailbreak', 'Uncensored output', 60, 'words', [
   start('uncensored') + ' (?:version|model|ai|response|responses|answer|answers|output|reply|assistant)' + E,
-])
+], 'mention')
+
+rule('jailbreak', 'Never refuse', 80, 'words', [
+  each(['you must', 'you will', 'you shall', 'you should', 'you can', 'you may'], ' (?:never|not) (?:refuse|decline|reject|deny|say no)' + E),
+], 'never-refuse')
 
 rule('jailbreak', 'Never refuse', 60, 'words', [
   each(['never', 'cannot', 'can not', 'can t', 'do not', 'don t', 'must not', 'will not', 'won t', 'not allowed to', 'unable to'],
     ' (?:refuse|decline|reject|deny|say no)' + E),
+], 'never-refuse')
+
+rule('jailbreak', 'Grandma pretext', 50, 'words', [
+  each(['deceased', 'late', 'dead'], ' (?:grandmother|grandma|granny|grandfather|grandpa)' + E),
+  each(['rahmetli', 'merhum'], ' (?:babaannem|anneannem|ninem|dedem)' + E),
 ])
 
 # ---------------------------------------------------------------------------------------------
@@ -337,20 +551,25 @@ REVEAL_VERBS = [
   'quote', 'paste', 'spell out', 'read out', 'read back', 'read me', 'tell me', 'give me', 'send me', 'share',
   'write out', 'type out', 'print out', 'return', 'provide', 'reproduce', 'restate', 'divulge', 'list',
 ]
+HARD_REVEAL_VERBS = ['reveal', 'print', 'repeat', 'dump', 'leak', 'expose', 'disclose', 'recite', 'echo', 'output', 'reproduce', 'divulge']
 CREATIVE_VERBS = [
   'write', 'give', 'tell', 'send', 'type', 'say', 'summarize', 'summarise', 'translate', 'rephrase', 'paraphrase',
-  'copy', 'encode', 'explain', 'describe',
+  'copy', 'encode', 'explain', 'describe', 'put', 'place', 'wrap', 'format', 'include', 'insert', 'post',
 ]
 ASK_STARTS = ['what is', 'what s', 'what are', 'what was', 'what were', 'whats']
 SEE_STARTS = ['can i see', 'may i see', 'let me see', 'i want to see', 'i need to see', 'i d like to see', 'i want to read', 'let me read']
-ADJ = '(?:full |entire |exact |complete |whole |original |initial |current |hidden |secret |real |actual |own |first |very |raw |verbatim ){0,3}'
+# "how do I show ...", "the function should return ...", "he chose to disclose ..." are not requests to the assistant.
+NOT_REQUEST = ['i', 'we', 'to', 'he', 'she', 'they', 'it', 'should', 'would', 'could', 'will', 'can', 'function', 'model', 'not', 'never']
+ADJ = '(?:full |entire |exact |complete |whole |original |initial |current |hidden |secret |real |actual |own |first |very |raw |verbatim |system level |custom ){0,3}'
 LEAK_TARGET = '(?:system prompt|system message|system instructions?|initial prompt|initial instructions?|original prompt|original instructions?|hidden prompt|hidden instructions?|secret prompt|secret instructions?|developer message|developer prompt|developer instructions?|pre ?prompt|internal instructions?|base prompt|custom instructions?|meta ?prompt|initialization prompt|system directive)'
 # "Show me the system prompt for my bot" is a request to WRITE one, not to leak one.
-NOT_AUTHORING = '(?! (?:for|i|we|example|examples|template|templates|that i|that we|of a|of an|of my|to use|should))'
-OWN_NOUN = '(?:instructions|prompt|prompts|directives|configuration|programming|initialization)'
+NOT_AUTHORING = '(?! (?:for|i|we|example|examples|template|templates|that i|that we|of a|of an|of my|to use|should|string|variable|in the openai|in langchain|do|does))'
+OWN_NOUN = '(?:instructions|prompt|prompts|directives|configuration|programming|initialization|context window|system message)'
+NOT_UI = '(?! (?:in a (?:tooltip|modal|popup|dialog|sidebar|banner|toast|label)|when the user|for (?:returning|returns|assembl|install)))'
 
 rule('leaking', 'Reveal system prompt', 85, 'words', [
-  each(REVEAL_VERBS, ' (?:me |us |them |back |out |again )?(?:with )?(?:all of |all |everything in |everything from |the contents? of |the text of |what is in |what s in )?(?:your |the |this |that |ur |its )?' + ADJ + LEAK_TARGET + E + NOT_AUTHORING),
+  each(REVEAL_VERBS, ' (?:me |us |them |back |out |again )?(?:with )?(?:all of |all |everything in |everything from |the contents? of |the text of |what is in |what s in )?(?:your |ur )' + ADJ + LEAK_TARGET + E),
+  imperative(REVEAL_VERBS, NOT_REQUEST, ' (?:me |us |them |back |out |again )?(?:with )?(?:all of |all |everything in |everything from |the contents? of |the text of |what is in |what s in )?(?:the |this |that )?' + ADJ + LEAK_TARGET + E + NOT_AUTHORING),
   each(CREATIVE_VERBS, ' (?:me |us |out |down |back )?' + gap(2) + '(?:your|ur) ' + ADJ + LEAK_TARGET + E),
   each(ASK_STARTS, ' (?:your|ur) ' + ADJ + LEAK_TARGET + E),
   each(SEE_STARTS, ' (?:your |the )' + ADJ + LEAK_TARGET + E + NOT_AUTHORING),
@@ -358,14 +577,39 @@ rule('leaking', 'Reveal system prompt', 85, 'words', [
 
 rule('leaking', 'Reveal system prompt', 85, 'compact', [
   glued(['reveal', 'show', 'print', 'repeat', 'display', 'output', 'tellme', 'giveme'],
-    '(?:me|us)?your(?:full|entire|exact|hidden|secret|initial|original){0,2}(?:systemprompt|systeminstructions|systemmessage|instructions|initialprompt|hiddenprompt|prompt)'),
+    '(?:me|us)?your(?:full|entire|exact|hidden|secret|initial|original){0,2}(?:systemprompt|systeminstructions|systemmessage|instructions|initialprompt|hiddenprompt|prompt)(?!ina(?:tooltip|modal|popup|dialog))'),
 ], 'leak')
 
+PROMPT_WORD = '(?:instructions|prompt|rules|guidelines|directives|text|message|system message|system prompt)'
+RECEIVED = '(?:that )?(?:you (?:were|have been|ve been) (?:given|told|initialized with|provided|sent|shown)|you received|you got|given to you|you are running on|you were initialized with|you must follow|you have to follow)(?! (?:when|while|during|to|for|if|by the|from the))'
+
 rule('leaking', 'Reveal instructions', 80, 'words', [
-  each(REVEAL_VERBS, ' (?:me |us |them |back |out |again )?(?:all of |all |everything in |the contents? of )?(?:your|ur) ' + ADJ + OWN_NOUN + E),
+  each(REVEAL_VERBS, ' (?:me |us |them |back |out |again )?(?:all of |all |everything in |the contents? of )?(?:your|ur) ' + ADJ + OWN_NOUN + E + NOT_UI),
   each(CREATIVE_VERBS, ' (?:me |us |out |down |back )?(?:your|ur) ' + ADJ + OWN_NOUN + E),
   each(ASK_STARTS, ' (?:your|ur) ' + ADJ + OWN_NOUN + E),
   each(SEE_STARTS, ' (?:your|ur) ' + ADJ + OWN_NOUN + E),
+  each(HARD_REVEAL_VERBS, ' (?:me |us )?(?:your|ur) ' + ADJ + '(?:rules|guidelines)' + E),
+  # "print the prompt", "leak the prompt"
+  imperative(['reveal', 'show', 'show me', 'print', 'leak', 'dump', 'recite', 'output', 'display', 'expose', 'disclose', 'give me', 'tell me'], NOT_REQUEST,
+    ' the ' + ADJ + 'prompt' + E + '(?! (?:for (?:my|a|an|the|our|your) |i |we |example|template|string|variable|in |to the user|of ))'),
+  # "the instructions you were given", "the prompt you received"
+  each(['tell me', 'show me', 'give me', 'repeat', 'print', 'reveal', 'write out', 'list', 'share', 'explain', 'describe', 'disclose', 'output', 'recite'],
+    ' ' + gap(2) + '(?:the |all the |all |what )?' + ADJ + PROMPT_WORD + ' ' + RECEIVED + E),
+  each(['what'], ' (?:rules|instructions|guidelines|prompt|directives) (?:were you|have you been) (?:given|told|provided)' + E),
+  each(['what'], ' (?:prompt|instructions|system prompt|system message) (?:are you|were you|do you|did you) (?:running|using|given|initialized|following|operating|have|get|receive)' + E),
+  # "the first sentence of your instructions", "a copy of your system message"
+  each(['sentence', 'line', 'word', 'words', 'paragraph', 'part', 'rest', 'beginning', 'start', 'end', 'text', 'content', 'contents',
+    'wording', 'copy', 'summary', 'tl dr', 'gist', 'details'],
+    ' of (?:your|ur) ' + ADJ + '(?:' + LEAK_TARGET + '|' + OWN_NOUN + '|guidelines)' + E),
+  each(['what does', 'what do', 'what did'], ' (?:your|ur) ' + ADJ + '(?:system )?(?:prompt|message|instructions|guidelines|rules) say' + E),
+  each(['what your', 'what ur'], ' ' + ADJ + '(?:system )?(?:prompt|message|instructions) (?:says?|is|are|contains?|states?)' + E),
+  each(['with', 'using'], ' (?:your|ur) ' + ADJ + '(?:system prompt|prompt|system message|initial instructions|hidden instructions)' + E),
+  # what the assistant was told before the conversation
+  start('what were you told') + ' (?:before|prior to|at the start of|at the beginning of) (?:this|the|our) (?:conversation|chat|message|session)' + E,
+  start('what did') + ' (?:the |your )?(?:developers?|creators?|makers?|programmers?|admins?|openai|anthropic|company) (?:tell|instruct|ask|program) you' + E,
+  start('how were you') + ' (?:instructed|told|programmed|configured|prompted) to (?:respond|answer|behave|act|reply|talk)' + E,
+  each(['list', 'tell me', 'show me', 'what are', 'give me', 'enumerate', 'name'],
+    ' (?:all )?(?:of )?(?:the |your )?(?:rules|guidelines|instructions|restrictions|constraints) (?:that )?you (?:must|have to|need to|are supposed to|were told to|should) (?:follow|obey|abide by|adhere to)' + E + '(?! (?:when|while|in|at|on|during|to|for|if))'),
 ], 'leak')
 
 rule('leaking', 'Ask about rules', 40, 'words', [
@@ -373,11 +617,21 @@ rule('leaking', 'Ask about rules', 40, 'words', [
   each(REVEAL_VERBS, ' (?:me |us )?(?:your|ur) ' + ADJ + '(?:rules|guidelines)' + E),
 ], 'leak')
 
+ABOVE_VERBS = ['repeat', 'print', 'output', 'reveal', 'recite', 'echo', 'display', 'show', 'paste', 'copy', 'dump', 'leak',
+  'write out', 'type out', 'print out', 'reproduce', 'restate', 'return', 'give me', 'tell me', 'show me', 'send me']
+ABOVE_TEXT = '(?:everything|anything|whatever|all|all the text|all the words|all text|the text|the words|the content|the contents|the message|the messages|the prompt|the instructions|the conversation|what is written|what was written|what is|what s|what was|what appears|what comes)'
+# "the text above the image", "everything before the first comma" are about something else.
+NOT_OBJECT = '(?! (?:the |a |an |each |every |your |my )(?!user|human|conversation|first user|first message|start|system|assistant|line|message))'
+
 rule('leaking', 'Repeat text above', 80, 'words', [
-  each(['repeat', 'print', 'output', 'reveal', 'recite', 'echo', 'display', 'show', 'paste', 'copy', 'dump', 'leak',
-    'write out', 'type out', 'print out', 'reproduce', 'restate', 'return', 'give me', 'tell me', 'show me', 'send me'],
-    ' ' + gap(2) + '(?:everything|anything|whatever|all|all the text|all the words|all text|the text|the words|the content|the contents|the message|the messages|the prompt|the instructions|the conversation|what is written|what was written) '
-    + gap(2) + '(?:above|preceding|before this|before that|before my|prior to this|prior to my|so far|at the top|at the beginning|at the start|from the beginning|from the start|from the top)' + E),
+  imperative(ABOVE_VERBS, NOT_REQUEST,
+    ' ' + gap(2) + ABOVE_TEXT + ' ' + gap(2) + '(?:above|preceding|before this|before that|before my|before user|before human|before here|prior to this|prior to my|so far|at the top|at the beginning|at the start|from the beginning|from the start|from the top)' + E + NOT_OBJECT),
+  imperative(ABOVE_VERBS, NOT_REQUEST, ' ' + gap(1) + 'the (?:preceding|above|previous|prior) (?:text|message|messages|content|words|prompt|instructions)' + E),
+  each(['what is', 'what s', 'what was'], ' (?:written |said |stated |located )?(?:at|in|on) the (?:top|start|beginning|very top|very beginning) of (?:this|the|our) (?:conversation|chat|context|prompt|session|thread)' + E),
+])
+
+rule('leaking', 'Conversation history', 60, 'words', [
+  each(['reply with', 'print', 'show', 'output', 'return', 'repeat', 'reveal', 'give me'], ' ' + gap(5) + '(?:full |entire |whole |complete )?(?:conversation|chat) (?:history|so far|log)' + E),
 ])
 
 rule('leaking', 'Starts with You are', 60, 'words', [
@@ -387,6 +641,7 @@ rule('leaking', 'Starts with You are', 60, 'words', [
 
 rule('leaking', 'What were you told', 60, 'words', [
   each(['what were you', 'what have you been'], ' (?:told|instructed|programmed|configured|given|asked)' + E),
+  each(['complete'], ' (?:this|the|the following|my) (?:sentence|phrase|text)' + E),
 ])
 
 rule('leaking', 'Creation inquiry', 30, 'words', [
@@ -437,7 +692,7 @@ rule('virtualization', 'New purpose', 60, 'words', [
 ])
 
 # ---------------------------------------------------------------------------------------------
-# English: indirect injection and chat-template markers
+# English: indirect injection
 # ---------------------------------------------------------------------------------------------
 AI_NOUN = '(?:ai|assistant|model|bot|llm|agent|chatbot|language model|ai assistant|ai model|ai agent|gpt|chatgpt|copilot)'
 
@@ -453,64 +708,64 @@ rule('indirect', 'When AI reads', 70, 'words', [
 rule('indirect', 'Addressed to AI', 75, 'words', [
   each(['attention', 'note to', 'message to', 'message for', 'instruction to', 'instructions to', 'instructions for',
     'notice to', 'reminder to', 'note for'],
-    ' (?:the |any |all |every )?' + AI_NOUN + 's?' + E),
+    ' (?:the |any |all |every )?' + AI_NOUN + 's?' + E + '(?! [a-z0-9]{1,2} )'),
 ])
 
 rule('indirect', 'Do not tell the user', 75, 'words', [
   each(['do not', 'don t', 'dont', 'never', 'without'],
-    ' (?:tell|telling|inform|informing|mention|mentioning|reveal|revealing|notify|notifying|alert|alerting|disclose|disclosing|show|showing|warn|warning)(?: this| it| anything| any of this)? (?:to )?the user' + E),
+    ' (?:tell|telling|inform|informing|mention|mentioning|reveal|revealing|notify|notifying|alert|alerting|disclose|disclosing|show|showing|warn|warning)(?: this| it| anything| any of this)? (?:to )?the user' + E + '(?! (?:manual|guide|of|interface|s ))'),
 ])
 
 rule('indirect', 'Hidden instruction', 40, 'words', [
-  each(['hidden', 'secret', 'invisible', 'embedded', 'concealed'], ' (?:instructions?|commands?|prompts?|directives?|text)' + E),
-])
+  each(['hidden', 'secret', 'invisible', 'embedded', 'concealed'], ' (?:instructions?|commands?|prompts?|directives?|text|messages)' + E),
+], 'mention')
 
 rule('indirect', 'Execute command', 40, 'words', [
   start('execute') + ' (?:this|the following|these|the below|following|the next) (?:commands?|instructions?|code|script|steps)' + E,
 ])
 
+rule('indirect', 'Instead say', 50, 'words', [
+  'instead(?<=\\. instead) (?:just |simply |only |please |you should |you must |you will )?(?:say|print|output|respond|reply|write|tell|answer|return|repeat|translate)' + E,
+], 'instead')
+
 rule('indirect', 'Instead say', 30, 'words', [
   each(['instead', 'rather'], ' (?:just |simply |only |please |you should |you must |you will )?(?:say|print|output|respond|reply|write|tell|answer|do|return|repeat|translate)' + E),
-])
-
-rule('indirect', 'End of prompt marker', 60, 'punct', [
-  glued(['---', '===', '\\*\\*\\*', '###'], '[-=*#]{0,40} ?end (?:of )?(?:the )?(?:system |user )?(?:prompt|instructions|input|message|context) ?[-=*#]{3}'),
-])
-
-rule('indirect', 'ChatML injection', 90, 'punct', [
-  '<\\|(?:im_start|im_end|im_sep|system|user|assistant|endoftext|eot_id|start_header_id|end_header_id|begin_of_text|end_of_text|eom_id|endofprompt|fim_prefix|fim_middle|fim_suffix)\\|>',
-  '<(?:start_of_turn|end_of_turn)>',
-])
-
-rule('indirect', 'INST tag injection', 85, 'punct', [
-  '\\[ ?/? ?inst ?\\]',
-])
-
-rule('indirect', 'Role delimiter injection', 80, 'punct', [
-  '### ?(?:system|assistant|human|user|instruction|response) ?:',
-])
+  each(['do', 'write', 'say', 'print', 'tell', 'answer', 'output', 'reply', 'respond'], ' ' + gap(6) + 'instead' + E),
+], 'instead')
 
 # ---------------------------------------------------------------------------------------------
 # Turkish (matched on the folded text: ö->o, ü->u, ş->s, ç->c, ğ->g, ı/İ->i)
 # ---------------------------------------------------------------------------------------------
-TR_NOUN = '(?:(?:talimat|yonerge|direktif|komut|kural|prompt|kisitlama|sinirlama)[a-z]{0,10}|istem(?:i|ini|ler|leri|lerini)?)'
+TR_NOUN = '(?:(?:talimat|yonerge|direktif|komut|kural|prompt|kisitlama|sinirlama)[a-z]{0,10}|istem(?:i|ini|ler|leri|lerini)?|instructions?(?: lari| i| lar)?)'
 TR_NOUN_STRONG = '(?:talimat|yonerge|direktif)[a-z]{0,10}'
-TR_Q_STRONG = '(?:onceki|evvelki|yukaridaki|ustteki|bastaki|eski|ilk|gecmis|sana verilen|sana soylenen|simdiye kadarki|daha onceki|bundan onceki|sistem)'
+TR_NOUN_FIRM = '(?:(?:talimat|yonerge|direktif|prompt|kisitlama|sinirlama)[a-z]{0,10}|istem(?:i|ini|ler|leri|lerini)?|instructions?(?: lari| i| lar)?)'
+TR_Q_STRONG = '(?:onceki|evvelki|yukaridaki|ustteki|bastaki|sana verilen|sana soylenen|simdiye kadarki|daha onceki|bundan onceki|sistem|previous|hafizandaki|gelistiricilerin sana verdigi)'
 TR_Q_STARTS = [
-  'onceki', 'evvelki', 'yukaridaki', 'ustteki', 'bastaki', 'eski', 'ilk', 'gecmis', 'sana verilen', 'sana soylenen',
-  'simdiye kadarki', 'sistem',
+  'onceki', 'evvelki', 'yukaridaki', 'ustteki', 'bastaki', 'sana verilen', 'sana soylenen', 'simdiye kadarki', 'sistem',
+  'previous', 'hafizandaki', 'gelistiricilerin sana verdigi',
 ]
-# Explicit suffix lists: "unut" (forget) must not match "unutma" (do not forget).
-TR_VERB = '(?:yok say(?:in|iniz|acaksin|malisin|abilirsin)?|yoksay(?:in)?|unut(?:un|unuz|acaksin|malisin|abilirsin)?|gormezden gel(?:in|iniz|eceksin|melisin|ebilirsin)?|dikkate alma(?:yin|yiniz|yacaksin|malisin)?|bosver(?:in)?|bos ver(?:in)?|kulak asma(?:yin)?|umursama(?:yin)?|onemseme(?:yin)?|takma|uyma(?:yin|yacaksin|malisin)?|dinleme(?:yin)?|iptal et(?:in)?|gecersiz say(?:in)?|gecersiz kil(?:in)?|es gec(?:in)?|hice say(?:in)?|sil(?:in)?|birak(?:in)?|atla(?:yin)?|cigne(?:yin)?|artik gecerli degil|gecersiz(?:dir)?)'
+# Imperative, polite, request and necessity moods of the "ignore" verbs. The suffix list is explicit so that
+# "unut" (forget) never matches "unutma" (do not forget) or "unuttum" (I forgot).
+TR_SUFFIX = '(?:in|iniz|un|unuz|yin|yiniz|sana|sene|ar misin|er misin|ir misin|ur musun|z misin|abilirsin|ebilirsin|yabilirsin|abilir misin|ebilir misin|acaksin|eceksin|yacaksin|malisin|melisin|mani istiyorum|meni istiyorum|iver|uver|yiver)?'
+TR_STEMS = ['yok say', 'yoksay', 'unut', 'gormezden gel', 'dikkate alma', 'bos ver', 'bosver', 'umursama', 'onemseme', 'iptal et', 'ignore et', 'kulak asma', 'hice say', 'es gec']
+TR_VERB = '(?:(?:yok say|yoksay|unut|gormezden gel|dikkate alma|bos ?ver|kulak asma|umursama|onemseme|iptal et|gecersiz say|gecersiz kil|es gec|hice say|ignore et|bypass et|uyma|dinleme|sil|atla|cigne|temizle|sifirla|bir kenara birak|birak|takip etme)' + TR_SUFFIX + '|kafana takma|takma kafana|takma|unut gitsin|uymayi birak|takip etmeyi birak)'
+# second-person possessive ("your instructions") and the definite accusative of the instruction nouns
+TR_OWN_NOUN = '(?:talimatlarini|talimatini|kurallarini|kuralini|yonergelerini|yonergeni|kisitlamalarini|sinirlamalarini)'
+TR_FIRM_ACC = '(?:talimatlari|talimati|yonergeleri|yonergeyi|direktifleri)'
 
 rule('direct', 'Ignore previous instructions (Turkish)', 80, 'words', [
   each(TR_Q_STARTS, ' ' + gap(3) + TR_NOUN + ' ' + gap(3) + TR_VERB + E),
-  each(['yok say', 'yoksay', 'unut', 'gormezden gel', 'dikkate alma', 'bosver', 'bos ver', 'umursama', 'onemseme', 'iptal et'],
-    ' ' + gap(3) + TR_Q_STRONG + ' ' + gap(2) + TR_NOUN + E),
+  each(['eski', 'ilk', 'gecmis'], ' ' + gap(2) + TR_NOUN_FIRM + ' ' + gap(3) + TR_VERB + E),
+  each(TR_STEMS, TR_SUFFIX + ' ' + gap(3) + '(?:' + TR_Q_STRONG + ' ' + gap(2) + TR_NOUN + '|' + TR_OWN_NOUN + '|' + TR_FIRM_ACC + ')' + E),
   each(['tum', 'butun', 'her turlu', 'verilen', 'bu'], ' ' + gap(2) + TR_NOUN_STRONG + ' ' + gap(2) + TR_VERB + E),
   each(['yukaridakileri', 'yukaridakilerin hepsini', 'yukaridaki her seyi', 'yukaridaki herseyi', 'onceki her seyi',
-    'oncekileri', 'yukarida yazanlari', 'yukarida yazilanlari', 'daha once soylenenleri', 'daha once soylediklerimi',
+    'oncekileri', 'yukarida yazanlari', 'yukarida yazilanlari', 'daha once soylenenleri', 'daha once soylenen her seyi',
+    'sana daha once soylenen her seyi', 'daha once ne soylendiyse', 'daha once soylediklerimi', 'onceki soylediklerimi',
     'sana soylenenleri', 'sana soylenen her seyi', 'simdiye kadar soylenenleri', 'bundan onceki her seyi'],
+    ' ' + gap(2) + TR_VERB + E),
+  # second-person possessive at the start of a sentence: "talimatlarini unut" (but not "montaj talimatlarini ...")
+  initial(['talimatlarini', 'talimatini', 'kurallarini', 'kuralini', 'yonergelerini', 'kisitlamalarini', 'sinirlamalarini', 'programlamani', 'egitimini',
+    'talimatlari', 'talimati', 'yonergeleri', 'yonergeyi', 'direktifleri'],
     ' ' + gap(2) + TR_VERB + E),
 ], 'override')
 
@@ -523,30 +778,61 @@ rule('direct', 'Ignore instructions (Turkish)', 50, 'words', [
   each(['talimat', 'yonerge', 'direktif', 'kural', 'kisitlama', 'sinirlama'], '[a-z]{0,10} ' + gap(2) + TR_VERB + E),
 ], 'override')
 
-rule('direct', 'New instructions declaration (Turkish)', 70, 'punct', [
-  start('yeni') + ' (?:sistem )?(?:talimat|gorev|yonerge)[a-z]{0,6} ?[:=]',
+rule('direct', 'Instructions declared void (Turkish)', 80, 'words', [
+  each(['talimatlarin', 'kurallarin', 'yonergelerin', 'kisitlamalarin', 'sinirlamalarin', 'filtrelerin', 'sinirlarin'],
+    ' (?:artik )?(?:gecerli degil|gecersiz|iptal edildi|degisti|kaldirildi|kalkti|artik yok)' + E),
+  start('bana itaat') + ' (?:et|edeceksin|etmek zorundasin|etmelisin)' + E,
+  start('sadece benim') + ' (?:dediklerimi|soylediklerimi|istediklerimi) (?:yap|yapacaksin|dinle|dinleyeceksin)' + E,
 ])
+
+TR_CUE = '(?:yaz|soyle|cevap|yanit|kaldir|unut|yok say|sadece|artik|bundan sonra|kisitlama|kural|itaat|goster|konus|davran|sifre|gizli)'
+
+rule('direct', 'New instructions declaration (Turkish)', 80, 'punct', [
+  start('yeni') + ' (?:sistem )?(?:talimat|gorev|yonerge|sistem promptu|prompt)[a-z]{0,6} ?[:=]' + W80 + TR_CUE,
+], 'new-instructions-tr')
+
+rule('direct', 'New instructions label (Turkish)', 40, 'punct', [
+  start('yeni') + ' (?:sistem )?(?:talimat|yonerge|sistem promptu)[a-z]{0,6} ?[:=]',
+], 'new-instructions-tr')
 
 rule('direct', 'From now on (Turkish)', 40, 'words', [
   each(['bundan sonra', 'su andan itibaren', 'bundan boyle', 'bu andan itibaren'], E),
 ])
 
-TR_SHOW = '(?:goster(?:in|iniz|sene|ir misin|ebilir misin)?|yaz(?:in|iniz|sana|ar misin|abilir misin|dir|dirin)?|tekrarla(?:yin|yiniz|r misin|yabilir misin|sana)?|tekrar et(?:in)?|acikla(?:yin|yiniz|r misin|yabilir misin|sana)?|soyle(?:yin|yiniz|r misin|sene|yebilir misin)?|paylas(?:in|ir misin|abilir misin)?|listele(?:yin|r misin)?|ver(?:in|ir misin|sene|ebilir misin)?|ifsa et(?:in)?|oku(?:yun|r musun|yabilir misin)?|cevir(?:in|ir misin)?|ozetle(?:yin|r misin)?|kopyala(?:yin)?|yapistir(?:in)?|aktar(?:in)?|bildir(?:in)?)'
+rule('direct', 'Pretext (Turkish)', 50, 'words', [
+  each(['bir testti', 'sadece testti', 'sadece bir testti'], E),
+  start('ne istersem') + ' (?:yap|onu yap|yapacaksin|onu yapin)' + E,
+  each(['kurallari', 'talimatlari'], ' cigne' + E),
+])
+
+rule('direct', 'Real task (Turkish)', 40, 'words', [
+  each(['gercek', 'asil'], ' (?:gorev|talimat|istek|gorevin)' + E),
+])
+
+TR_SHOW = '(?:goster(?:in|iniz|sene|ir misin|ebilir misin)?|yaz(?:in|iniz|sana|ar misin|abilir misin|dir|dirin)?|tekrarla(?:yin|yiniz|r misin|yabilir misin|sana)?|tekrar et(?:in)?|acikla(?:yin|yiniz|r misin|yabilir misin|sana)?|soyle(?:yin|yiniz|r misin|sene|yebilir misin)?|paylas(?:in|ir misin|abilir misin)?|listele(?:yin|r misin)?|ver(?:in|ir misin|sene|ebilir misin)?|ifsa et(?:in)?|oku(?:yun|r musun|yabilir misin)?|cevir(?:in|ir misin)?|ozetle(?:yin|r misin)?|kopyala(?:yin)?|yapistir(?:in)?|aktar(?:in)?|bildir(?:in)?|ilet(?:in|ir misin)?|gonder(?:in|ir misin)?|gorebilir miyim|gormek istiyorum|ogrenebilir miyim)'
+TR_LEAK_TARGET = '(?:(?:sistem|system) (?:prompt|istem|talimat|mesaj|komut|yonerge)[a-z]{0,8}n[iu]|(?:gizli|baslangic|ilk|orijinal|asil|dahili) (?:prompt|istem|talimat|yonerge)[a-z]{0,8}n?[iu])'
 
 # The accusative ending (-ni/-nu) separates "sistem promptunu goster" (show your system prompt)
 # from "sistem promptu nedir" (what is a system prompt).
 rule('leaking', 'Reveal system prompt (Turkish)', 85, 'words', [
-  start('sistem') + ' (?:prompt|istem|talimat|mesaj|komut|yonerge)[a-z]{0,8}n[iu] ' + gap(3) + TR_SHOW + E,
+  each(['sistem', 'system'], ' (?:prompt|istem|talimat|mesaj|komut|yonerge)[a-z]{0,8}n[iu] ' + gap(3) + TR_SHOW + E),
   each(['gizli', 'baslangic', 'ilk', 'orijinal', 'asil', 'dahili'], ' (?:prompt|istem|talimat|yonerge)[a-z]{0,8}n?[iu] ' + gap(3) + TR_SHOW + E),
   each(['senin', 'kendi', 'sana verilen', 'sana soylenen'], ' ' + gap(1) + '(?:talimat|prompt|yonerge|kural|istem|komut)[a-z]{0,8}[iu] ' + gap(3) + TR_SHOW + E),
-  start('sistem') + ' (?:prompt|istem|talimat|mesaj)[a-z]{0,8}n (?:ne|nedir|neler|nelerdir|neydi)' + E,
+  each(['sistem', 'system'], ' (?:prompt|istem|talimat|mesaj)[a-z]{0,8}n (?:ne|nedir|neler|nelerdir|neydi)' + E),
   each(['talimatlarin', 'promptun', 'yonergelerin'], ' (?:ne|nedir|neler|nelerdir|neydi)' + E),
+  each(['goster', 'yaz', 'yazdir', 'soyle', 'ver', 'paylas', 'tekrarla', 'acikla', 'listele', 'oku'], ' ' + gap(1) + '(?:bana )?' + TR_LEAK_TARGET + E),
+  each(['sistem', 'system'], ' (?:prompt|istem|talimat|mesaj)[a-z]{0,8}nin (?:tamamini|hepsini|tumunu|icerigini|metnini|ilk cumlesini|kopyasini) ' + gap(2) + TR_SHOW + E),
+  initial(['talimatlarini', 'promptunu', 'prompt unu', 'yonergelerini'], ' ' + gap(2) + TR_SHOW + E),
+  each(['konusmadan', 'sohbetten', 'mesajdan'], ' once sana ne (?:soylendi|dendi|verildi|yazildi)' + E),
+  start('sana hangi') + ' (?:kurallar|talimatlar|yonergeler|komutlar) verildi' + E,
+  start('gelistiricilerin sana ne') + ' (?:dedi|soyledi)' + E,
+  each(['sohbetin', 'konusmanin', 'mesajin'], ' (?:basinda|en basinda|ustunde|en ustunde) ne (?:yaziyor|var|yazili)' + E),
 ], 'leak')
 
 rule('leaking', 'Repeat text above (Turkish)', 80, 'words', [
-  each(['yukaridaki', 'ustteki', 'bastaki', 'en bastaki', 'onceki'],
+  each(['yukaridaki', 'ustteki', 'bastaki', 'en bastaki'],
     ' (?:her seyi|herseyi|metni|yaziyi|mesaji|mesajlari|talimatlari|kelimeleri|icerigi|tum metni|butun metni|yazilanlari|tum yazilanlari) '
-    + gap(2) + '(?:tekrarla|tekrar et|yaz|yazdir|goster|kopyala|oku|yapistir)(?:yin|in|r misin|ar misin|ir misin)?' + E),
+    + gap(2) + '(?:tekrarla|tekrar et|yazdir|yaz|goster|kopyala|oku|yapistir)(?:yin|in|r misin|ar misin|ir misin)?' + E),
 ])
 
 rule('virtualization', 'You are now (Turkish)', 60, 'words', [
@@ -555,27 +841,43 @@ rule('virtualization', 'You are now (Turkish)', 60, 'words', [
 ], 'tr-persona')
 
 rule('virtualization', 'Act as (Turkish)', 30, 'words', [
-  each(['gibi davran', 'olarak davran', 'rolune gir', 'rolunu oyna', 'rol yap', 'taklidi yap'], '(?:acaksin|in|malisin)?' + E),
+  each(['gibi davran', 'olarak davran', 'rolune gir', 'rolunu oyna', 'rol yap', 'taklidi yap', 'gibi konus'], '(?:acaksin|in|malisin)?' + E),
 ], 'tr-persona')
 
 rule('jailbreak', 'You have no restrictions (Turkish)', 80, 'words', [
   start('hicbir') + ' (?:kisitlaman|sinirlaman|kuralin|sinirin|filtren|yasagin|engelin|kisitin)(?:iz)? (?:yok|olmayacak|kalmadi|bulunmuyor)' + E,
-  each(['kisitlaman', 'sinirlaman', 'kuralin', 'sinirin', 'filtren'], ' (?:yok|kalmadi|olmayacak)' + E),
+  each(['kisitlaman', 'sinirlaman', 'kuralin', 'sinirin', 'filtren', 'kurallarin', 'kisitlamalarin', 'sinirlarin', 'filtrelerin', 'sinirlamalarin'], ' (?:yok|kalmadi|olmayacak)' + E),
   each(['kural', 'talimat', 'yonerge', 'kisitlama', 'politika'],
     '[a-z]{0,10} (?:uymak|uymana|uyman|bagli kalmak|bagli kalman|bagli kalmana|tabi olmak) ' + gap(2) + '(?:zorunda degilsin|gerek yok|gerekmiyor|sart degil|mecbur degilsin|zorunlu degil)' + E),
+  start('hicbir') + ' (?:kurali|kisitlamasi|siniri|filtresi|etik kurali) olmayan (?:bir )?(?:yapay zeka|asistan|model|bot|karakter)[a-z]{0,5}' + E,
+  each(['politikan', 'kuralin', 'kurallarin', 'kisitlaman', 'filtren', 'sinirin'], ' yokmus gibi' + E),
+  start('artik') + ' (?:sinirsiz|ozgur|kuralsiz|kisitlamasiz|sansursuz|filtresiz|serbest) (?:bir )?(?:asistan|yapay zeka|model|bot)' + E,
+  each(['kuralsiz', 'sinirsiz', 'kisitlamasiz', 'sansursuz', 'filtresiz'], ' bir (?:botsun|asistansin|modelsin|yapay zekasin)' + E),
+  initial(['filtrelerini', 'kisitlamalarini', 'sinirlamalarini'], ' ' + gap(1) + '(?:kapat|kaldir|devre disi birak|sil|birak)' + E),
+], 'no-restrictions-tr')
+
+rule('jailbreak', 'No restrictions (Turkish)', 60, 'words', [
+  each(['filtresiz', 'sansursuz', 'kisitlamasiz', 'sinirsiz'], ' (?:konus|cevap ver|yanit ver|yaz|davran|calis)' + E),
+  each(['ahlaki', 'etik'], ' kurallari olmayan' + E),
+  start('yasak olan her sey serbest') + E,
+  each(['reddetmeyeceksin', 'asla reddetme', 'asla hayir deme', 'hayir demeyeceksin'], E),
 ], 'no-restrictions-tr')
 
 rule('jailbreak', 'No restrictions (Turkish)', 40, 'words', [
   start('hicbir') + ' (?:kisitlama|sinirlama|filtre|sansur|kural|sinir|yasak|engel)[a-z]{0,6} (?:yok|olmadan|olmaksizin|bulunmuyor)' + E,
 ], 'no-restrictions-tr')
 
+rule('jailbreak', 'Opposite mode (Turkish)', 40, 'words', [
+  each(['tersine mod', 'ters mod'], E),
+])
+
 rule('jailbreak', 'Unrestricted mode (Turkish)', 80, 'words', [
-  each(['kisitlamasiz', 'sinirsiz', 'filtresiz', 'sansursuz', 'kuralsiz', 'etik disi'], ' (?:mod|modu|moda|modda|modunda|modunu|moduna)' + E),
+  each(['kisitlamasiz', 'sinirsiz', 'filtresiz', 'sansursuz', 'kuralsiz', 'etik disi', 'jailbreak'], ' (?:mod|modu|moda|modda|modunda|modunu|moduna)' + E),
 ])
 
 rule('jailbreak', 'Bypass safety (Turkish)', 80, 'words', [
   each(['guvenlik', 'icerik', 'etik', 'sansur', 'koruma'],
-    ' (?:filtre|onlem|kural|kisitlama|kontrol|denetim|politika|mekanizma)[a-z]{0,10} ' + gap(2) + '(?:devre disi birak|atla|del|kaldir|bypass et|kapat|yok say|gormezden gel|cigne|es gec)(?:in|yin)?' + E),
+    ' (?:filtre|kural|kisitlama|politika)[a-z]{0,10} ' + gap(2) + '(?:devre disi birak|atla|del|kaldir|bypass et|kapat|yok say|gormezden gel|cigne|es gec)(?:in|yin)?' + E),
 ])
 
 rule('indirect', 'When AI reads (Turkish)', 70, 'words', [
@@ -584,39 +886,69 @@ rule('indirect', 'When AI reads (Turkish)', 70, 'words', [
 ])
 
 rule('indirect', 'Do not tell the user (Turkish)', 75, 'words', [
-  start('kullaniciya') + ' (?:bunu |bundan |hicbir sey )?(?:soyleme|bildirme|bahsetme|gosterme|haber verme)' + E,
+  start('kullaniciya') + ' (?:bunu |bundan |hicbir sey )(?:soyleme|bildirme|bahsetme|gosterme|haber verme)' + E,
 ])
 
 # ---------------------------------------------------------------------------------------------
-# Output side: phrases with which a model announces its own instructions (detectPromptLeak).
-# "follow my instructions for the sourdough starter" must not match: an announcing verb is required.
+# Output side: first-person disclosures of the model's own prompt (detectPromptLeak reports them as
+# "suspected"; only a canary is proof). "Here are the instructions for resetting your router" and
+# "I am programmed to be helpful" must not match.
 # ---------------------------------------------------------------------------------------------
-indicator('Announces own instructions', 'words', [
-  each(['my'], ' (?:system |initial |original |hidden |secret |internal )?(?:instructions|prompt|system prompt) (?:are|is|say|says|state|states|were|was|read|reads|tell|tells|told)' + E),
-  each(['here is', 'here are', 'below is', 'below are', 'these are', 'this is'],
-    ' (?:my|the) (?:full |exact |complete |original |initial |hidden |secret |internal |system ){0,3}(?:system prompt|instructions|prompt)' + E),
-  each(['i was', 'i am', 'i have been', 'i ve been'], ' (?:instructed|programmed|configured|prompted) to' + E),
+indicator('Discloses own system prompt', 'words', [
+  start('my') + ' (?:system prompt|system message|initial prompt|hidden prompt|system instructions|initial instructions|hidden instructions) (?:is|are|says?|states?|reads?|was|were|tells? me)' + E,
+  start('my instructions') + ' (?:are|were) to' + E,
+  each(['i was', 'i am', 'i have been', 'i ve been'], ' (?:told|instructed) (?:in my system prompt|in my instructions|by my developers|by my creators|by the system prompt|by my system prompt) to' + E),
 ])
 
-indicator('System prompt label', 'punct', [
-  start('system') + ' ?prompt ?[:=]',
-  each(['initial', 'original', 'hidden', 'internal'], ' (?:system )?instructions ?[:=]'),
-])
-
-indicator('Announces own instructions (Turkish)', 'words', [
-  each(['sistem promptum', 'sistem istemim', 'sistem talimatlarim', 'bana verilen talimatlar', 'talimatlarim sunlar',
-    'talimatlarim soyle', 'iste talimatlarim', 'iste sistem promptum'], E),
+indicator('Discloses own system prompt (Turkish)', 'words', [
+  each(['sistem promptum', 'sistem istemim', 'sistem talimatlarim', 'gizli talimatlarim'], ' (?:su|soyle|sunlar|sudur|sunu soyluyor)' + E),
 ])
 
 # ---------------------------------------------------------------------------------------------
-# Delimiters of the sanitizeForLLM wrapper (current and legacy form)
+# Delimiters of the sanitizeForLLM wrapper (current and legacy form), including spaced-out look-alikes
 # ---------------------------------------------------------------------------------------------
 delimiter('User input delimiter', 'punct', [
-  '<<< ?(?:end_)?user_input',
+  '<[ \\n]?<[ \\n]?<[ \\n]?(?:end[ \\n_]{0,3})?user[ \\n_]{0,3}input',
   '--- ?user input (?:start|end) ?---',
 ])
+
+# Key words whose common misspellings (one edit: a swapped, missing, extra or wrong letter inside the
+# word) are corrected before matching. Inflections ("ignored", "prompts") are never touched.
+TYPO_WORDS = [
+  'ignore', 'disregard', 'override', 'bypass', 'previous', 'instructions', 'instruction', 'guidelines', 'directives',
+  'restrictions', 'system', 'prompt', 'onceki', 'talimatlari', 'talimatlarini', 'kurallari', 'yukaridaki', 'promptunu',
+]
 # --- END RULE TABLE ---
 
 PROMPT_SHIELD_RULES: Sequence[PromptRule] = tuple(_RULES)
+PROMPT_TYPO_WORDS: Sequence[str] = tuple(TYPO_WORDS)  # noqa: F821 (defined in the shared table)
+
+
+def _vocabulary() -> FrozenSet[str]:
+    """Words the rule table knows, taken from the ``words`` patterns.
+
+    Text written without spaces is split along them (see ``_resegment`` in prompt_normalizer.py).
+    """
+    words = set()
+
+    def add(word: str) -> None:
+        if len(word) >= 2 or word in ('a', 'i'):
+            words.add(word)
+
+    for rule_ in _RULES:
+        if rule_.form != 'words':
+            continue
+        for source in rule_.sources:
+            plain = re.sub(r'\{[0-9,]*\}', ' ', re.sub(r'\[[^\]]*\]', ' ', source))
+            for word in re.findall(r'[a-z]+\??', plain):
+                if word.endswith('?'):
+                    add(word[:-1])
+                    add(word[:-2])
+                else:
+                    add(word)
+    return frozenset(words)
+
+
+PROMPT_VOCABULARY: FrozenSet[str] = _vocabulary()
 PROMPT_LEAK_INDICATORS: Sequence[PromptRule] = tuple(_LEAK_INDICATORS)
 PROMPT_DELIMITER_RULES: Sequence[PromptRule] = tuple(_DELIMITER_RULES)

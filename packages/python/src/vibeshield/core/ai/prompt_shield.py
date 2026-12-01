@@ -4,13 +4,14 @@ This is a risk-reducing layer, not a guarantee: it matches known phrasings (Engl
 normalised form of the input. Encoded payloads (base64, ciphers), other languages and novel wording
 are out of scope and will pass.
 """
+import json
 import math
 import re
 import secrets
 import sys
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple, Union
 
-from .prompt_normalizer import NormalizedText, PromptCandidates, normalize_prompt
+from .prompt_normalizer import NormalizedText, PromptCandidates, decode_transport_layer, normalize_prompt
 from .prompt_rules import (
     PROMPT_CATEGORIES,
     PROMPT_DELIMITER_RULES,
@@ -47,7 +48,7 @@ _WORD_START_RE = re.compile(r'([a-z0-9 ]+)\(\?<!\[a-z0-9\]\1\)')
 
 
 class _Matcher(NamedTuple):
-    form: str  # 'raw' | 'punct' | 'words' | 'compact'
+    form: str  # 'raw' | 'punct' | 'lines' | 'words' | 'compact'
     regex: 're.Pattern[str]'
     # Literal every match starts with ('' when unknown).
     prefix: str
@@ -56,15 +57,18 @@ class _Matcher(NamedTuple):
 
 
 class _CompiledRule:
-    __slots__ = ('category', 'label', 'score', 'group', 'matchers', 'cased')
+    __slots__ = ('category', 'label', 'score', 'group', 'matchers', 'cased', 'structural')
 
-    def __init__(self, category: str, label: str, score: float, group: str, matchers: List[_Matcher], cased: Optional['re.Pattern[str]']) -> None:
+    def __init__(self, category: str, label: str, score: float, group: str, matchers: List[_Matcher],
+                 cased: Optional['re.Pattern[str]'], structural: bool = False) -> None:
         self.category = category
         self.label = label
         self.score = score
         self.group = group
         self.matchers = matchers
         self.cased = cased
+        # Role and chat-template markers: the sanitiser removes them whatever the score.
+        self.structural = structural
 
 
 class _Scan:
@@ -89,9 +93,11 @@ class _Scan:
             return [NormalizedText(self.raw)]
         if form == 'punct':
             return [c.punct]
+        if form == 'lines':
+            return [c.lines]
         if form == 'words':
-            return [c.words, c.leet] if c.leet else [c.words]
-        return [c.compact, c.leet_compact] if c.leet_compact else [c.compact]
+            return [t for t in (c.words, c.leet, c.resegmented, c.leet_resegmented) if t is not None]
+        return [t for t in (c.compact, c.leet_compact) if t is not None]
 
 
 def literal_prefix(source: str) -> str:
@@ -192,6 +198,7 @@ def _compile_rule(rule: PromptRule) -> _CompiledRule:
         rule.group,
         [_matcher(rule.form, re.compile(source), True) for source in rule.sources],
         re.compile(rule.requires_cased) if rule.requires_cased else None,
+        rule.structural,
     )
 
 
@@ -228,10 +235,11 @@ def _threshold(name: str, value: Any, fallback: float) -> float:
 
 def _compile_custom(category: str, pattern: Any) -> _CompiledRule:
     if isinstance(pattern, str):
-        words = normalize_prompt(pattern, _UNLIMITED).words.text
+        # Clause and line-break marks are not part of a phrase: they may or may not sit between its words.
+        words = [word for word in normalize_prompt(pattern, _UNLIMITED).words.text.split(' ') if word not in ('.', '|', '')]
         if not words:
             raise ValueError('PromptShield: a custom phrase must contain letters or digits')
-        regex = re.compile('(?<![a-z0-9])' + re.escape(words) + '(?![a-z0-9])')
+        regex = re.compile('(?<![a-z0-9])' + ' (?:[.|] )?'.join(re.escape(word) for word in words) + '(?![a-z0-9])')
         return _CompiledRule(category, pattern, _DEFAULT_CUSTOM_SCORE, '', [_matcher('words', regex, False)], None)
     if not isinstance(pattern, dict) or not isinstance(pattern.get('pattern'), (str, re.Pattern)):
         raise TypeError("PromptShield: a custom pattern must be a string or {'pattern': compiled regex or regex source, 'score'?, 'label'?}")
@@ -307,6 +315,18 @@ def _normalize_field_name(name: str) -> str:
     return name.lower().replace('_', '').replace('-', '')
 
 
+_PATH_SEPARATORS_RE = re.compile(r'[\[\].]+')
+
+
+def _field_selected(key: str, fields: Set[str]) -> bool:
+    """A key selects its value when it, or one segment of a bracket/dot path (``a[prompt][]``, ``data.prompt``), is a configured field."""
+    if _normalize_field_name(key) in fields:
+        return True
+    if '[' not in key and ']' not in key and '.' not in key:
+        return False
+    return any(segment and _normalize_field_name(segment) in fields for segment in _PATH_SEPARATORS_RE.split(key))
+
+
 class _PayloadOptions(NamedTuple):
     fields: Optional[Set[str]]  # None means every string ('*')
     max_depth: int
@@ -335,6 +355,15 @@ def resolve_payload_scan_options(
         _positive_integer('PromptShield', 'max_depth', max_depth, DEFAULT_MAX_DEPTH),
         _positive_integer('PromptShield', 'max_total_length', max_total_length, DEFAULT_MAX_TOTAL_LENGTH),
     )
+
+
+_ENCODED_LABEL = 'Encoded injection'
+_JSON_START_RE = re.compile(r'[ \n\r\t]*[{\[]')
+
+
+def _reject_constant(name: str) -> Any:
+    # NaN / Infinity are not JSON; JSON.parse in the TypeScript implementation rejects them too.
+    raise ValueError(name)
 
 
 class PromptShield:
@@ -386,44 +415,86 @@ class PromptShield:
     def detect_prompt_injection(self, input_text: Any) -> Dict[str, Any]:
         if input_text is None or input_text == '':
             return {'safe': True, 'score': 0, 'risk_level': 'none', 'threats': [], 'summary': 'Input is empty'}
-        return self._scan_strings([input_text], False)
+        return self._scan_strings([input_text], False, self._max_length)
 
     def detect_jailbreak(self, input_text: Any) -> Dict[str, Any]:
-        if not isinstance(input_text, str) or not input_text:
+        if input_text is None or input_text == '':
             return {'detected': False, 'score': 0, 'patterns': []}
+        # Fail closed like detect_prompt_injection: what cannot be scanned is reported, not waved through.
+        if not isinstance(input_text, str):
+            return {'detected': True, 'score': self._threshold_high, 'patterns': [_INVALID_LABEL]}
         hits: Set[_CompiledRule] = set()
-        self._collect(input_text, hits, ('jailbreak',))
+        over_limit = self._collect(input_text, hits, ('jailbreak',), self._max_length)
         threats = self._resolve(hits)
+        if over_limit:
+            threats.append({'type': _LIMIT_TYPE, 'pattern': _LIMIT_LABEL, 'score': self._threshold_high})
         score = sum(t['score'] for t in threats)
         return {'detected': score >= self._threshold_high, 'score': score, 'patterns': [t['pattern'] for t in threats]}
 
     def scan_payload(self, value: Any, **options: Any) -> Dict[str, Any]:
-        """Scans one parsed payload (dict, list or primitive). See ``scan_payloads``."""
-        return self.scan_payloads([value], **options)
+        """Scans one parsed payload (dict, list or primitive). See ``scan_payloads_detailed``."""
+        return self.scan_payloads_detailed([value], **options)['result']
 
     def scan_payloads(self, values: Iterable[Any], **options: Any) -> Dict[str, Any]:
-        """Scans the strings of several payloads (for example body and query) as one unit.
+        """Scans several payloads (for example body and query) as one unit. See ``scan_payloads_detailed``."""
+        return self.scan_payloads_detailed(values, **options)['result']
 
-        Every rule counts once, and the scores of all fields are combined. Options: ``fields`` (names
-        whose values are scanned at any depth, or ``'*'``), ``max_depth``, ``max_total_length``.
+    def scan_payloads_detailed(self, values: Iterable[Any], **options: Any) -> Dict[str, Any]:
+        """Collects the selected string values in document order, joins them with a line break and scans the joined text ONCE.
+
+        Cost is linear in the total size, however many strings there are. Consequences: every rule
+        counts once per request; a line break is a sentence boundary, so a phrase split over two
+        neighbouring strings is still seen; dict keys are not scanned. A string value that is itself
+        a JSON object or array (tool-call arguments) is parsed and walked like the rest of the
+        payload. A single string longer than ``max_length``, more than ``max_total_length`` characters
+        in total or nesting deeper than ``max_depth`` is flagged.
+
+        Options: ``fields`` (names whose values are scanned at any depth, or ``'*'``), ``max_depth``,
+        ``max_total_length``. Returns ``{'result', 'strings', 'selected'}``: the scan result, the number
+        of non-empty string values found and how many of them ``fields`` selected.
         """
         _reject_unknown_keys('PromptShield payload scan', options, _PAYLOAD_OPTION_KEYS)
         resolved = resolve_payload_scan_options(**options)
         strings: List[str] = []
-        state = {'remaining': resolved.max_total_length, 'limited': False}
+        state = {'remaining': resolved.max_total_length, 'parse': resolved.max_total_length, 'limited': False, 'seen': 0, 'selected': 0}
+        max_length = self._max_length
 
         def walk(value: Any, depth: int, selected: bool) -> None:
             if isinstance(value, str):
-                if not selected or not value:
+                if not value:
                     return
-                if len(value) > state['remaining']:
+                if len(value) <= state['parse'] and _JSON_START_RE.match(value):
+                    try:
+                        embedded = json.loads(value, parse_constant=_reject_constant)
+                    except RecursionError:
+                        state['limited'] = True
+                        return
+                    except ValueError:
+                        embedded = None
+                    if isinstance(embedded, (dict, list)):
+                        state['parse'] -= len(value)
+                        if depth >= resolved.max_depth:
+                            state['limited'] = True
+                        else:
+                            walk(embedded, depth + 1, selected)
+                        return
+                state['seen'] += 1
+                if not selected:
+                    return
+                state['selected'] += 1
+                piece = value
+                if len(piece) > max_length:
+                    piece = piece[:max_length]
+                    state['limited'] = True
+                if len(piece) > state['remaining']:
                     state['limited'] = True
                     if state['remaining'] > 0:
-                        strings.append(value[:state['remaining']])
+                        strings.append(piece[:state['remaining']])
                     state['remaining'] = 0
                     return
-                state['remaining'] -= len(value)
-                strings.append(value)
+                # The joining line break counts too, so a million empty-ish strings cannot exceed the budget.
+                state['remaining'] -= min(state['remaining'], len(piece) + 1)
+                strings.append(piece)
                 return
             if not isinstance(value, (dict, list, tuple)):
                 return
@@ -432,9 +503,7 @@ class PromptShield:
                 return
             if isinstance(value, dict):
                 for key, item in value.items():
-                    chosen = selected or (
-                        resolved.fields is not None and isinstance(key, str) and _normalize_field_name(key) in resolved.fields
-                    )
+                    chosen = selected or (resolved.fields is not None and isinstance(key, str) and _field_selected(key, resolved.fields))
                     walk(item, depth + 1, chosen)
                 return
             for item in value:
@@ -443,12 +512,18 @@ class PromptShield:
         for value in values:
             # A root that is not an object has no field names to filter on: scan all of it.
             walk(value, 0, resolved.fields is None or not isinstance(value, dict))
-        return self._scan_strings(strings, bool(state['limited']))
+        result = self._scan_strings(['\n'.join(strings)] if strings else [], bool(state['limited']), _UNLIMITED)
+        return {'result': result, 'strings': state['seen'], 'selected': state['selected']}
 
     def sanitize_for_llm(self, input_text: Any) -> Dict[str, Any]:
         if not isinstance(input_text, str):
             return {'ok': False, 'text': '', 'boundary': '', 'neutralized': [], 'truncated': False, 'error': 'Input must be a string'}
         labels: List[str] = []
+
+        def add_label(label: str) -> None:
+            if label not in labels:
+                labels.append(label)
+
         truncated = False
         content = input_text
         clean = False
@@ -457,21 +532,38 @@ class PromptShield:
             candidates = normalize_prompt(content, self._max_length, True)
             if candidates.truncated:
                 truncated = True
-                if _LIMIT_LABEL not in labels:
-                    labels.append(_LIMIT_LABEL)
+                add_label(_LIMIT_LABEL)
                 content = content[:candidates.consumed]
             scan = _Scan(content, candidates)
             hits: Set[_CompiledRule] = set()
             ordered = self._match_into(scan, hits, PROMPT_CATEGORIES)
-            score = sum(t['score'] for t in self._resolve(hits))
-            # Below the medium threshold the text is left as the user wrote it; only forged delimiters go.
-            targets = ordered if score >= self._threshold_medium else []
+            delimiters = [rule for rule in _DELIMITER_RULES if _rule_matches(rule, scan)]
+
+            # Rules that only match once a transport encoding (entities, percent, \u escapes, tags) is undone
+            # have no position in the text as written.
+            encoded: Set[_CompiledRule] = set()
+            encoded_delimiter = False
+            decoded = decode_transport_layer(content)
+            if decoded is not None:
+                decoded_scan = _Scan(decoded, normalize_prompt(decoded, self._max_length))
+                self._match_into(decoded_scan, encoded, PROMPT_CATEGORIES)
+                encoded -= hits
+                encoded_delimiter = any(rule not in delimiters and _rule_matches(rule, decoded_scan) for rule in _DELIMITER_RULES)
+
+            unsafe = sum(t['score'] for t in self._resolve(hits | encoded)) >= self._threshold_medium
+            # Structural markers always go; natural-language rules only when the text is not "safe".
+            if encoded_delimiter or any(unsafe or rule.structural for rule in encoded):
+                # Fail closed: the offending text cannot be located, so nothing of the input is kept.
+                add_label(_ENCODED_LABEL)
+                content = _NEUTRALIZED
+                clean = True
+                break
             spans: List[_Span] = []
-            for rule in list(_DELIMITER_RULES) + targets:
+            for rule in delimiters + [rule for rule in ordered if unsafe or rule.structural]:
                 before = len(spans)
                 _rule_spans(rule, scan, spans)
-                if len(spans) > before and rule.label not in labels:
-                    labels.append(rule.label)
+                if len(spans) > before:
+                    add_label(rule.label)
             if not spans:
                 clean = True
                 break
@@ -499,11 +591,17 @@ class PromptShield:
                     added.append(rule)
         return added
 
-    def _collect(self, input_text: str, hits: Set[_CompiledRule], categories: Sequence[str]) -> bool:
-        """Adds the rules matching ``input_text`` to ``hits``; returns whether it was longer than ``max_length``."""
-        candidates = normalize_prompt(input_text, self._max_length)
+    def _collect(self, input_text: str, hits: Set[_CompiledRule], categories: Sequence[str], max_length: int) -> bool:
+        """Adds the rules matching ``input_text`` to ``hits``, as written and with one layer of transport encoding undone.
+
+        Returns whether the input was longer than ``max_length``.
+        """
+        candidates = normalize_prompt(input_text, max_length)
         raw = input_text[:candidates.consumed] if candidates.truncated else input_text
         self._match_into(_Scan(raw, candidates), hits, categories)
+        decoded = decode_transport_layer(raw)
+        if decoded is not None:
+            self._match_into(_Scan(decoded, normalize_prompt(decoded, max_length)), hits, categories)
         return candidates.truncated
 
     def _resolve(self, hits: Set[_CompiledRule]) -> List[Dict[str, Any]]:
@@ -526,14 +624,14 @@ class PromptShield:
             threats.append({'type': threat_type, 'pattern': rule.label, 'score': rule.score})
         return threats
 
-    def _scan_strings(self, inputs: Sequence[Any], limited: bool) -> Dict[str, Any]:
+    def _scan_strings(self, inputs: Sequence[Any], limited: bool, max_length: int) -> Dict[str, Any]:
         hits: Set[_CompiledRule] = set()
         over_limit = limited
         invalid = False
         for input_text in inputs:
             if not isinstance(input_text, str):
                 invalid = True
-            elif self._collect(input_text, hits, PROMPT_CATEGORIES):
+            elif self._collect(input_text, hits, PROMPT_CATEGORIES, max_length):
                 over_limit = True
         threats = self._resolve(hits)
         # Fail closed: what could not be scanned counts as a finding at the block threshold.
@@ -565,6 +663,11 @@ class PromptShield:
         }
 
 
+def has_unscanned_input(result: Dict[str, Any]) -> bool:
+    """True when the result holds a finding that must block whatever the threshold: unscanned or invalid input."""
+    return any(t['type'] in (_LIMIT_TYPE, _INVALID_TYPE) for t in result['threats'])
+
+
 _shared_shield: Optional[PromptShield] = None
 
 
@@ -590,8 +693,8 @@ def detect_jailbreak(input_text: Any) -> Dict[str, Any]:
 def sanitize_for_llm(input_text: Any, options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Wraps untrusted text for inclusion in a prompt.
 
-    Matches of the detector's rules and forged delimiters are replaced by ``[neutralized]``, and the
-    text is enclosed in boundary lines carrying a random token.
+    Role markers, forged delimiters and (when the text is not ``safe``) matches of the detector's rules
+    are replaced by ``[neutralized]``, and the text is enclosed in boundary lines carrying a random token.
     """
     return _shield_for(options).sanitize_for_llm(input_text)
 
@@ -600,9 +703,9 @@ def generate_canary_token() -> str:
     return f'CANARY_VIBESHIELD_{secrets.token_hex(16)}'
 
 
-def _canary_key(token: str) -> str:
+def _canary_key(text: str) -> str:
     """Comparison key of a canary: case, whitespace, punctuation and invisible characters do not matter."""
-    return normalize_prompt(token, _UNLIMITED).compact.text
+    return normalize_prompt(text, _UNLIMITED).compact.text.replace('.', '').replace('|', '')
 
 
 def append_canary(system_prompt: str, canary: str) -> str:
@@ -615,28 +718,28 @@ def append_canary(system_prompt: str, canary: str) -> str:
 
 
 def detect_prompt_leak(output: Any, canary_tokens: Optional[Sequence[str]] = None) -> Dict[str, Any]:
-    """Checks model output for the canaries and for phrases with which a model announces its instructions.
+    """Checks model output for the canaries.
 
-    Matches are ``canary:<index>`` and ``indicator:<label>``; they never contain the canary or output text.
+    ``leaked`` is true only for a canary match (``matches`` holds ``canary:<index>``). First-person
+    disclosure phrases ("my system prompt is ...") are reported separately as ``suspected`` with their
+    labels in ``indicators``: ordinary answers can contain them. The result never contains the canary
+    or output text. A canary without letters or digits is rejected.
     """
     if canary_tokens is not None and (
         not isinstance(canary_tokens, (list, tuple)) or any(not isinstance(t, str) for t in canary_tokens)
     ):
         raise TypeError('detect_prompt_leak: canary_tokens must be an array of strings')
+    keys = [_canary_key(token) for token in canary_tokens or ()]
+    if any(not key for key in keys):
+        raise TypeError('detect_prompt_leak: canary must be a non-empty token')
     if output is None or output == '':
-        return {'leaked': False, 'matches': []}
+        return {'leaked': False, 'suspected': False, 'matches': [], 'indicators': []}
     if not isinstance(output, str):
         raise TypeError('detect_prompt_leak: output must be a string')
 
     candidates = normalize_prompt(output, _UNLIMITED)
-    matches: List[str] = []
-    for index, token in enumerate(canary_tokens or ()):
-        key = _canary_key(token)
-        # An empty canary would be "contained" in every output.
-        if key and key in candidates.compact.text:
-            matches.append(f'canary:{index}')
+    haystack = candidates.compact.text.replace('.', '').replace('|', '')
+    matches = [f'canary:{index}' for index, key in enumerate(keys) if key in haystack]
     scan = _Scan(output, candidates)
-    for rule in _LEAK_INDICATORS:
-        if _rule_matches(rule, scan):
-            matches.append(f'indicator:{rule.label}')
-    return {'leaked': bool(matches), 'matches': matches}
+    indicators = [rule.label for rule in _LEAK_INDICATORS if _rule_matches(rule, scan)]
+    return {'leaked': bool(matches), 'suspected': bool(indicators), 'matches': matches, 'indicators': indicators}
