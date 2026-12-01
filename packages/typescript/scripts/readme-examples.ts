@@ -95,7 +95,6 @@ export function checkReadmeTypeScript(): { checked: number; errors: string[] } {
       lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
       types: ['node'],
       typeRoots: [join(PACKAGE_ROOT, 'node_modules/@types')],
-      baseUrl: dir,
       paths: { 'vibeshield-core': [join(PACKAGE_ROOT, 'src/index.ts')] },
     });
     const errors: string[] = [];
