@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { packageBin } from '../scripts/package-bin.js';
 
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-const cli = join(packageRoot, 'node_modules', 'dependency-cruiser', 'bin', 'dependency-cruise.mjs');
+const cli = packageBin('dependency-cruiser', 'depcruise');
 const config = join(packageRoot, '.dependency-cruiser.cjs');
 
 function cruise(cwd: string, target: string) {
