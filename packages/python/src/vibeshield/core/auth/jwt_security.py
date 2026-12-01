@@ -62,7 +62,7 @@ def enforce_jwt_security(secret: str | None) -> dict:
             )
         else:
             # Development: detailed output for developer feedback
-            logger.error(f"\n⚠️  [VIBESHIELD JWT SECURITY CHECK FAILED] ⚠️")
+            logger.error("\n⚠️  [VIBESHIELD JWT SECURITY CHECK FAILED] ⚠️")
             logger.error(f"Tracking ID: {tracking_id}")
             logger.error("Errors:")
             for err in validation["errors"]:
@@ -80,7 +80,7 @@ def enforce_jwt_security(secret: str | None) -> dict:
 
     # Valid but may have warnings
     if validation["warnings"] and not prod:
-        logger.warning(f"\n⚠️  [VIBESHIELD JWT SECURITY WARNINGS] ⚠️")
+        logger.warning("\n⚠️  [VIBESHIELD JWT SECURITY WARNINGS] ⚠️")
         logger.warning(f"Tracking ID: {tracking_id}")
         for warn in validation["warnings"]:
             logger.warning(f"  ⚠️  {warn}")
