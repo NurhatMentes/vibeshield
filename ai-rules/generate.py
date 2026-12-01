@@ -79,7 +79,7 @@ def problems() -> List[str]:
     listed = {path.relative_to(ROOT).as_posix() for path in expected}
     for path in ROOT.rglob("*"):
         relative = path.relative_to(ROOT).as_posix()
-        if path.is_file() and not relative.startswith("master/") and relative not in listed and relative not in ("README.md", "generate.py"):
+        if path.is_file() and "__pycache__" not in path.parts and not relative.startswith("master/") and relative not in listed and relative not in ("README.md", "generate.py"):
             found.append(f"not generated from the master file: {relative}")
     return found
 

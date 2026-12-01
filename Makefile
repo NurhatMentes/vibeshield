@@ -48,7 +48,7 @@ docs:
 
 coverage:
 	cd $(TS) && npm run test:coverage
-	cd $(PY) && $(PYTHON) -m pytest --cov --cov-report=term-missing:skip-covered
+	cd $(PY) && $(PYTHON) -m pytest -m "not timing" --cov --cov-report=term-missing:skip-covered
 
 clean:
 	rm -rf $(TS)/dist $(TS)/coverage $(PY)/build $(PY)/dist $(PY)/htmlcov $(PY)/.coverage
