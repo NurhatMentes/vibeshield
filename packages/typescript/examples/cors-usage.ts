@@ -30,9 +30,9 @@ console.log('Valid:', reflectResult.valid);
 console.log('Errors:', reflectResult.errors);
 console.log();
 
-// === CASE 3: Subdomain wildcard over a public suffix, unanchored RegExp ===
-console.log('=== CASE 3: Over-Broad Wildcards ===');
-const broadResult = validateCorsConfig({ allowedOrigins: ['https://*.vercel.app', /example\.com$/] }, production);
+// === CASE 3: Subdomain wildcard over a hosting domain, regular-expression origin (never accepted) ===
+console.log('=== CASE 3: Over-Broad Wildcard And Regular-Expression Origin ===');
+const broadResult = validateCorsConfig({ allowedOrigins: ['https://*.vercel.app', /example\.com$/ as never] }, production);
 console.log('Valid:', broadResult.valid);
 console.log('Errors:', broadResult.errors);
 console.log();
