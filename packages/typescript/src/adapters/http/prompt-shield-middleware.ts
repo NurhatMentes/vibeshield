@@ -1,6 +1,7 @@
 import {
   PromptShield,
   generateCanaryToken,
+  hasUnscannedInput,
   resolvePayloadScanOptions,
 } from '../../core/ai/prompt-shield.js';
 import type { PromptShieldOptions, PromptShieldResult } from '../../core/ai/prompt-shield.js';
@@ -69,8 +70,9 @@ function pairsToObject(params: URLSearchParams): Record<string, string | string[
   return out;
 }
 
-/** Parses raw body text. Returns `undefined` when it cannot be parsed. */
-function parseBody(kind: BodyKind, text: string): { value: unknown } | undefined {
+/** Parses raw body text (a leading byte-order mark is ignored). Returns `undefined` when it cannot be parsed. */
+function parseBody(kind: BodyKind, raw: string): { value: unknown } | undefined {
+  const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
   if (kind === 'form') return { value: pairsToObject(new URLSearchParams(text)) };
   try {
     return { value: JSON.parse(text) };
@@ -157,12 +159,24 @@ export function promptShieldMiddleware(options: PromptShieldMiddlewareOptions = 
     throw new TypeError('promptShieldMiddleware: onDetection must be a function');
   }
 
+  let warned = false;
+
   /** Scans the payloads and decides. Returns the rejection, or `undefined` to continue. */
   const decide = (payloads: unknown[], req: any): Rejection | undefined => {
-    const result = shield.scanPayloads(payloads, scanOptions);
+    const report = shield.scanPayloadsDetailed(payloads, scanOptions);
+    const result = report.result;
+    if (report.strings > 0 && report.selected === 0 && !warned) {
+      warned = true;
+      // Once per middleware instance; no request data in the message.
+      console.warn(
+        "[VibeShield] promptShieldMiddleware: a request contained text, but none of it is in the configured fields, so nothing was scanned. "
+        + "Field names are matched exactly (ignoring case, '_' and '-'); object keys are never scanned. Set `fields` to the names your API uses, or to '*'.",
+      );
+    }
     attach(req, 'promptShieldCanary', generateCanaryToken());
     attach(req, 'promptShieldResult', result);
-    if (result.score < threshold) return undefined;
+    // Input that could not be scanned (over a limit, or not text) blocks whatever the threshold.
+    if (result.score < threshold && !hasUnscannedInput(result)) return undefined;
     if (onDetection) {
       try {
         const pending: unknown = onDetection(result, req);
@@ -192,20 +206,21 @@ export function promptShieldMiddleware(options: PromptShieldMiddlewareOptions = 
       // Allowed through; whatever a parser (for example multer) left in req.body is still scanned.
       return { payloads: isBytes || body === undefined || body === null ? [] : [body] };
     }
-    if (body === undefined || body === null) {
+    if (body === undefined) {
       // A declared JSON/form body that no parser has read cannot be scanned: fail closed.
-      // (body-parser sets `_body` once it has parsed, so a parsed JSON `null` is told apart.)
-      return hasBody && req._body !== true ? NOT_SCANNABLE : { payloads: [] };
+      return hasBody ? NOT_SCANNABLE : { payloads: [] };
     }
-    if (isBytes || (typeof body === 'string' && kind === 'form')) {
+    if (isBytes || (typeof body === 'string' && kind !== 'other')) {
+      // Raw bytes, or text from a text parser on a JSON/form request: parse it the way the handler will.
       const text = isBytes ? Buffer.from(body).toString('utf8') : body;
-      if (text.length > maxBodyBytes) return TOO_LARGE;
+      if (Buffer.byteLength(text, 'utf8') > maxBodyBytes) return TOO_LARGE;
       const parsed = parseBody(kind === 'form' ? 'form' : 'json', text);
-      return parsed ? { payloads: [parsed.value] } : NOT_SCANNABLE;
+      if (parsed) return { payloads: [parsed.value] };
+      // Bytes that do not parse cannot be scanned. A string that is not JSON is a JSON string primitive
+      // (express.json({ strict: false })) or broken text: either way all of it is scanned as it is.
+      return isBytes ? NOT_SCANNABLE : { payloads: [text] };
     }
-    // body-parser leaves `{}` on requests it did not parse; with a longer declared body that is not a parsed `{}`.
-    const emptyObject = typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 0;
-    if (emptyObject && declaredLength > 2 && req._body !== true) return NOT_SCANNABLE;
+    // A parsed value: object, array, primitive or `null` (an empty object is an empty payload).
     return { payloads: [body] };
   };
 
@@ -229,7 +244,7 @@ export function promptShieldMiddleware(options: PromptShieldMiddlewareOptions = 
       return NOT_SCANNABLE;
     }
     if (text === '') return { payloads: [] };
-    if (text.length > maxBodyBytes) return TOO_LARGE;
+    if (Buffer.byteLength(text, 'utf8') > maxBodyBytes) return TOO_LARGE;
     if (kind === 'other') return allowUnscanned ? { payloads: [] } : UNSUPPORTED;
     const parsed = parseBody(kind, text);
     return parsed ? { payloads: [parsed.value] } : NOT_SCANNABLE;

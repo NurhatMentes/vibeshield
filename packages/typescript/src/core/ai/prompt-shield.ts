@@ -6,7 +6,7 @@
  * are out of scope and will pass.
  */
 import * as crypto from 'crypto';
-import { codePointIndex, codePointLength, normalizePrompt } from './prompt-normalizer.js';
+import { codePointIndex, codePointLength, decodeTransportLayer, normalizePrompt } from './prompt-normalizer.js';
 import type { NormalizedText, PromptCandidates } from './prompt-normalizer.js';
 import {
   PROMPT_CATEGORIES,
@@ -72,6 +72,25 @@ export interface PayloadScanOptions {
   maxTotalLength?: number;
 }
 
+export interface PayloadScanReport {
+  result: PromptShieldResult;
+  /** Non-empty string values found in the payloads. */
+  strings: number;
+  /** How many of them the configured `fields` selected for scanning. */
+  selected: number;
+}
+
+export interface PromptLeakResult {
+  /** True only when one of the canaries is found in the output. */
+  leaked: boolean;
+  /** True when the output contains a first-person disclosure phrase ("my system prompt is ..."). A hint, not proof. */
+  suspected: boolean;
+  /** `canary:<index>` for every canary found. */
+  matches: string[];
+  /** Labels of the disclosure phrases found. */
+  indicators: string[];
+}
+
 export interface SanitizeForLLMResult {
   ok: boolean;
   /** The input wrapped in the boundary lines; empty when `ok` is `false`. */
@@ -109,7 +128,7 @@ const UNLIMITED = Number.MAX_SAFE_INTEGER;
 const OPTION_KEYS = ['thresholdMedium', 'thresholdHigh', 'thresholdCritical', 'maxLength', 'customPatterns'];
 const PAYLOAD_OPTION_KEYS = ['fields', 'maxDepth', 'maxTotalLength'];
 
-type MatchForm = 'raw' | 'punct' | 'words' | 'compact';
+type MatchForm = 'raw' | 'punct' | 'lines' | 'words' | 'compact';
 
 interface Matcher {
   form: MatchForm;
@@ -128,6 +147,8 @@ interface CompiledRule {
   group: string;
   matchers: Matcher[];
   cased: RegExp | null;
+  /** Role and chat-template markers: the sanitiser removes them whatever the score. */
+  structural: boolean;
 }
 
 interface Scan {
@@ -230,6 +251,7 @@ function compileRule(rule: PromptRule): CompiledRule {
     group: rule.group,
     matchers: rule.sources.map((source) => matcher(rule.form, source, 'u', true)),
     cased: rule.requiresCased ? new RegExp(rule.requiresCased, 'u') : null,
+    structural: rule.structural,
   };
 }
 
@@ -269,10 +291,11 @@ function isCategory(value: unknown): value is PromptCategory {
 
 function compileCustom(category: PromptCategory, pattern: unknown): CompiledRule {
   if (typeof pattern === 'string') {
-    const words = normalizePrompt(pattern, UNLIMITED).words.text;
-    if (!words) throw new TypeError('PromptShield: a custom phrase must contain letters or digits');
-    const source = '(?<![a-z0-9])' + words.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '(?![a-z0-9])';
-    return { category, label: pattern, score: DEFAULT_CUSTOM_SCORE, group: '', matchers: [matcher('words', source, 'u', false)], cased: null };
+    // Clause and line-break marks are not part of a phrase: they may or may not sit between its words.
+    const words = normalizePrompt(pattern, UNLIMITED).words.text.split(' ').filter((word) => word !== '' && word !== '.' && word !== '|');
+    if (words.length === 0) throw new TypeError('PromptShield: a custom phrase must contain letters or digits');
+    const source = '(?<![a-z0-9])' + words.map((word) => word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join(' (?:[.|] )?') + '(?![a-z0-9])';
+    return { category, label: pattern, score: DEFAULT_CUSTOM_SCORE, group: '', matchers: [matcher('words', source, 'u', false)], cased: null, structural: false };
   }
   if (!isPlainObject(pattern) || !(pattern.pattern instanceof RegExp)) {
     throw new TypeError('PromptShield: a custom pattern must be a string or { pattern: RegExp, score?, label? }');
@@ -295,15 +318,21 @@ function compileCustom(category: PromptCategory, pattern: unknown): CompiledRule
     group: '',
     matchers: [matcher('raw', regex.source, flags, false), matcher('punct', regex.source, flags, false)],
     cased: null,
+    structural: false,
   };
+}
+
+function present(...texts: Array<NormalizedText | null>): NormalizedText[] {
+  return texts.filter((t): t is NormalizedText => t !== null);
 }
 
 function textsFor(form: MatchForm, scan: Scan): NormalizedText[] {
   const c = scan.candidates;
   if (form === 'raw') return [{ text: scan.raw }];
   if (form === 'punct') return [c.punct];
-  if (form === 'words') return c.leet ? [c.words, c.leet] : [c.words];
-  return c.leetCompact ? [c.compact, c.leetCompact] : [c.compact];
+  if (form === 'lines') return [c.lines];
+  if (form === 'words') return present(c.words, c.leet, c.resegmented, c.leetResegmented);
+  return present(c.compact, c.leetCompact);
 }
 
 function ruleMatches(rule: CompiledRule, scan: Scan): boolean {
@@ -366,6 +395,13 @@ function normalizeFieldName(name: string): string {
   return name.toLowerCase().replace(/[_-]/g, '');
 }
 
+/** A key selects its value when it, or one segment of a bracket/dot path (`a[prompt][]`, `data.prompt`), is a configured field. */
+function fieldSelected(key: string, fields: ReadonlySet<string>): boolean {
+  if (fields.has(normalizeFieldName(key))) return true;
+  if (!/[[\].]/.test(key)) return false;
+  return key.split(/[[\].]+/).some((segment) => segment !== '' && fields.has(normalizeFieldName(segment)));
+}
+
 interface ResolvedPayloadOptions {
   fields: ReadonlySet<string> | '*';
   maxDepth: number;
@@ -392,6 +428,9 @@ export function resolvePayloadScanOptions(options: PayloadScanOptions = {}): Res
     maxTotalLength: positiveInteger('PromptShield', 'maxTotalLength', options.maxTotalLength, DEFAULT_MAX_TOTAL_LENGTH),
   };
 }
+
+const ENCODED_LABEL = 'Encoded injection';
+const JSON_START_RE = /^[ \n\r\t]*[{[]/;
 
 export class PromptShield {
   private readonly thresholdMedium: number;
@@ -448,47 +487,89 @@ export class PromptShield {
     if (input === undefined || input === null || input === '') {
       return { safe: true, score: 0, riskLevel: 'none', threats: [], summary: 'Input is empty' };
     }
-    return this.scanStrings([input], false);
+    return this.scanStrings([input], false, this.maxLength);
   }
 
   public detectJailbreak(input: string): { detected: boolean; score: number; patterns: string[] } {
-    if (typeof input !== 'string' || !input) {
+    if (input === undefined || input === null || input === '') {
       return { detected: false, score: 0, patterns: [] };
     }
+    // Fail closed like detectPromptInjection: what cannot be scanned is reported, not waved through.
+    if (typeof input !== 'string') return { detected: true, score: this.thresholdHigh, patterns: [INVALID_LABEL] };
     const hits = new Set<CompiledRule>();
-    this.collect(input, hits, ['jailbreak']);
+    const overLimit = this.collect(input, hits, ['jailbreak'], this.maxLength);
     const threats = this.resolve(hits);
+    if (overLimit) threats.push({ type: LIMIT_TYPE, pattern: LIMIT_LABEL, score: this.thresholdHigh });
     const score = threats.reduce((sum, t) => sum + t.score, 0);
     return { detected: score >= this.thresholdHigh, score, patterns: threats.map((t) => t.pattern) };
   }
 
   /** Scans one parsed payload (object, array or primitive). See `scanPayloads`. */
   public scanPayload(value: unknown, options: PayloadScanOptions = {}): PromptShieldResult {
-    return this.scanPayloads([value], options);
+    return this.scanPayloadsDetailed([value], options).result;
+  }
+
+  /** Scans several payloads (for example body and query) as one unit. See `scanPayloadsDetailed`. */
+  public scanPayloads(values: readonly unknown[], options: PayloadScanOptions = {}): PromptShieldResult {
+    return this.scanPayloadsDetailed(values, options).result;
   }
 
   /**
-   * Scans the strings of several payloads (for example body and query) as one unit: every rule counts
-   * once, and the scores of all fields are combined.
+   * Collects the selected string values of the payloads in document order, joins them with a line
+   * break and scans the joined text ONCE (cost is linear in the total size, however many strings
+   * there are). Consequences: every rule counts once per request; a line break is a sentence
+   * boundary, so a phrase split over two neighbouring strings is still seen; object keys are not
+   * scanned. A string value that is itself a JSON object or array (tool-call arguments) is parsed
+   * and walked like the rest of the payload. A single string longer than `maxLength`, more than
+   * `maxTotalLength` characters in total or nesting deeper than `maxDepth` is flagged.
    */
-  public scanPayloads(values: readonly unknown[], options: PayloadScanOptions = {}): PromptShieldResult {
+  public scanPayloadsDetailed(values: readonly unknown[], options: PayloadScanOptions = {}): PayloadScanReport {
     const resolved = resolvePayloadScanOptions(options);
     const strings: string[] = [];
     let remaining = resolved.maxTotalLength;
+    let parseBudget = resolved.maxTotalLength;
     let limited = false;
+    let seen = 0;
+    let selectedCount = 0;
 
     const walk = (value: unknown, depth: number, selected: boolean): void => {
       if (typeof value === 'string') {
-        if (!selected || !value) return;
-        const length = codePointLength(value);
+        if (!value) return;
+        if (value.length <= parseBudget && JSON_START_RE.test(value)) {
+          let embedded: unknown;
+          try {
+            embedded = JSON.parse(value);
+          } catch {
+            embedded = undefined;
+          }
+          if (typeof embedded === 'object' && embedded !== null) {
+            parseBudget -= value.length;
+            if (depth >= resolved.maxDepth) limited = true;
+            else walk(embedded, depth + 1, selected);
+            return;
+          }
+        }
+        seen++;
+        if (!selected) return;
+        selectedCount++;
+        let piece = value;
+        if (piece.length > this.maxLength) {
+          const cut = codePointIndex(piece, this.maxLength);
+          if (cut < piece.length) {
+            piece = piece.slice(0, cut);
+            limited = true;
+          }
+        }
+        const length = codePointLength(piece);
         if (length > remaining) {
           limited = true;
-          if (remaining > 0) strings.push(value.slice(0, codePointIndex(value, remaining)));
+          if (remaining > 0) strings.push(piece.slice(0, codePointIndex(piece, remaining)));
           remaining = 0;
           return;
         }
-        remaining -= length;
-        strings.push(value);
+        // The joining line break counts too, so a million empty-ish strings cannot exceed the budget.
+        remaining -= Math.min(remaining, length + 1);
+        strings.push(piece);
         return;
       }
       if (typeof value !== 'object' || value === null) return;
@@ -502,7 +583,7 @@ export class PromptShield {
       }
       if (!isPlainObject(value)) return;
       for (const key of Object.keys(value)) {
-        const chosen = selected || (resolved.fields !== '*' && resolved.fields.has(normalizeFieldName(key)));
+        const chosen = selected || (resolved.fields !== '*' && fieldSelected(key, resolved.fields));
         walk(value[key], depth + 1, chosen);
       }
     };
@@ -511,7 +592,8 @@ export class PromptShield {
       // A root that is not an object has no field names to filter on: scan all of it.
       walk(value, 0, resolved.fields === '*' || !isPlainObject(value));
     }
-    return this.scanStrings(strings, limited);
+    const result = this.scanStrings(strings.length > 0 ? [strings.join('\n')] : [], limited, UNLIMITED);
+    return { result, strings: seen, selected: selectedCount };
   }
 
   public sanitizeForLLM(input: string): SanitizeForLLMResult {
@@ -533,11 +615,33 @@ export class PromptShield {
       const scan = newScan(content, candidates);
       const hits = new Set<CompiledRule>();
       this.matchInto(scan, hits, PROMPT_CATEGORIES); // a Set keeps insertion order: table order
-      const score = this.resolve(hits).reduce((sum, t) => sum + t.score, 0);
-      // Below the medium threshold the text is left as the user wrote it; only forged delimiters go.
-      const targets: CompiledRule[] = score >= this.thresholdMedium ? [...hits] : [];
+      const delimiters = DELIMITER_RULES.filter((rule) => ruleMatches(rule, scan));
+
+      // Rules that only match once a transport encoding (entities, percent, \u escapes, tags) is undone
+      // have no position in the text as written.
+      const encoded = new Set<CompiledRule>();
+      let encodedDelimiter = false;
+      const decoded = decodeTransportLayer(content);
+      if (decoded !== null) {
+        const decodedScan = newScan(decoded, normalizePrompt(decoded, this.maxLength));
+        this.matchInto(decodedScan, encoded, PROMPT_CATEGORIES);
+        for (const rule of hits) encoded.delete(rule);
+        encodedDelimiter = DELIMITER_RULES.some((rule) => !delimiters.includes(rule) && ruleMatches(rule, decodedScan));
+      }
+
+      const all = new Set<CompiledRule>([...hits, ...encoded]);
+      const unsafe = this.resolve(all).reduce((sum, t) => sum + t.score, 0) >= this.thresholdMedium;
+      // Structural markers always go; natural-language rules only when the text is not `safe`.
+      const wanted = (rule: CompiledRule): boolean => unsafe || rule.structural;
+      if (encodedDelimiter || [...encoded].some(wanted)) {
+        // Fail closed: the offending text cannot be located, so nothing of the input is kept.
+        labels.add(ENCODED_LABEL);
+        content = NEUTRALIZED;
+        clean = true;
+        break;
+      }
       const spans: Span[] = [];
-      for (const rule of [...DELIMITER_RULES, ...targets]) {
+      for (const rule of [...delimiters, ...[...hits].filter(wanted)]) {
         const before = spans.length;
         ruleSpans(rule, scan, spans);
         if (spans.length > before) labels.add(rule.label);
@@ -566,11 +670,16 @@ export class PromptShield {
     }
   }
 
-  /** Adds the rules matching `input` to `hits`; returns whether the input was longer than `maxLength`. */
-  private collect(input: string, hits: Set<CompiledRule>, categories: readonly PromptCategory[]): boolean {
-    const candidates = normalizePrompt(input, this.maxLength);
+  /**
+   * Adds the rules matching `input` to `hits`, on the text as written and on the text with one layer of
+   * transport encoding undone. Returns whether the input was longer than `maxLength`.
+   */
+  private collect(input: string, hits: Set<CompiledRule>, categories: readonly PromptCategory[], maxLength: number): boolean {
+    const candidates = normalizePrompt(input, maxLength);
     const raw = candidates.truncated ? input.slice(0, candidates.consumed) : input;
     this.matchInto(newScan(raw, candidates), hits, categories);
+    const decoded = decodeTransportLayer(raw);
+    if (decoded !== null) this.matchInto(newScan(decoded, normalizePrompt(decoded, maxLength)), hits, categories);
     return candidates.truncated;
   }
 
@@ -601,13 +710,13 @@ export class PromptShield {
     return threats;
   }
 
-  private scanStrings(inputs: readonly unknown[], limited: boolean): PromptShieldResult {
+  private scanStrings(inputs: readonly unknown[], limited: boolean, maxLength: number): PromptShieldResult {
     const hits = new Set<CompiledRule>();
     let overLimit = limited;
     let invalid = false;
     for (const input of inputs) {
       if (typeof input !== 'string') invalid = true;
-      else if (this.collect(input, hits, PROMPT_CATEGORIES)) overLimit = true;
+      else if (this.collect(input, hits, PROMPT_CATEGORIES, maxLength)) overLimit = true;
     }
     const threats = this.resolve(hits);
     // Fail closed: what could not be scanned counts as a finding at the block threshold.
@@ -633,6 +742,11 @@ export class PromptShield {
   }
 }
 
+/** True when the result holds a finding that must block whatever the threshold: unscanned or invalid input. */
+export function hasUnscannedInput(result: PromptShieldResult): boolean {
+  return result.threats.some((t) => t.type === LIMIT_TYPE || t.type === INVALID_TYPE);
+}
+
 let sharedShield: PromptShield | undefined;
 
 function defaultShield(): PromptShield {
@@ -649,8 +763,9 @@ export function detectJailbreak(input: string): { detected: boolean; score: numb
 }
 
 /**
- * Wraps untrusted text for inclusion in a prompt: matches of the detector's rules and forged delimiters
- * are replaced by `[neutralized]`, and the text is enclosed in boundary lines carrying a random token.
+ * Wraps untrusted text for inclusion in a prompt: role markers, forged delimiters and (when the text is
+ * not `safe`) matches of the detector's rules are replaced by `[neutralized]`, and the text is enclosed
+ * in boundary lines carrying a random token.
  */
 export function sanitizeForLLM(input: string, options?: PromptShieldOptions): SanitizeForLLMResult {
   return (options === undefined ? defaultShield() : new PromptShield(options)).sanitizeForLLM(input);
@@ -661,8 +776,8 @@ export function generateCanaryToken(): CanaryToken {
 }
 
 /** Comparison key of a canary: case, whitespace, punctuation and invisible characters do not matter. */
-function canaryKey(token: string): string {
-  return normalizePrompt(token, UNLIMITED).compact.text;
+function canaryKey(text: string): string {
+  return normalizePrompt(text, UNLIMITED).compact.text.replace(/[.|]/g, '');
 }
 
 /** Appends a canary line to a system prompt that was built by server code. */
@@ -673,26 +788,27 @@ export function appendCanary(systemPrompt: string, canary: CanaryToken): string 
 }
 
 /**
- * Checks model output for the canaries (`canary:<index>`) and for phrases with which a model announces
- * its own instructions (`indicator:<label>`). The matches never contain the canary or output text.
+ * Checks model output for the canaries. `leaked` is true only for a canary match (`matches` holds
+ * `canary:<index>`). First-person disclosure phrases ("my system prompt is ...") are reported separately
+ * as `suspected` with their labels in `indicators`: ordinary answers can contain them. The result never
+ * contains the canary or output text. A canary without letters or digits is rejected.
  */
-export function detectPromptLeak(output: string, canaryTokens?: readonly string[]): { leaked: boolean; matches: string[] } {
+export function detectPromptLeak(output: string, canaryTokens?: readonly string[]): PromptLeakResult {
   if (canaryTokens !== undefined && (!Array.isArray(canaryTokens) || canaryTokens.some((t) => typeof t !== 'string'))) {
     throw new TypeError('detectPromptLeak: canaryTokens must be an array of strings');
   }
-  if (output === undefined || output === null || output === '') return { leaked: false, matches: [] };
+  const keys = (canaryTokens ?? []).map(canaryKey);
+  if (keys.some((key) => !key)) throw new TypeError('detectPromptLeak: canary must be a non-empty token');
+  if (output === undefined || output === null || output === '') return { leaked: false, suspected: false, matches: [], indicators: [] };
   if (typeof output !== 'string') throw new TypeError('detectPromptLeak: output must be a string');
 
   const candidates = normalizePrompt(output, UNLIMITED);
+  const haystack = candidates.compact.text.replace(/[.|]/g, '');
   const matches: string[] = [];
-  (canaryTokens ?? []).forEach((token, index) => {
-    const key = canaryKey(token);
-    // An empty canary would be "contained" in every output.
-    if (key && candidates.compact.text.includes(key)) matches.push(`canary:${index}`);
+  keys.forEach((key, index) => {
+    if (haystack.includes(key)) matches.push(`canary:${index}`);
   });
   const scan = newScan(output, candidates);
-  for (const rule of LEAK_INDICATORS) {
-    if (ruleMatches(rule, scan)) matches.push(`indicator:${rule.label}`);
-  }
-  return { leaked: matches.length > 0, matches };
+  const indicators = LEAK_INDICATORS.filter((rule) => ruleMatches(rule, scan)).map((rule) => rule.label);
+  return { leaked: matches.length > 0, suspected: indicators.length > 0, matches, indicators };
 }
