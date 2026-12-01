@@ -99,13 +99,6 @@ ignore = ["E731"]
 [tool.ruff.lint.per-file-ignores]
 # Fixtures are requested by argument name (the `make` fixture), which pyflakes reads as a redefinition.
 "tests/*" = ["F811", "F841"]
-# Still being changed on the fix-jwt-password branch: drop these entries after it is merged (unused imports).
-"src/vibeshield/core/auth/jwt_security.py" = ["F401"]
-"src/vibeshield/core/auth/password_protector.py" = ["F401"]
-"src/vibeshield/adapters/password_validator.py" = ["F401"]
-"tests/test_jwt_validator.py" = ["F401"]
-"tests/test_password_protector.py" = ["F401"]
-"examples/password_usage.py" = ["F401"]
 # Examples set up `sys.path` before importing the package.
 "examples/*" = ["E402"]
 "scripts/*" = ["E402"]
