@@ -7,6 +7,15 @@
  * refers to and not by how it is spelled. A binding made inside a block (JavaScript `{...}`) or a
  * function body (Python `def`) ends with it; nothing else about scopes is modelled.
  *
+ * Next to the bindings it keeps the constants of the current scope: a name declared once with a literal
+ * value (`const m = 'exec'`, `kw = {'shell': True}`, `use_shell = True`). Such a value is followed only
+ * when the name has no other assignment anywhere in that scope (an index of all assignments is built once,
+ * on the first candidate), the definition is not inside a branch, and it is read from the same scope after
+ * the definition. Nothing else is followed: not into nested blocks or functions, not across calls or files.
+ * A constant may only add a finding or raise its severity: a value that would switch an option off, a
+ * member name that is not a sink, or a pattern the scanner did not read before never removes or lowers
+ * what the same code gives without constant tracking.
+ *
  * Python tarafı (`call_scanner.py`) bu dosyanın karşılığıdır; ikisi aynı kararları vermek zorundadır.
  */
 import { STATIC_DETECTOR_DATA } from './rules.js';
@@ -38,6 +47,26 @@ const JS_KEYWORDS_BEFORE_GROUP = new Set(['await', 'return', 'new', 'typeof', 'v
 const PY_KEYWORDS_BEFORE_GROUP = new Set(['return', 'await', 'yield', 'in', 'not', 'and', 'or', 'if', 'else', 'elif', 'while', 'assert', 'del', 'raise', 'lambda']);
 /** Bound to a name that was redefined locally, so it no longer refers to a watched function. */
 const LOCAL_BINDING: string[] = ['<local>'];
+/** At most this many constants are remembered per scope; later ones are unknown. */
+const MAX_SCOPE_CONSTANTS = 512;
+/** Longest chain of constant aliases (`const b = a`) and nested spreads (`{ ...a }`) that is followed. */
+const MAX_VALUE_DEPTH = 4;
+const JS_VALUE_KEYWORDS = new Set(['true', 'false', 'null', 'undefined']);
+const PY_VALUE_KEYWORDS = new Set(['True', 'False', 'None']);
+/** `if (c) const ...` cannot occur, but `if (c) var m = ...` can: a declaration right after these is conditional. */
+const JS_BRANCH_HEADS = new Set(['if', 'while', 'for', 'with']);
+/** Keywords whose next name is declared (and so assigned). */
+const JS_DECLARING = new Set(['const', 'let', 'var', 'function', 'class', 'as']);
+const PY_DECLARING = new Set(['def', 'class', 'as']);
+/** Python statements whose names are all assigned (or removed): `import a, b`, `global a`, `del a`. */
+const PY_NAME_STATEMENTS = new Set(['import', 'global', 'nonlocal', 'del']);
+/** Python names that can rebind any module-level name (`globals()['x'] = 1`, `setattr(module, 'x', 1)`): no constants then. */
+const PY_NAMESPACE_WRITERS = new Set(['globals', 'setattr', 'exec', '__setattr__']);
+/** JavaScript calls that change the object given as their first argument (`Object.assign(opts, ...)`). */
+const JS_OBJECT_WRITERS = new Set(['assign', 'defineProperty', 'defineProperties', 'merge', 'extend', 'mixin']);
+/** Operator characters of compound assignments (`+=`, `>>=`, `//=`, `**=`, `??=`, Python `:=`). */
+const JS_ASSIGNMENT_OPERATORS = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '?', '<', '>']);
+const PY_ASSIGNMENT_OPERATORS = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '@', '<', '>', ':']);
 
 interface CallRule {
   rule: StaticDetectorRule;
@@ -126,10 +155,47 @@ interface Chain {
   written: number;
 }
 
+/** A value held by a name of the current scope (see `defineConstant`). */
+interface Constant {
+  /** Number of open scopes when it was defined: it is only read at the same level. */
+  level: number;
+  /** The literal token (string, number, `true`, `None`, ...), or -1. */
+  token: number;
+  /** The value as a member name (`'exec'`, `'sys' + 'tem'`), or null. */
+  name: string | null;
+  /** `{` of an object or dict literal, or `(` of Python `dict(...)`; -1 otherwise. */
+  object: number;
+  /** Number of `const b = a` steps that led to this value. */
+  hops: number;
+}
+
 interface Scope {
   /** JavaScript: index of the closing brace. Python: column of the `def` statement. */
   limit: number;
+  /** First token: JavaScript `{`, Python `def`; 0 for the module. */
+  start: number;
   saved: Map<string, string[] | undefined>;
+  savedConstants: Map<string, Constant | undefined>;
+  /** Constants defined in this scope so far. */
+  constants: number;
+  /** Python: column of the first statement of the body, -1 until it is seen. */
+  bodyColumn: number;
+}
+
+/** Every place where a name is assigned, declared or possibly changed; built on demand, once per scan. */
+interface WriteIndex {
+  isWrite: Uint8Array;
+  /** Previous and next write of the same name, or -1. */
+  previous: Int32Array;
+  next: Int32Array;
+  /** Python: token at which the body of the `def` at each key ends. */
+  defEnd: Map<number, number>;
+  /** Python: the file writes names dynamically (`globals()`, `setattr`, `exec`), so no name is a constant. */
+  dynamic: boolean;
+}
+
+function newScope(limit: number, start: number): Scope {
+  return { limit, start, saved: new Map(), savedConstants: new Map(), constants: 0, bodyColumn: -1 };
 }
 
 type BindingNames = Array<[string, string | null]>;
@@ -137,6 +203,15 @@ type BindingNames = Array<[string, string | null]>;
 class CallScanner {
   private readonly bindings = new Map<string, string[]>();
   private readonly scopes: Scope[] = [];
+  /** The module (or script) scope; never left. */
+  private readonly root: Scope = newScope(-1, 0);
+  private readonly constants = new Map<string, Constant>();
+  private readonly objectCache = new Map<string, boolean>();
+  private writes: WriteIndex | null = null;
+  /** Set by `literalName` when a part of the name came from a constant. */
+  private nameFromConstant = false;
+  /** Set by `destructuredNames` for a pattern that is only read because of this feature (see `declaration`). */
+  private weakPattern = false;
   private readonly starModules: string[][] = [];
   private readonly optionCache = new Map<string, boolean>();
   private readonly functions = new Set<string>();
@@ -165,10 +240,12 @@ class CallScanner {
       } else if (ctx.startsLine(i) && depth[i] === 0) {
         statementColumn = column[i];
         while (this.scopes.length > 0 && statementColumn <= this.scopes[this.scopes.length - 1].limit) this.leaveScope();
+        const scope = this.currentScope();
+        if (scope.bodyColumn < 0 && (scope === this.root || statementColumn > scope.limit)) scope.bodyColumn = statementColumn;
       }
       if (kind[i] !== TOKEN_IDENTIFIER) {
         if (kind[i] !== TOKEN_PUNCTUATION) continue;
-        if (text[i] === '{' && this.js && close[i] >= 0) this.scopes.push({ limit: close[i], saved: new Map() });
+        if (text[i] === '{' && this.js && close[i] >= 0) this.scopes.push(newScope(close[i], i));
         else if (text[i] === '(' && this.isGrouping(i)) this.reference(i);
         continue;
       }
@@ -205,11 +282,13 @@ class CallScanner {
         if ((word === 'def' || word === 'class') && ctx.isId(i + 1)) {
           this.shadow(text[i + 1]);
           // İşlev gövdesindeki atamalar yalnızca o gövdede geçerlidir.
-          if (word === 'def') this.scopes.push({ limit: statementColumn, saved: new Map() });
+          if (word === 'def') this.scopes.push(newScope(statementColumn, i));
           continue;
         }
         if (ctx.isId(i - 1, 'def') || ctx.isId(i - 1, 'class')) continue;
         if (this.startsStatement(i) && depth[i] === 0 && ctx.isPunct(i + 1, '=') && !ctx.isPunct(i + 2, '=')) {
+          // Yalnızca gövdenin kendi satırındaki atama sabittir; `if x:` altındaki ya da aynı satırdaki atama dal içindedir.
+          if (ctx.startsLine(i) && statementColumn === this.currentScope().bodyColumn) this.defineConstant(i, i + 2);
           this.bindFrom([[word, null]], i + 2);
           continue;
         }
@@ -231,6 +310,14 @@ class CallScanner {
       if (previous === undefined) this.bindings.delete(name);
       else this.bindings.set(name, previous);
     }
+    for (const [name, previous] of scope.savedConstants) {
+      if (previous === undefined) this.constants.delete(name);
+      else this.constants.set(name, previous);
+    }
+  }
+
+  private currentScope(): Scope {
+    return this.scopes.length > 0 ? this.scopes[this.scopes.length - 1] : this.root;
   }
 
   private setBinding(name: string, path: string[] | undefined): void {
@@ -269,11 +356,11 @@ class CallScanner {
     return start === 0 ? path : path.slice(start);
   }
 
-  private bind(name: string, path: string[], at: number): void {
+  private bind(name: string, path: string[], at: number, weak = false): void {
     const normal = this.normalize(path);
     const joined = normal.join('.');
     if (!this.rules.interesting.has(joined)) {
-      this.shadow(name);
+      if (!weak) this.shadow(name);
       return;
     }
     this.setBinding(name, normal);
@@ -288,6 +375,214 @@ class CallScanner {
 
   private moduleName(literal: string): string {
     return literal.startsWith('node:') ? literal.slice(5) : literal;
+  }
+
+  // ---- constants -------------------------------------------------------------------------------
+
+  /** The constant `name` holds, when it was defined in the current scope. */
+  private constant(name: string): Constant | null {
+    const value = this.constants.get(name);
+    return value !== undefined && value.level === this.scopes.length ? value : null;
+  }
+
+  /**
+   * Remembers the value of the name at token `at` when the expression at `from` is a constant and `at`
+   * is the only assignment of that name in the current scope (nested blocks and functions included).
+   */
+  private defineConstant(at: number, from: number): void {
+    const scope = this.currentScope();
+    if (scope.constants >= MAX_SCOPE_CONSTANTS) return;
+    const value = this.constantValue(from);
+    if (value === null) return;
+    const writes = this.writeIndex();
+    if (writes.dynamic) return;
+    const count = this.ctx.tokens.count;
+    let end = count;
+    if (scope !== this.root) end = this.js ? scope.limit : (writes.defEnd.get(scope.start) ?? count);
+    const next = writes.next[at];
+    if (writes.isWrite[at] !== 1 || writes.previous[at] >= scope.start || (next >= 0 && next < end)) return;
+    const name = this.ctx.tokens.text[at];
+    if (!scope.savedConstants.has(name)) scope.savedConstants.set(name, this.constants.get(name));
+    scope.constants++;
+    value.level = this.scopes.length;
+    this.constants.set(name, value);
+  }
+
+  /**
+   * The constant that starts at token `from` and ends the statement: string literals (joined with `+`),
+   * a number, `true` / `False` / `None`..., an object or dict literal, Python `dict(...)` or a constant
+   * of the same scope. Null for anything else.
+   */
+  private constantValue(from: number): Constant | null {
+    const ctx = this.ctx;
+    const { kind, text, close } = ctx.tokens;
+    const value: Constant = { level: 0, token: -1, name: null, object: -1, hops: 0 };
+    let end = from + 1;
+    if (kind[from] === TOKEN_STRING) {
+      while (end - from < MAX_GROUP_TOKENS) {
+        if (ctx.isPunct(end, '+') && ctx.isString(end + 1)) end += 2;
+        else if (!this.js && ctx.isString(end)) end++;
+        else break;
+      }
+      if (end === from + 1) value.token = from;
+      value.name = this.literalName(from, end);
+      if (value.token < 0 && value.name === null) return null;
+    } else if (kind[from] === TOKEN_NUMBER) {
+      value.token = from;
+    } else if (kind[from] === TOKEN_IDENTIFIER) {
+      const word = text[from];
+      if ((this.js ? JS_VALUE_KEYWORDS : PY_VALUE_KEYWORDS).has(word)) {
+        value.token = from;
+      } else if (!this.js && word === 'dict' && ctx.isPunct(from + 1, '(') && close[from + 1] > from) {
+        value.object = from + 1;
+        end = close[from + 1] + 1;
+      } else {
+        // `const b = a`: aynı kapsamdaki bir sabitin değeri kopyalanır.
+        const source = this.constant(word);
+        if (source === null || source.hops >= MAX_VALUE_DEPTH) return null;
+        value.token = source.token;
+        value.name = source.name;
+        value.object = source.object;
+        value.hops = source.hops + 1;
+      }
+    } else if (ctx.isPunct(from, '{') && close[from] > from) {
+      value.object = from;
+      end = close[from] + 1;
+    } else {
+      return null;
+    }
+    return this.endsStatement(end) ? value : null;
+  }
+
+  private writeIndex(): WriteIndex {
+    if (this.writes === null) this.writes = this.collectWrites();
+    return this.writes;
+  }
+
+  /** `true` when token `i` is a name after a member dot (`a.b`), not after a spread (`...b`). */
+  private isMember(i: number): boolean {
+    return this.ctx.isPunct(i - 1, '.') && !this.ctx.isPunct(i - 2, '.');
+  }
+
+  /** `true` when a compound assignment operator (`+=`, `>>=`, `??=`, `:=` ...) starts at token `j`. */
+  private compoundAssignment(j: number): boolean {
+    const ctx = this.ctx;
+    const { count, kind, text } = ctx.tokens;
+    const operators = this.js ? JS_ASSIGNMENT_OPERATORS : PY_ASSIGNMENT_OPERATORS;
+    let k = j;
+    while (k - j < 3 && k < count && kind[k] === TOKEN_PUNCTUATION && operators.has(text[k])) k++;
+    if (k === j || !ctx.isPunct(k, '=')) return false;
+    // `<=` ve `>=` karşılaştırmadır.
+    return !(k === j + 1 && (text[j] === '<' || text[j] === '>'));
+  }
+
+  /**
+   * One pass over the tokens that marks every name that may be assigned there: plain and compound
+   * assignments, declarations, parameters of arrow functions and lambdas, loop and `catch` targets,
+   * destructuring, imports, `global` / `del`, and any `name.member` or `name[...]` (which may change the
+   * value). A mark too many only makes a constant unknown.
+   */
+  private collectWrites(): WriteIndex {
+    const ctx = this.ctx;
+    const { count, kind, text, close, depth, column } = ctx.tokens;
+    const js = this.js;
+    const isWrite = new Uint8Array(count);
+    const defEnd = new Map<number, number>();
+    const defs: Array<[number, number]> = [];
+    // Ayraçlı bir hedef (`([a, b]) =>`) bir kez işaretlenir; içindeki hedefler yeniden taranmaz.
+    let markedTo = 0;
+    const markRange = (from: number, to: number): void => {
+      for (let k = Math.max(from, markedTo); k < to; k++) if (kind[k] === TOKEN_IDENTIFIER) isWrite[k] = 1;
+      if (to > markedTo) markedTo = to;
+    };
+    // Python: 1 = names up to the end of the statement, 2 = `for` targets up to `in`, 3 = lambda parameters up to `:`.
+    let mode = 0;
+    let modeDepth = 0;
+    let statementColumn = 0;
+    let dynamic = false;
+    for (let i = 0; i < count; i++) {
+      if (!js && ctx.startsLine(i) && depth[i] === 0) {
+        statementColumn = column[i];
+        while (defs.length > 0 && statementColumn <= defs[defs.length - 1][0]) defEnd.set((defs.pop() as [number, number])[1], i);
+        mode = 0;
+      }
+      if (mode !== 0 && depth[i] < modeDepth) mode = 0;
+      if (kind[i] === TOKEN_PUNCTUATION) {
+        const t = text[i];
+        if ((t === '(' || t === '[' || t === '{') && close[i] > i) {
+          const after = close[i] + 1;
+          const assigned = ctx.isPunct(after, '=') && !ctx.isPunct(after + 1, '=') && !ctx.isPunct(after + 1, '>');
+          if (js) {
+            const arrow = t === '(' && ctx.isPunct(after, '=') && ctx.isPunct(after + 1, '>');
+            const declared = t !== '(' && (ctx.isId(i - 1, 'const') || ctx.isId(i - 1, 'let') || ctx.isId(i - 1, 'var'));
+            if (arrow || (assigned && t !== '(') || declared || (t === '(' && ctx.isId(i - 1, 'catch'))) markRange(i + 1, close[i]);
+          } else if (assigned && t !== '{' && depth[i] === 0) {
+            markRange(i + 1, close[i]);
+          }
+        } else if (!js && mode === 1 && t === ';' && depth[i] === 0) {
+          mode = 0;
+        } else if (!js && mode === 3 && t === ':' && depth[i] === modeDepth) {
+          mode = 0;
+        }
+        continue;
+      }
+      if (kind[i] !== TOKEN_IDENTIFIER || this.isMember(i)) continue;
+      const word = text[i];
+      let write = mode !== 0;
+      if (!js && PY_NAMESPACE_WRITERS.has(word)) dynamic = true;
+      if (!js) {
+        if (mode === 2 && word === 'in' && depth[i] === modeDepth) {
+          mode = 0;
+          write = false;
+        } else if (mode === 0 && (word === 'for' || word === 'lambda')) {
+          mode = word === 'for' ? 2 : 3;
+          modeDepth = depth[i];
+        } else if (mode === 0 && PY_NAME_STATEMENTS.has(word) && this.startsStatement(i)) {
+          mode = 1;
+          modeDepth = 0;
+        }
+        if (word === 'def' && ctx.isId(i + 1)) defs.push([statementColumn, i]);
+      }
+      if (!write) {
+        if (ctx.isPunct(i + 1, '=')) {
+          // JavaScript `m => ...` da bir parametre bildirir; Python'da ayraç içindeki `ad=` bir anahtar sözcüklü bağımsız değişkendir.
+          write = !ctx.isPunct(i + 2, '=') && (js || depth[i] === 0);
+        } else if (this.compoundAssignment(i + 1)) {
+          write = true;
+        } else if ((ctx.isPunct(i + 1, '.') && ctx.isId(i + 2)) || ctx.isPunct(i + 1, '[')) {
+          write = true;
+        } else if (js) {
+          write =
+            (ctx.isPunct(i + 1, '+') && ctx.isPunct(i + 2, '+')) || (ctx.isPunct(i + 1, '-') && ctx.isPunct(i + 2, '-')) ||
+            (ctx.isPunct(i - 1, '+') && ctx.isPunct(i - 2, '+')) || (ctx.isPunct(i - 1, '-') && ctx.isPunct(i - 2, '-')) ||
+            (ctx.isPunct(i - 1, '(') && ctx.isId(i - 2, 'for') && (ctx.isId(i + 1, 'of') || ctx.isId(i + 1, 'in'))) ||
+            (ctx.isPunct(i - 1, '(') && ctx.isId(i - 2) && JS_OBJECT_WRITERS.has(text[i - 2]));
+        } else if (depth[i] === 0) {
+          // `a, b = ...` ve `x: int = 1`
+          write = ctx.isPunct(i + 1, ',') || (ctx.startsLine(i) && ctx.isPunct(i + 1, ':'));
+        }
+        if (!write && ctx.isId(i - 1) && (js ? JS_DECLARING : PY_DECLARING).has(text[i - 1])) write = true;
+      }
+      if (write) isWrite[i] = 1;
+    }
+    for (const [, def] of defs) defEnd.set(def, count);
+    const previous = new Int32Array(count).fill(-1);
+    const next = new Int32Array(count).fill(-1);
+    const last = new Map<string, number>();
+    for (let i = 0; i < count; i++) {
+      if (isWrite[i] !== 1) continue;
+      if (this.isMember(i)) {
+        isWrite[i] = 0;
+        continue;
+      }
+      const before = last.get(text[i]);
+      if (before !== undefined) {
+        previous[i] = before;
+        next[before] = i;
+      }
+      last.set(text[i], i);
+    }
+    return { isWrite, previous, next, defEnd, dynamic };
   }
 
   // ---- expressions -----------------------------------------------------------------------------
@@ -346,7 +641,8 @@ class CallScanner {
       } else if (PY_MEMBER_LOOKUPS.has(word) && ctx.isPunct(i + 1, '(') && !this.bindings.has(word)) {
         const member = this.memberLookup(i);
         if (member !== null) {
-          // `getattr` çağrısının kendi kuralı (değişken adlı `getattr`) da değerlendirilir.
+          // `getattr` çağrısının kendi kuralı (değişken adlı `getattr`) da değerlendirilir; ad bir sabitten gelse de
+          // (sabit bir bulguyu yalnızca ekleyebilir, kaldıramaz).
           this.call([word], i, i + 1, false);
           path = member.path;
           j = member.end;
@@ -405,7 +701,8 @@ class CallScanner {
 
   /**
    * Joins a member name written as string literals in `[from, to)`: `'system'`, `'sys' + 'tem'` and, in
-   * Python, `'sys' 'tem'`. Returns null for anything else or when the result is not a plain name.
+   * Python, `'sys' 'tem'`; a name that holds such a constant counts as its value. Returns null for anything
+   * else or when the result is not a plain name.
    */
   private literalName(from: number, to: number): string | null {
     const ctx = this.ctx;
@@ -414,8 +711,15 @@ class CallScanner {
     let name = '';
     let k = from;
     for (;;) {
-      if (kind[k] !== TOKEN_STRING) return null;
-      name += text[k];
+      if (kind[k] === TOKEN_STRING) {
+        name += text[k];
+      } else {
+        // Aynı kapsamda bir kez atanmış sabit: `const m = 'exec'; cp[m]`
+        const value = kind[k] === TOKEN_IDENTIFIER ? this.constant(text[k]) : null;
+        if (value === null || value.name === null) return null;
+        name += value.name;
+        this.nameFromConstant = true;
+      }
       k++;
       if (k >= to) break;
       if (ctx.isPunct(k, '+')) k++;
@@ -663,16 +967,29 @@ class CallScanner {
     return false;
   }
 
-  /** `true` when the value in `[from, to)` is one of the literals that switch an option off. */
-  private isFalseValue(from: number, to: number): boolean {
+  /**
+   * `true` when the value in `[from, to)` is one of the literals that switch an option off. With `constants`
+   * (only inside an object reached through a constant, which is never read without this feature) a constant
+   * holding such a literal counts too; in the call itself a constant never switches an option off.
+   */
+  private isFalseValue(from: number, to: number, constants = false): boolean {
     const { kind, text } = this.ctx.tokens;
-    if (to - from !== 1 || (kind[from] !== TOKEN_IDENTIFIER && kind[from] !== TOKEN_NUMBER)) return false;
-    return (this.js ? JS_FALSE_VALUES : PY_FALSE_VALUES).has(text[from]);
+    const falseValues = this.js ? JS_FALSE_VALUES : PY_FALSE_VALUES;
+    if (to - from !== 1) return false;
+    let at = from;
+    if (constants && kind[at] === TOKEN_IDENTIFIER && !falseValues.has(text[at])) {
+      const value = this.constant(text[at]);
+      if (value === null || value.token < 0) return false;
+      at = value.token;
+    }
+    if (kind[at] !== TOKEN_IDENTIFIER && kind[at] !== TOKEN_NUMBER) return false;
+    return falseValues.has(text[at]);
   }
 
   /**
    * `true` when the call passes option `name` with a value that is not a "false" literal: a property of
-   * an object literal argument (JavaScript) or a keyword argument (Python). Only the top level counts.
+   * an object literal argument (JavaScript) or a keyword argument (Python). Only the top level counts. The
+   * object may also be a constant of the current scope (`spawn(c, a, opts)`, `{ ...opts }`, `**kw`).
    */
   private optionEnabled(name: string, open: number, limit: number): boolean {
     const key = `${name}\u0000${open}`;
@@ -681,28 +998,94 @@ class CallScanner {
     const ctx = this.ctx;
     const { text, close } = ctx.tokens;
     let enabled = false;
-    let start = open + 1;
-    while (start < limit && !enabled) {
-      const end = this.nextComma(start, limit);
-      if (this.js) {
-        const closing = ctx.isPunct(start, '{') ? close[start] : -1;
-        if (closing > start && closing < limit) {
-          let entry = start + 1;
-          while (entry < closing && !enabled) {
-            const entryEnd = this.nextComma(entry, closing);
-            const named = (ctx.isId(entry, name) || (ctx.isString(entry) && text[entry] === name));
-            if (named && ctx.isPunct(entry + 1, ':')) enabled = !this.isFalseValue(entry + 2, entryEnd);
-            else if (ctx.isId(entry, name) && entry + 1 === entryEnd) enabled = true;
-            entry = entryEnd + 1;
-          }
+    if (!this.js) {
+      enabled = this.keywordsEnable(name, open, limit, 0);
+    } else {
+      let start = open + 1;
+      while (start < limit && !enabled) {
+        const end = this.nextComma(start, limit);
+        if (ctx.isPunct(start, '{')) {
+          const closing = close[start];
+          if (closing > start && closing < limit) enabled = this.objectEnables(name, start, 0);
+        } else if (end === start + 1 && ctx.isId(start)) {
+          const value = this.constant(text[start]);
+          if (value !== null && value.object >= 0) enabled = this.objectEnables(name, value.object, 1);
         }
-      } else if (ctx.isId(start, name) && ctx.isPunct(start + 1, '=') && !ctx.isPunct(start + 2, '=')) {
-        enabled = !this.isFalseValue(start + 2, end);
+        start = end + 1;
       }
-      start = end + 1;
     }
     this.optionCache.set(key, enabled);
     return enabled;
+  }
+
+  /** Python: a keyword argument `name=...` in `(open, limit)` that is not false, or a `**` expansion that sets it. */
+  private keywordsEnable(name: string, open: number, limit: number, level: number): boolean {
+    const ctx = this.ctx;
+    let start = open + 1;
+    while (start < limit) {
+      const end = this.nextComma(start, limit);
+      if (ctx.isId(start, name) && ctx.isPunct(start + 1, '=') && !ctx.isPunct(start + 2, '=')) {
+        if (!this.isFalseValue(start + 2, end, level > 0)) return true;
+      } else if (ctx.isPunct(start, '*') && ctx.isPunct(start + 1, '*') && this.spreadEnables(name, start + 2, end, level)) {
+        return true;
+      }
+      start = end + 1;
+    }
+    return false;
+  }
+
+  /**
+   * `true` when the object literal (JavaScript), dict literal or `dict(...)` call (Python) that opens at
+   * `openAt` sets option `name` to something that is not false. Each object is read once per option name.
+   */
+  private objectEnables(name: string, openAt: number, level: number): boolean {
+    const key = `${name}\u0000${openAt}`;
+    const cached = this.objectCache.get(key);
+    if (cached !== undefined) return cached;
+    // Kendini yayan bir nesne (döngü) okunurken `false` görülür.
+    this.objectCache.set(key, false);
+    const ctx = this.ctx;
+    const { text, close } = ctx.tokens;
+    const closing = close[openAt];
+    let enabled = false;
+    if (ctx.isPunct(openAt, '(')) {
+      enabled = this.keywordsEnable(name, openAt, closing, level);
+    } else {
+      let entry = openAt + 1;
+      while (entry < closing && !enabled) {
+        const entryEnd = this.nextComma(entry, closing);
+        const named = (this.js && ctx.isId(entry, name)) || (ctx.isString(entry) && text[entry] === name);
+        if (named && ctx.isPunct(entry + 1, ':')) {
+          enabled = !this.isFalseValue(entry + 2, entryEnd, level > 0);
+        } else if (this.js && ctx.isId(entry, name) && entry + 1 === entryEnd) {
+          // `{ shell }` kısaltması: değeri aynı adlı sabittir.
+          enabled = !this.isFalseValue(entry, entryEnd, level > 0);
+        } else if (this.js && ctx.isPunct(entry, '.') && ctx.isPunct(entry + 1, '.') && ctx.isPunct(entry + 2, '.')) {
+          enabled = this.spreadEnables(name, entry + 3, entryEnd, level);
+        } else if (!this.js && ctx.isPunct(entry, '*') && ctx.isPunct(entry + 1, '*')) {
+          enabled = this.spreadEnables(name, entry + 2, entryEnd, level);
+        }
+        entry = entryEnd + 1;
+      }
+    }
+    this.objectCache.set(key, enabled);
+    return enabled;
+  }
+
+  /** The operand of `...` / `**` in `[from, to)`: a constant, an object or dict literal, or Python `dict(...)`. */
+  private spreadEnables(name: string, from: number, to: number, level: number): boolean {
+    const ctx = this.ctx;
+    const { text, close } = ctx.tokens;
+    if (level >= MAX_VALUE_DEPTH) return false;
+    if (to === from + 1 && ctx.isId(from)) {
+      const value = this.constant(text[from]);
+      return value !== null && value.object >= 0 && this.objectEnables(name, value.object, level + 1);
+    }
+    if (ctx.isPunct(from, '{') && close[from] === to - 1) return this.objectEnables(name, from, level + 1);
+    if (!this.js && ctx.isId(from, 'dict') && ctx.isPunct(from + 1, '(') && close[from + 1] === to - 1) {
+      return this.objectEnables(name, from + 1, level + 1);
+    }
+    return false;
   }
 
   /** Names that are functions in this file: declarations, function-valued constants and Promise executor parameters. */
@@ -742,9 +1125,10 @@ class CallScanner {
 
   /**
    * Binds `names` (local name, member or null) to what the expression starting at token `r` refers to.
-   * Returns the token index after that expression, or -1 when it is not a plain chain.
+   * Returns the token index after that expression, or -1 when it is not a plain chain. A `weak` binding
+   * only records watched paths and never marks a name as locally redefined.
    */
-  private bindFrom(names: BindingNames, r: number): number {
+  private bindFrom(names: BindingNames, r: number, weak = false): number {
     const ctx = this.ctx;
     let start = r;
     if (this.js && ctx.isPunct(start, '<')) {
@@ -759,7 +1143,7 @@ class CallScanner {
     if (this.js && ctx.isId(start, 'await')) start++;
     let chain = ctx.isId(start) || ctx.isPunct(start, '(') ? this.parseChain(start) : null;
     if (chain === null) {
-      for (const [name] of names) this.shadow(name);
+      if (!weak) for (const [name] of names) this.shadow(name);
       return -1;
     }
     let path = this.resolve(chain);
@@ -773,10 +1157,10 @@ class CallScanner {
       }
     }
     if (!this.endsStatement(end)) {
-      for (const [name] of names) this.shadow(name);
+      if (!weak) for (const [name] of names) this.shadow(name);
       return -1;
     }
-    for (const [name, member] of names) this.bind(name, member === null ? path : path.concat([member]), start);
+    for (const [name, member] of names) this.bind(name, member === null ? path : path.concat([member]), start, weak);
     return end;
   }
 
@@ -795,9 +1179,16 @@ class CallScanner {
         let local: string | null = member;
         if (ctx.isPunct(k + 1, ':')) local = ctx.isId(k + 2) ? text[k + 2] : null;
         if (local !== null) names.push([local, member]);
+      } else if (ctx.isString(k) && ctx.isPunct(k + 1, ':')) {
+        // `{ 'exec': run }`: tırnaklı anahtar yalnızca düz bir adsa izlenir.
+        if (!MEMBER_NAME.test(text[k]) || !ctx.isId(k + 2)) return null;
+        names.push([text[k + 2], text[k]]);
+        this.weakPattern = true;
       } else if (ctx.isPunct(k, '[')) {
         // `{ ['exec']: run }`: hesaplanan anahtar yalnızca sabit bir adsa izlenir.
+        this.nameFromConstant = false;
         const member = this.subscriptName(k);
+        if (this.nameFromConstant) this.weakPattern = true;
         const after = ctx.tokens.close[k] + 1;
         if (member === null || !ctx.isPunct(after, ':') || !ctx.isId(after + 1)) return null;
         names.push([text[after + 1], member]);
@@ -812,7 +1203,12 @@ class CallScanner {
   /** `const x = ..., { a, b: c } = ...`; `j` is the token after the keyword. */
   private declaration(j: number): void {
     const ctx = this.ctx;
-    const { count, kind, text, close } = ctx.tokens;
+    const { count, kind, text, close, open } = ctx.tokens;
+    // `if (c) var m = ...` ve `else var m = ...` koşullu bir atamadır: sabit sayılmaz.
+    const before = j - 2;
+    const branch =
+      ctx.isId(before, 'else') || ctx.isId(before, 'do') ||
+      (ctx.isPunct(before, ')') && open[before] > 0 && ctx.isId(open[before] - 1) && JS_BRANCH_HEADS.has(text[open[before] - 1]));
     let at = j;
     for (let n = 0; n < MAX_DECLARATORS; n++) {
       let names: BindingNames | null = null;
@@ -821,8 +1217,14 @@ class CallScanner {
         names = [[text[at], null]];
         after = at + 1;
       } else if (ctx.isPunct(at, '{') && close[at] >= 0 && close[at] - at <= MAX_LITERAL_TOKENS) {
+        this.weakPattern = false;
         names = this.destructuredNames(at, close[at]);
         after = close[at] + 1;
+        if (names !== null && this.weakPattern) {
+          // Bu desen sabit izlemeden önce hiç okunmuyordu: yalnızca izlenen yolları bağlar, hiçbir adı gölgelemez.
+          if (ctx.isPunct(after, '=') && !ctx.isPunct(after + 1, '=')) this.bindFrom(names, after + 1, true);
+          return;
+        }
       }
       if (names === null) return;
       if (ctx.isPunct(after, ':')) {
@@ -840,6 +1242,7 @@ class CallScanner {
         at = after + 1;
         continue;
       }
+      if (!branch && names.length === 1 && names[0][1] === null && ctx.isId(at)) this.defineConstant(at, after + 1);
       let end = this.bindFrom(names, after + 1);
       if (end < 0) {
         // Düz bir zincir değil: aynı bildirimin sonraki değişkenine kadar ifadeyi atla.
