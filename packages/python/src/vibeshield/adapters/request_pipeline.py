@@ -431,11 +431,12 @@ def process_body(raw: bytes, content_type: Optional[str], method: str, options: 
     else:
         if not raw:
             return raw
-        if media_type(content_type) == _FORM_MEDIA_TYPE:
-            return _sanitize_form(raw, options)
-        body = _read_unvalidated_json(raw, content_type)
+        is_form = media_type(content_type) == _FORM_MEDIA_TYPE
+        # Form diye etiketlenmiş bir JSON gövdesi de (çatılar içerik tipine bakmadan ayrıştırır) JSON
+        # olarak temizlenir ve şifrelenir; aksi halde düz metin olarak saklanırdı.
+        body = _read_unvalidated_json(raw, content_type) if not is_form or looks_like_json(raw) else None
         if body is None:
-            return raw
+            return _sanitize_form(raw, options) if is_form else raw
 
     try:
         clean = sanitize(body.data)
