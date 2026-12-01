@@ -24,15 +24,21 @@ const BYTES_SECRET_HEX = '000102030405060708090a0b0c0d0e0f101112131415161718191a
 const fixed = (label: string, length: number): Buffer => crypto.createHash('sha256').update(label).digest().subarray(0, length);
 const b64url = (bytes: Buffer): string => bytes.toString('base64url');
 
-function sealV2(value: unknown, secret: string | Buffer, context: string, salt: Buffer, iv: Buffer, tagLength = 16): string {
-  const kind = typeof value === 'string' ? 's' : 'j';
-  const plaintext = typeof value === 'string' ? value : JSON.stringify(value);
+function sealRaw(kind: 's' | 'j', plaintext: string, secret: string | Buffer, context: string, salt: Buffer, iv: Buffer, tagLength = 16): string {
   const key = Buffer.from(crypto.hkdfSync('sha256', secret, salt, `vibeshield-encryption-v2:${kind}`, 32));
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: tagLength });
   cipher.setAAD(Buffer.from(`vibeshield:v2:${context}`, 'utf8'));
   const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   return `vs2:${kind}:${[salt, iv, encrypted, cipher.getAuthTag()].map(b64url).join(':')}`;
 }
+
+function sealV2(value: unknown, secret: string | Buffer, context: string, salt: Buffer, iv: Buffer, tagLength = 16): string {
+  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  return sealRaw(typeof value === 'string' ? 's' : 'j', text, secret, context, salt, iv, tagLength);
+}
+
+/** A `j` ciphertext whose authenticated payload is exactly `json` (what another implementation could have written). */
+const storedJson = (json: string): string => sealRaw('j', json, SECRET, 'n', fixed(`salt:raw:${json}`, 16), fixed(`iv:raw:${json}`, 12));
 
 // --- seal: fixed inputs -> exact ciphertext; decrypting gives back `value` with the same type ---
 
@@ -144,7 +150,38 @@ const invalid: Invalid[] = [
   { name: 'not a string (null)', ciphertext: null, code: 'malformed_ciphertext' },
   { name: 'secret shorter than 32 characters', ciphertext: base, secret: 'short-secret', code: 'invalid_secret' },
   { name: 'empty secret', ciphertext: base, secret: '', code: 'invalid_secret' },
+  // F8: bir `j` yükündeki güvenli aralık dışı tam sayı ya da sonlu olmayan sayı reddedilir (diller farklı değer okurdu).
+  ...['9007199254740992', '-9007199254740992', '[12345678901234567890]', '{"a":{"b":[1,-9007199254740993]}}', '1e999', '[-1e999]', 'NaN'].map(
+    (json) => ({ name: `stored JSON ${json}`, ciphertext: storedJson(json), context: 'n', code: 'decryption_failed' })
+  ),
 ];
+
+// --- plaintext: what encryptAES accepts as a non-string value (each `json` is parsed by the test suite) ---
+
+const plaintext = {
+  // encryptAES(JSON.parse(json)) must raise invalid_plaintext
+  rejected: [
+    { name: 'integer above the safe range', json: '9007199254740992' },
+    { name: 'integer below the safe range', json: '-9007199254740992' },
+    { name: '20-digit integer', json: '12345678901234567890' },
+    { name: 'unsafe integer nested in an array', json: '[1,{"a":[9007199254740993]}]' },
+    { name: 'overflowing number', json: '1e999' },
+    { name: 'negative zero', json: '-0.0' },
+  ],
+  // decryptAES(encryptAES(JSON.parse(json))) equals JSON.parse(json)
+  accepted: [
+    { name: 'largest safe integer', json: '9007199254740991' },
+    { name: 'smallest safe integer', json: '-9007199254740991' },
+    { name: 'zero', json: '0' },
+    { name: 'fraction', json: '-1.5' },
+    { name: 'a large integer sent as a string', json: '{"id":"12345678901234567890"}' },
+    { name: 'mixed plain values', json: '{"a":[1,2.5,"x",null,true,{}],"b":{"c":[]}}' },
+  ],
+  // decryptAES(ciphertext, secret, { context: 'n' }) equals JSON.parse(json): payloads another implementation may write
+  stored: ['9007199254740991', '-9007199254740991', '1e+21', '1.5e300', '[1.0,2.50]', '{"id":"12345678901234567890"}', '{"__proto__":{"a":1},"constructor":2}'].map(
+    (json) => ({ name: `stored JSON ${json}`, json, ciphertext: storedJson(json) })
+  ),
+};
 
 // --- legacy: decrypt-only formats; the value is always the string that was stored ---
 
@@ -185,8 +222,10 @@ const legacy = {
     const tag = Buffer.from(parts[5], 'base64');
     const flipped = Buffer.from(parts[3], 'base64');
     flipped[0] ^= 0x01;
-    return [
+    const cases: Invalid[] = [
       { name: 'legacy rejected when allowLegacyCiphertext is false', ciphertext: legacyHkdfBase, allowLegacyCiphertext: false, code: 'legacy_not_allowed' },
+      { name: 'legacy rejected by default', ciphertext: legacyHkdfBase, code: 'legacy_not_allowed' },
+      { name: 'legacy hex rejected by default', ciphertext: 'gcm:c6c0606fc58701be32942917:9ff2c70aadfd38acb838e97fb07324ff:6319b2944d', secret: 'secret', code: 'legacy_not_allowed' },
       { name: 'legacy wrong key', ciphertext: legacyHkdfBase, secret: OTHER_SECRET, code: 'decryption_failed' },
       { name: 'legacy tampered ciphertext', ciphertext: [...parts.slice(0, 3), flipped.toString('base64'), ...parts.slice(4)].join(':'), code: 'decryption_failed' },
       { name: 'legacy tag truncated to 12 bytes', ciphertext: withTag(tag.subarray(0, 12)), code: 'malformed_ciphertext' },
@@ -203,6 +242,8 @@ const legacy = {
       { name: 'legacy hex with a truncated tag', ciphertext: 'gcm:c6c0606fc58701be32942917:9ff2c70a:6319b2944d', secret: 'secret', code: 'malformed_ciphertext' },
       { name: 'legacy empty secret', ciphertext: legacyHkdfBase, secret: '', code: 'invalid_secret' },
     ];
+    // The legacy formats are opt-in: every other case is decrypted with allowLegacyCiphertext: true.
+    return cases.map((entry, index) => (index < 3 ? entry : { ...entry, allowLegacyCiphertext: true }));
   })(),
 };
 
@@ -289,11 +330,12 @@ const previous = existsSync(target) ? JSON.parse(readFileSync(target, 'utf8')) :
 
 const vectors = {
   description:
-    'Shared crypto vectors. Deterministic sections are generated by packages/typescript/scripts/generate-crypto-vectors.ts with node:crypto primitives; interop.typescript by the TypeScript library, interop.python by packages/python/scripts/generate_crypto_vectors.py. seal: sealing value (a string -> kind s, anything else -> kind j) with the secret (or secretHex bytes), context, salt and IV gives exactly ciphertext, and decrypting ciphertext gives value with the same type. invalid / legacy.invalid: decryptAES(ciphertext, secret ?? the top-level secret, { context ?? "ssn", allowLegacyCiphertext }) raises VibeShieldCryptoError with this code. legacy.valid: decrypt-only formats; value is always a string. hmac: generateHMAC(data, secret) == signature. password.valid: verifyPassword is true and needsRehash as given; password.invalid: verifyPassword is false; password.legacy: each language verifies only its own old hashes. interop: ciphertexts (decrypt with the top-level secret and the given context) and password hashes written by each implementation. messages: error message per code.',
+    'Shared crypto vectors. Deterministic sections are generated by packages/typescript/scripts/generate-crypto-vectors.ts with node:crypto primitives; interop.typescript by the TypeScript library, interop.python by packages/python/scripts/generate_crypto_vectors.py. seal: sealing value (a string -> kind s, anything else -> kind j) with the secret (or secretHex bytes), context, salt and IV gives exactly ciphertext, and decrypting ciphertext gives value with the same type. invalid / legacy.invalid: decryptAES(ciphertext, secret ?? the top-level secret, { context ?? "ssn", allowLegacyCiphertext (omitted = the default, false) }) raises VibeShieldCryptoError with this code. plaintext.rejected: encrypting the value parsed from json raises invalid_plaintext; plaintext.accepted: it round-trips; plaintext.stored: a j ciphertext (context "n") whose payload is exactly json decrypts to the parsed json. legacy.valid: decrypt-only formats, readable only with allowLegacyCiphertext: true; value is always a string. hmac: generateHMAC(data, secret) == signature. password.valid: verifyPassword is true and needsRehash as given; password.invalid: verifyPassword is false; password.legacy: each language verifies only its own old hashes. interop: ciphertexts (decrypt with the top-level secret and the given context) and password hashes written by each implementation. messages: error message per code.',
   messages: CRYPTO_ERROR_MESSAGES,
   secret: SECRET,
   seal,
   invalid,
+  plaintext,
   legacy,
   hmac: hmacCases,
   password,

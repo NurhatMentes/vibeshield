@@ -16,15 +16,14 @@ AES-256-GCM değer şifrelemesi.
 
 import hashlib
 import hmac
-import json
 import os
-import re
 from typing import Any, Callable, List, Optional, Tuple
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .crypto_error import VibeShieldCryptoError
+from .json_value import canonical_json, parse_stored_json
 from .encoding import (
     BytesInput,
     decode_base64,
@@ -46,7 +45,8 @@ _V2_INFO = "vibeshield-encryption-v2:"
 _V2_AAD = "vibeshield:v2:"
 _LEGACY_INFO = b"vibeshield-encryption-v1"
 
-_SURROGATE = re.compile("[\ud800-\udfff]")
+# Daha uzun metinler ayrıştırılmadan reddedilir (20 MB'lık bozuk bir metin `split` ile bölünmez).
+MAX_CIPHERTEXT_LENGTH = 16 * 1024 * 1024
 
 
 def _hkdf_sha256(secret: bytes, salt: bytes, info: bytes, length: int) -> bytes:
@@ -81,14 +81,8 @@ def _encode_plaintext(value: Any) -> Tuple[str, bytes]:
         except UnicodeEncodeError:
             # Eşsiz vekil: UTF-8 olarak yazılamaz.
             raise VibeShieldCryptoError("invalid_plaintext") from None
-    try:
-        text = json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-    except (TypeError, ValueError, RecursionError):
-        # JSON değeri olmayan tür (bytes, set, datetime ...), NaN / Infinity, döngüsel yapı.
-        raise VibeShieldCryptoError("invalid_plaintext") from None
-    # İç içe metinlerdeki eşsiz vekiller JSON.stringify ile aynı biçimde kaçışlanır (`\ud800`).
-    text = _SURROGATE.sub(lambda match: "\\u%04x" % ord(match.group()), text)
-    return "j", text.encode("utf-8")
+    # Düz JSON değeri olmayan her şey (bytes, set, tuple, NaN, güvensiz tam sayı ...) reddedilir.
+    return "j", canonical_json(value).encode("utf-8")
 
 
 def _derive_v2_key(secret: bytes, salt: bytes, kind: str) -> bytes:
@@ -98,7 +92,11 @@ def _derive_v2_key(secret: bytes, salt: bytes, kind: str) -> bytes:
 def _seal(kind: str, plaintext: bytes, secret: bytes, context: str, salt: bytes, iv: bytes) -> str:
     sealed = AESGCM(_derive_v2_key(secret, salt, kind)).encrypt(iv, plaintext, (_V2_AAD + context).encode("utf-8"))
     encrypted, tag = sealed[:-_TAG_BYTES], sealed[-_TAG_BYTES:]
-    return f"{V2_PREFIX}{kind}:" + ":".join(encode_base64url(part) for part in (salt, iv, encrypted, tag))
+    result = f"{V2_PREFIX}{kind}:" + ":".join(encode_base64url(part) for part in (salt, iv, encrypted, tag))
+    # Çözülemeyecek kadar uzun bir şifreli metin hiç üretilmez.
+    if len(result) > MAX_CIPHERTEXT_LENGTH:
+        raise VibeShieldCryptoError("invalid_plaintext")
+    return result
 
 
 def encrypt_aes(value: Any, secret: BytesInput, *, context: Optional[str] = None) -> str:
@@ -109,7 +107,8 @@ def encrypt_aes(value: Any, secret: BytesInput, *, context: Optional[str] = None
     ciphertext as associated data.
 
     Raises `VibeShieldCryptoError` for a secret shorter than 32 characters / bytes and for a value
-    that cannot be represented (NaN, bytes, a string with a lone surrogate ...).
+    that is not a plain JSON value (NaN, bytes, set, tuple, a dict with non-str keys, an integer beyond
+    ±(2**53 − 1), -0.0, a string with a lone surrogate ...). Send large integers as strings.
     """
     key = require_strong_secret(secret)
     bound = _context_of(context)
@@ -153,10 +152,6 @@ def _decode_all(parts: List[str], decode: Callable[[str], Optional[bytes]]) -> L
     return decoded
 
 
-def _reject_constant(_name: str) -> Any:
-    raise ValueError("non-finite number")
-
-
 def _decrypt_v2(cipher_text: str, secret: Any, context: str) -> Any:
     parts = cipher_text.split(":")
     if len(parts) != 6 or parts[1] not in ("s", "j"):
@@ -171,7 +166,7 @@ def _decrypt_v2(cipher_text: str, secret: Any, context: str) -> Any:
     if kind == "s":
         return text
     try:
-        return json.loads(text, parse_constant=_reject_constant)
+        return parse_stored_json(text)
     except (ValueError, RecursionError):
         raise VibeShieldCryptoError("decryption_failed") from None
 
@@ -207,7 +202,7 @@ def decrypt_aes(
     secret: BytesInput,
     *,
     context: Optional[str] = None,
-    allow_legacy_ciphertext: bool = True,
+    allow_legacy_ciphertext: bool = False,
 ) -> Any:
     """Decrypt a string produced by `encrypt_aes` and return the original value with its original type.
 
@@ -215,14 +210,14 @@ def decrypt_aes(
     bytes, wrong `context`, malformed input, a value that is not a ciphertext); it never returns a
     placeholder and never returns its input.
 
-    The deprecated `gcm:` formats are decrypt-only and return the string they hold; pass
-    `allow_legacy_ciphertext=False` to reject them.
+    The deprecated `gcm:` formats are rejected unless `allow_legacy_ciphertext=True` is passed; they
+    are decrypt-only and return the string they hold. Strings longer than 16 MiB are rejected unparsed.
     """
     require_secret(secret)
     bound = _context_of(context)
     if not isinstance(allow_legacy_ciphertext, bool):
         raise VibeShieldCryptoError("invalid_input")
-    if not isinstance(cipher_text, str):
+    if not isinstance(cipher_text, str) or len(cipher_text) > MAX_CIPHERTEXT_LENGTH:
         raise VibeShieldCryptoError("malformed_ciphertext")
 
     if cipher_text.startswith(V2_PREFIX):

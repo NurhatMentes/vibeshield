@@ -26,6 +26,9 @@ _SALT_BYTES = 16
 _MAX_SALT_BYTES = 64
 _HASH_BYTES = 64
 _LEGACY_ITERATIONS = 100_000
+# Parola girdisinin üst sınırı (bayt). PBKDF2-HMAC, özet bloğundan (SHA-512 için 128 bayt) uzun parolayı
+# önce özetler; sınırsız girdi yalnızca işlemci harcatır.
+MAX_PASSWORD_BYTES = 4096
 
 _ITERATIONS = re.compile(r"[1-9][0-9]{0,7}\Z")
 _LEGACY_SALT = re.compile(r"[0-9a-f]{32}\Z")
@@ -51,7 +54,7 @@ def _resolve_iterations(iterations: Any) -> int:
 
 def _require_password(password: Any) -> bytes:
     data = to_bytes(password)
-    if not data:
+    if not data or len(data) > MAX_PASSWORD_BYTES:
         raise VibeShieldCryptoError("invalid_input")
     return data
 
@@ -95,6 +98,10 @@ def _parse(stored_hash: Any) -> Optional[_ParsedHash]:
 def hash_password(password: BytesInput, *, iterations: Optional[int] = None) -> str:
     """Hash a password with PBKDF2-HMAC-SHA512 and a random 16-byte salt.
 
+    The password must be 1 to 4,096 bytes of UTF-8. Note that PBKDF2-HMAC replaces a password longer
+    than 128 bytes with its SHA-512 digest, so such a password and the raw bytes of that digest verify
+    against the same hash.
+
     `iterations` defaults to 210,000 (minimum 100,000, maximum 10,000,000). BLOCKS the calling
     thread for the whole derivation; in async code use `hash_password_async`. The function is
     thread-safe and releases the GIL while deriving, so it can also be run in a worker thread.
@@ -113,7 +120,7 @@ def verify_password(password: BytesInput, stored_hash: str) -> bool:
     """
     parsed = _parse(stored_hash)
     secret = to_bytes(password)
-    if parsed is None or secret is None:
+    if parsed is None or secret is None or len(secret) > MAX_PASSWORD_BYTES:
         return False
     return hmac.compare_digest(_derive(secret, parsed.salt, parsed.iterations), parsed.derived)
 

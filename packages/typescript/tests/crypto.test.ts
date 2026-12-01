@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
+import { afterEach, vi } from 'vitest';
 import {
   generateHMAC,
   verifyHMAC,
@@ -16,7 +17,8 @@ import {
   CRYPTO_ERROR_MESSAGES,
   PBKDF2_DEFAULT_ITERATIONS,
 } from '../src/core/crypto/crypto.js';
-import { sealForTestVectors } from '../src/core/crypto/aes.js';
+import { sealForTestVectors, MAX_CIPHERTEXT_LENGTH } from '../src/core/crypto/aes.js';
+import { decryptJsonText, resolveFieldCryptoSettings } from '../src/core/crypto/field-encryption.js';
 import { VibeShieldSanitizationError } from '../src/core/sanitization/sanitizer.js';
 
 interface InvalidCase {
@@ -33,6 +35,7 @@ const vectors = JSON.parse(readFileSync(new URL('../../../test-vectors/crypto.js
   secret: string;
   seal: { name: string; value: unknown; context: string; secretHex?: string; saltHex: string; ivHex: string; ciphertext: string }[];
   invalid: InvalidCase[];
+  plaintext: { rejected: { name: string; json: string }[]; accepted: { name: string; json: string }[]; stored: { name: string; json: string; ciphertext: string }[] };
   legacy: { valid: { name: string; secret: string; ciphertext: string; value: string }[]; invalid: InvalidCase[] };
   hmac: { name: string; data: string; secret: string; signature: string }[];
   password: {
@@ -100,7 +103,7 @@ describe('VibeShield Crypto Engine (TypeScript)', () => {
     const encrypted = Buffer.concat([cipher.update(plainText, 'utf8'), cipher.final()]);
     const legacy = `gcm:enc:${encrypted.toString('base64')}:${iv.toString('base64')}:${cipher.getAuthTag().toString('base64')}`;
 
-    expect(decryptAES(legacy, secretKey)).toBe(plainText);
+    expect(decryptAES(legacy, secretKey, { allowLegacyCiphertext: true })).toBe(plainText);
   });
 
   it('should recursively encrypt specified fields in an object', () => {
@@ -157,8 +160,10 @@ describe('VibeShield Crypto Engine (TypeScript)', () => {
 
   it('should support backward compatibility with old hex format', () => {
     const oldCipherText = "gcm:c6c0606fc58701be32942917:9ff2c70aadfd38acb838e97fb07324ff:6319b2944d";
-    const decrypted = decryptAES(oldCipherText, "secret");
+    const decrypted = decryptAES(oldCipherText, "secret", { allowLegacyCiphertext: true });
     expect(decrypted).toBe("hello");
+    // Eski biçimler artık yalnızca açıkça istenirse çözülür.
+    expect(() => decryptAES(oldCipherText, "secret")).toThrow(VibeShieldCryptoError);
   });
 });
 
@@ -222,6 +227,7 @@ describe('ciphertext format v2 (test-vectors/crypto.json)', () => {
     const cipherText = encryptAES('x', secretKey);
     expect(() => decryptAES(cipherText, 'another_secret_key_of_at_least_32_chars')).toThrow(VibeShieldCryptoError);
     expect(() => decryptAES('gcm:aa:bb', secretKey)).toThrow(VibeShieldCryptoError);
+    expect(() => decryptAES('gcm:aa:bb', secretKey, { allowLegacyCiphertext: true })).toThrow(VibeShieldCryptoError);
     expect(() => decryptAES('plain text', secretKey)).toThrow(VibeShieldCryptoError);
     expect(decryptAES(encryptAES('[[DECRYPTION_FAILED]]', secretKey), secretKey)).toBe('[[DECRYPTION_FAILED]]');
   });
@@ -271,8 +277,63 @@ describe('ciphertext format v2 (test-vectors/crypto.json)', () => {
     ['function', () => 1],
     ['symbol', Symbol('x')],
     ['lone surrogate', 'a\ud800'],
+    // F6: JSON.stringify bunları sessizce düzleştirirdi
+    ['Set', new Set([1])],
+    ['Map', new Map([['a', 1]])],
+    ['Date', new Date(0)],
+    ['Buffer', Buffer.from('hi')],
+    ['Uint8Array', new Uint8Array([1, 2])],
+    ['class instance', new (class Account { ssn = '1'; })()],
+    ['object with an undefined member', { a: 1, b: undefined }],
+    ['object with a function member', { a: () => 1 }],
+    ['object with a symbol key', { [Symbol('k')]: 1 }],
+    ['object with toJSON', { toJSON: () => 'x' }],
+    ['array with undefined', [1, undefined]],
+    ['sparse array', [1, , 3]],
+    ['nested Map', { a: [new Map()] }],
+    ['array subclass', new (class List extends Array {})()],
+    ['boxed number', Object(5)],
+    // F8
+    ['negative zero', -0],
+    ['unsafe integer', 2 ** 53],
+    ['unsafe negative integer', -(2 ** 53)],
+    ['nested unsafe integer', { a: [12345678901234567890] }],
   ])('refuses to encrypt a value it could not give back (%s)', (_name, value) => {
     expect(codeOf(() => encryptAES(value, secretKey))).toBe('invalid_plaintext');
+  });
+
+  it.each(vectors.plaintext.rejected)('F8 shared vector, refused: $name', (entry) => {
+    expect(codeOf(() => encryptAES(JSON.parse(entry.json), secretKey))).toBe('invalid_plaintext');
+    expect(codeOf(() => processCryptoFields({ n: JSON.parse(entry.json) }, ['n'], true, secretKey))).toBe('invalid_plaintext');
+  });
+
+  it.each(vectors.plaintext.accepted)('F8 shared vector, round-trips: $name', (entry) => {
+    const value = JSON.parse(entry.json);
+    expect(decryptAES(encryptAES(value, secretKey), secretKey)).toStrictEqual(value);
+  });
+
+  it.each(vectors.plaintext.stored)('F8 shared vector, payload written elsewhere: $name', (entry) => {
+    const opened = decryptAES(entry.ciphertext, vectors.secret, { context: 'n' });
+    expect(JSON.stringify(opened)).toBe(JSON.stringify(JSON.parse(entry.json)));
+    expect(Object.getPrototypeOf(opened ?? {})).toBe(Object.getPrototypeOf(JSON.parse(entry.json) ?? {}));
+  });
+
+  it('accepts numbers JSON can carry exactly, including large floats', () => {
+    for (const value of [Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER, 1e21, 1.5e300, 5e-324, 0.1, { a: Object.create(null) }]) {
+      expect(JSON.stringify(decryptAES(encryptAES(value, secretKey), secretKey))).toBe(JSON.stringify(value));
+    }
+  });
+
+  it('F10: a ciphertext string above the fixed bound is rejected before it is parsed', () => {
+    const started = performance.now();
+    for (const huge of [`vs2:${':'.repeat(MAX_CIPHERTEXT_LENGTH)}`, `gcm:${'a:'.repeat(MAX_CIPHERTEXT_LENGTH / 2)}`, `vs2:s:${'A'.repeat(20 * 1024 * 1024)}`]) {
+      expect(codeOf(() => decryptAES(huge, secretKey, { allowLegacyCiphertext: true }))).toBe('malformed_ciphertext');
+    }
+    expect(performance.now() - started).toBeLessThan(250);
+    // Çözülemeyecek kadar büyük bir değer şifrelenmez de.
+    expect(codeOf(() => encryptAES('x'.repeat(13 * 1024 * 1024), secretKey))).toBe('invalid_plaintext');
+    const large = 'x'.repeat(4 * 1024 * 1024);
+    expect(decryptAES<string>(encryptAES(large, secretKey), secretKey).length).toBe(large.length);
   });
 
   it('refuses a circular value', () => {
@@ -292,7 +353,7 @@ describe('ciphertext format v2 (test-vectors/crypto.json)', () => {
       () => decryptAES(cipherText, 'another_secret_key_of_at_least_32_chars'),
       () => decryptAES(`${cipherText}x`, secretKey),
       () => encryptAES('TOP-SECRET-PLAINTEXT', 'short-secret'),
-      () => processCryptoFields({ ssn: cipherText }, ['ssn'], false, secretKey),
+      () => processCryptoFields({ ssn: `${cipherText}x` }, ['ssn'], false, secretKey, { allowPlaintext: false }),
     ]) {
       try {
         run();
@@ -309,11 +370,13 @@ describe('ciphertext format v2 (test-vectors/crypto.json)', () => {
 });
 
 describe('legacy gcm: formats are decrypt-only', () => {
-  it.each(vectors.legacy.valid)('decrypts to the stored string: $name', (entry) => {
-    const value = decryptAES(entry.ciphertext, entry.secret);
+  it.each(vectors.legacy.valid)('decrypts to the stored string when legacy is enabled: $name', (entry) => {
+    const value = decryptAES(entry.ciphertext, entry.secret, { allowLegacyCiphertext: true });
     expect(value).toBe(entry.value);
     expect(typeof value).toBe('string');
     expect(decryptAES(entry.ciphertext, entry.secret, { context: 'any field', allowLegacyCiphertext: true })).toBe(entry.value);
+    // F3/F4: eski biçimler varsayılan olarak kapalıdır.
+    expect(codeOf(() => decryptAES(entry.ciphertext, entry.secret))).toBe('legacy_not_allowed');
     expect(codeOf(() => decryptAES(entry.ciphertext, entry.secret, { allowLegacyCiphertext: false }))).toBe('legacy_not_allowed');
   });
 
@@ -352,6 +415,10 @@ describe('cross-language interoperability', () => {
   });
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe('processCryptoFields', () => {
   const fields = ['ssn', 'card', 'flag', 'nul', 'zip', 'n', 'obj'];
 
@@ -381,15 +448,21 @@ describe('processCryptoFields', () => {
     expect(processCryptoFields(stored, ['ssn'], false, secretKey)).toStrictEqual({ ssn: '123' });
   });
 
-  it('K-05: a ciphertext moved to another field does not decrypt', () => {
+  it('K-05: a ciphertext moved to another field never decrypts', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const alice = processCryptoFields({ ssn: 'ALICE-SSN', note: 'hello' }, ['ssn', 'note'], true, secretKey);
     const swapped = { ssn: alice.note, note: alice.ssn };
-    expect(codeOf(() => processCryptoFields(swapped, ['ssn', 'note'], false, secretKey))).toBe('decryption_failed');
+    // Katı kipte hata; varsayılan kipte değer çözülmeden (şifreli metin olarak) kalır.
+    expect(codeOf(() => processCryptoFields(swapped, ['ssn', 'note'], false, secretKey, { allowPlaintext: false }))).toBe('decryption_failed');
     try {
-      processCryptoFields(swapped, ['ssn', 'note'], false, secretKey);
+      processCryptoFields(swapped, ['ssn', 'note'], false, secretKey, { allowPlaintext: false });
     } catch (error) {
       expect((error as VibeShieldCryptoError).field).toBe('ssn');
     }
+    const lenient = processCryptoFields(swapped, ['ssn', 'note'], false, secretKey);
+    expect(lenient).toStrictEqual(swapped);
+    expect(JSON.stringify(lenient)).not.toContain('ALICE-SSN');
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('K-05: only plain objects and arrays are traversed; other objects pass through untouched', () => {
@@ -429,25 +502,48 @@ describe('processCryptoFields', () => {
     expect(processCryptoFields(out, ['ssn'], false, secretKey)).toStrictEqual({ ssn: null });
   });
 
-  it('never creates prototype keys and bounds the depth', () => {
+  it('encrypt mode drops prototype keys; decrypt mode keeps every key as data (F5); depth is bounded', () => {
     const input = JSON.parse('{"__proto__":{"admin":true},"a":{"constructor":1,"prototype":2,"ssn":"1"}}');
-    for (const encrypt of [true, false]) {
-      const out = processCryptoFields(input, ['ssn'], encrypt, secretKey);
-      expect(Object.keys(out)).toEqual(['a']);
-      expect(Object.keys(out.a)).toEqual(['ssn']);
-      expect(out.admin).toBeUndefined();
-      expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
-    }
+    const encrypted = processCryptoFields(input, ['ssn'], true, secretKey);
+    expect(Object.keys(encrypted)).toEqual(['a']);
+    expect(Object.keys(encrypted.a)).toEqual(['ssn']);
+    expect(encrypted.admin).toBeUndefined();
+
+    const decrypted = processCryptoFields(input, ['ssn'], false, secretKey);
+    expect(Object.keys(decrypted)).toEqual(['__proto__', 'a']);
+    expect(Object.keys(decrypted.a)).toEqual(['constructor', 'prototype', 'ssn']);
+    expect(JSON.stringify(decrypted)).toBe(JSON.stringify(input));
+    expect(Object.getPrototypeOf(decrypted)).toBe(Object.prototype);
+    expect(decrypted.admin).toBeUndefined();
+    expect(({} as any).admin).toBeUndefined();
+
     let deep: unknown = { ssn: 'x' };
     for (let i = 0; i < 400; i++) deep = [deep];
     expect(() => processCryptoFields(deep, ['ssn'], true, secretKey)).toThrow(VibeShieldSanitizationError);
   });
 
-  it('does not encrypt twice a value that already authenticates for its field', () => {
+  it.each(['__proto__', 'constructor', 'prototype'])('F5: a field named %s is rejected at setup', (name) => {
+    expect(() => processCryptoFields({}, ['ssn', name], true, secretKey)).toThrow(/cannot be named/);
+    expect(() => resolveFieldCryptoSettings([name], secretKey)).toThrow(TypeError);
+  });
+
+  it('F2: a submitted ciphertext is encrypted like any other string (no decryption oracle)', () => {
+    const victim = processCryptoFields({ ssn: 'VICTIM-SSN' }, ['ssn'], true, secretKey);
+    // Saldırgan, ele geçirdiği şifreli metni kendi alanı olarak gönderir.
+    const stored = processCryptoFields({ ssn: victim.ssn }, ['ssn'], true, secretKey);
+    expect(stored.ssn).not.toBe(victim.ssn);
+    expect(stored.ssn.startsWith('vs2:s:')).toBe(true);
+    const shown = processCryptoFields(stored, ['ssn'], false, secretKey);
+    expect(shown).toStrictEqual({ ssn: victim.ssn });
+    expect(JSON.stringify(shown)).not.toContain('VICTIM-SSN');
+    // Her çağrı yeniden şifreler.
     const once = processCryptoFields({ ssn: '123', list: [{ ssn: 5 }] }, ['ssn'], true, secretKey);
     const twice = processCryptoFields(once, ['ssn'], true, secretKey);
-    expect(twice).toStrictEqual(once);
-    expect(processCryptoFields(twice, ['ssn'], false, secretKey)).toStrictEqual({ ssn: '123', list: [{ ssn: 5 }] });
+    expect(twice.ssn).not.toBe(once.ssn);
+    expect(processCryptoFields(processCryptoFields(twice, ['ssn'], false, secretKey), ['ssn'], false, secretKey)).toStrictEqual({
+      ssn: '123',
+      list: [{ ssn: 5 }],
+    });
   });
 
   it('a vs2: look-alike that does not authenticate is ordinary text and is encrypted', () => {
@@ -477,23 +573,37 @@ describe('processCryptoFields', () => {
     });
   });
 
-  it('decrypt mode: a value with a ciphertext prefix that does not decrypt is always an error', () => {
+  it('F4: a value with a ciphertext prefix that does not decrypt is returned as the text it is, with one warning; strict mode throws', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const stored = processCryptoFields({ ssn: '1' }, ['ssn'], true, secretKey);
-    for (const allowPlaintext of [true, false]) {
-      for (const value of [`${stored.ssn}x`, 'vs2:', 'gcm:', 'gcm:enc:AAAA:AAAA:AAAA:AAAA', 'vs2:s:AAAA:AAAA:AAAA:AAAA']) {
-        expect(codeOf(() => processCryptoFields({ ssn: value }, ['ssn'], false, secretKey, { allowPlaintext }))).toBe('malformed_ciphertext');
-      }
-      expect(codeOf(() => processCryptoFields(stored, ['ssn'], false, 'another_secret_key_of_at_least_32_chars', { allowPlaintext }))).toBe(
-        'decryption_failed'
-      );
+    const poisoned = ['vs2:hello', `${stored.ssn}x`, 'vs2:', 'gcm:', 'gcm:enc:AAAA:AAAA:AAAA:AAAA', 'vs2:s:AAAA:AAAA:AAAA:AAAA'];
+    const rows = { list: [...poisoned.map((ssn) => ({ ssn })), stored] };
+
+    const shown = processCryptoFields(rows, ['ssn'], false, secretKey);
+    expect(shown.list.map((row: any) => row.ssn)).toStrictEqual([...poisoned, '1']);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const message = String(warn.mock.calls[0][0]);
+    expect(message).toContain('"ssn" (6)');
+    for (const value of poisoned) if (value.length > 5) expect(message).not.toContain(value);
+
+    for (const value of poisoned) {
+      const code = codeOf(() => processCryptoFields({ ssn: value }, ['ssn'], false, secretKey, { allowPlaintext: false }));
+      expect(code).toBe(value.startsWith('gcm:') ? 'legacy_not_allowed' : 'malformed_ciphertext');
     }
+    expect(codeOf(() => processCryptoFields(stored, ['ssn'], false, 'another_secret_key_of_at_least_32_chars', { allowPlaintext: false }))).toBe(
+      'decryption_failed'
+    );
+    // Yanlış anahtarla: düz metin asla dönmez, şifreli metin olduğu gibi kalır.
+    expect(processCryptoFields(stored, ['ssn'], false, 'another_secret_key_of_at_least_32_chars')).toStrictEqual(stored);
   });
 
-  it('decrypt mode: legacy ciphertexts decrypt to strings by default and are rejected with allowLegacyCiphertext: false', () => {
+  it('decrypt mode: legacy ciphertexts are opt-in and decrypt to strings', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     const legacyDigits = vectors.legacy.valid.find((entry) => entry.value === '123')!;
     const row = { ssn: legacyDigits.ciphertext };
-    expect(processCryptoFields(row, ['ssn'], false, vectors.secret)).toStrictEqual({ ssn: '123' });
-    expect(codeOf(() => processCryptoFields(row, ['ssn'], false, vectors.secret, { allowLegacyCiphertext: false }))).toBe('legacy_not_allowed');
+    expect(processCryptoFields(row, ['ssn'], false, vectors.secret, { allowLegacyCiphertext: true })).toStrictEqual({ ssn: '123' });
+    expect(processCryptoFields(row, ['ssn'], false, vectors.secret)).toStrictEqual(row);
+    expect(codeOf(() => processCryptoFields(row, ['ssn'], false, vectors.secret, { allowPlaintext: false }))).toBe('legacy_not_allowed');
   });
 
   it.each([
@@ -668,6 +778,21 @@ describe('password hashing (K-04 / G-32)', () => {
     await expect(hashPasswordAsync(password as any, FAST)).rejects.toMatchObject({ code: 'invalid_input' });
   });
 
+  it('F11: passwords are capped at 4,096 bytes', async () => {
+    const longest = 'a'.repeat(4096);
+    const hash = hashPassword(longest, FAST);
+    expect(verifyPassword(longest, hash)).toBe(true);
+    for (const tooLong of ['a'.repeat(4097), 'ş'.repeat(2049), Buffer.alloc(4097, 1), 'a'.repeat(5_000_000)]) {
+      expect(codeOf(() => hashPassword(tooLong, FAST))).toBe('invalid_input');
+      await expect(hashPasswordAsync(tooLong, FAST)).rejects.toMatchObject({ code: 'invalid_input' });
+      expect(verifyPassword(tooLong, hash)).toBe(false);
+      expect(await verifyPasswordAsync(tooLong, hash)).toBe(false);
+    }
+    // PBKDF2-HMAC, 128 bayttan uzun parolayı SHA-512 özetiyle değiştirir (belgelenmiştir).
+    const long = 'p'.repeat(200);
+    expect(verifyPassword(crypto.createHash('sha512').update(long).digest(), hashPassword(long, FAST))).toBe(true);
+  });
+
   it('async variants produce and verify the same format without blocking the event loop', async () => {
     let ticks = 0;
     const timer = setInterval(() => ticks++, 1);
@@ -680,5 +805,107 @@ describe('password hashing (K-04 / G-32)', () => {
     expect(verifyPassword('pässwörd', hash)).toBe(true);
     expect(await verifyPasswordAsync('wrong', hash)).toBe(false);
     expect(await verifyPasswordAsync('pässwörd', hashPassword('pässwörd', FAST))).toBe(true);
+  });
+});
+
+describe('decryptJsonText — lossless decryption inside a JSON document (F5)', () => {
+  const settings = (options = {}) => resolveFieldCryptoSettings(['ssn', 'card'], secretKey, options);
+  const enc = (value: unknown, field = 'ssn') => encryptAES(value, secretKey, { context: field });
+
+  it('returns the very same text when nothing is decrypted', () => {
+    const documents = [
+      '{"constructor":1,"prototype":2,"__proto__":{"a":1},"big":12345678901234567890,"huge":1e999,"z":1,"a":2}',
+      '{ "ssn" : "123-45-6789" ,\n "card":4111, "dup":1, "dup":2 }',
+      '[]',
+      '"vs2:s:just a string"',
+      '{"note":"vs2:s:AAAA","other":"gcm:x"}',
+      '12345678901234567890',
+    ];
+    for (const text of documents) {
+      const result = decryptJsonText(text, settings());
+      expect(result).toEqual({ text, decrypted: 0, undecryptable: 0 });
+    }
+  });
+
+  it('replaces only the decrypted literals and keeps every other byte', () => {
+    const text = `{ "__proto__": {"x": 1}, "constructor": "c", "big": 12345678901234567890, "huge": -1e999,\n\t"ssn": "${enc('123')}", "z": [ {"card":"${enc(
+      { n: 4111, tags: ['a'] },
+      'card'
+    )}", "s\\u0073n" : "${enc('ş "quoted" \\ 🔐')}"} ], "ssn2": "${enc('other')}", "a": 0.10 }`;
+    const result = decryptJsonText(text, settings())!;
+    expect(result.decrypted).toBe(3);
+    expect(result.text).toBe(
+      `{ "__proto__": {"x": 1}, "constructor": "c", "big": 12345678901234567890, "huge": -1e999,\n\t"ssn": "123", "z": [ {"card":{"n":4111,"tags":["a"]}, "s\\u0073n" : ${JSON.stringify(
+        'ş "quoted" \\ 🔐'
+      )}} ], "ssn2": "${text.match(/"ssn2": "([^"]+)"/)![1]}", "a": 0.10 }`
+    );
+  });
+
+  it('does not look inside a non-string value of an encrypted field, or inside strings', () => {
+    const inner = enc('inner');
+    const text = `{"ssn":{"ssn":"${inner}"},"card":["${inner}"],"note":"{\\"ssn\\":\\"${inner}\\"}","list":[{"ssn":"${inner}"}]}`;
+    const result = decryptJsonText(text, settings())!;
+    expect(result.decrypted).toBe(1);
+    expect(result.text).toBe(text.replace(`[{"ssn":"${inner}"}]`, '[{"ssn":"inner"}]'));
+  });
+
+  it('agrees with processCryptoFields on ordinary documents', () => {
+    const data = { id: 1, ssn: enc('123'), rows: [{ ssn: enc(5), card: enc(null, 'card'), name: 'Ada' }, { ssn: 'plain', card: null }] };
+    const result = decryptJsonText(JSON.stringify(data), settings())!;
+    expect(JSON.parse(result.text)).toStrictEqual(processCryptoFields(data, ['ssn', 'card'], false, secretKey));
+    expect(result.decrypted).toBe(3);
+  });
+
+  it('is null for text that is not JSON', () => {
+    for (const text of ['not json vs2:', '{"ssn":"vs2:', `{"ssn":"${enc('1')}"`, `{"ssn":"${enc('1')}",}`]) {
+      expect(decryptJsonText(text, settings())).toBeNull();
+    }
+    // Önek taşımayan metin hiç ayrıştırılmaz: çözülecek bir şey yoktur.
+    for (const text of ['', 'not json', '{"ssn":']) {
+      expect(decryptJsonText(text, settings())).toEqual({ text, decrypted: 0, undecryptable: 0 });
+      expect(decryptJsonText(text, settings({ allowPlaintext: false }))).toBeNull();
+    }
+  });
+
+  it('strict mode: plaintext, undecryptable values and non-string values are errors; null passes', () => {
+    const strict = settings({ allowPlaintext: false });
+    expect(decryptJsonText(`{"ssn":"${enc('1')}","card":null,"x":[{"ssn":null}]}`, strict)!.text).toBe('{"ssn":"1","card":null,"x":[{"ssn":null}]}');
+    for (const [text, code] of [
+      ['{"ssn":"plain"}', 'plaintext_not_allowed'],
+      ['{"a":[{"ssn":5}]}', 'plaintext_not_allowed'],
+      ['{"ssn":{"a":1}}', 'plaintext_not_allowed'],
+      ['{"ssn":[null]}', 'plaintext_not_allowed'],
+      ['{"ssn":"vs2:hello"}', 'malformed_ciphertext'],
+      [`{"ssn":"${enc('1', 'card')}"}`, 'decryption_failed'],
+    ]) {
+      expect(codeOf(() => decryptJsonText(text, strict))).toBe(code);
+    }
+  });
+
+  it('lenient mode: undecryptable values stay as they are and are counted', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const good = enc('1');
+    const text = `[{"ssn":"vs2:hello"},{"ssn":"${good}"},{"ssn":"${enc('x', 'card')}"}]`;
+    const result = decryptJsonText(text, settings())!;
+    expect(result.text).toBe(text.replace(good, '1'));
+    expect(result).toMatchObject({ decrypted: 1, undecryptable: 2 });
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('F9: nesting beyond the limit is a crypto error, not a sanitization (client) error', () => {
+    const deep = `${'['.repeat(300)}{"ssn":"${enc('1')}"}${']'.repeat(300)}`;
+    expect(codeOf(() => decryptJsonText(deep, settings()))).toBe('nesting_too_deep');
+    const fine = `${'['.repeat(200)}{"ssn":"${enc('1')}"}${']'.repeat(200)}`;
+    expect(decryptJsonText(fine, settings())!.decrypted).toBe(1);
+  });
+
+  it('is linear on large and hostile documents', () => {
+    const row = `{"ssn":"${enc('123-45-6789')}","name":"Ada","n":12345678901234567890}`;
+    const big = `[${Array.from({ length: 20_000 }, () => row).join(',')}]`;
+    const hostile = [`{"ssn":"${'\\\\'.repeat(500_000)}vs2:"}`, `{"a":"vs2:","b":${'['.repeat(200)}${']'.repeat(200)},"c":"${'x'.repeat(1_000_000)}"}`, `{"ssn":${'[{"a":'.repeat(100)}1${'}]'.repeat(100)},"vs2:":1}`];
+    const started = performance.now();
+    expect(decryptJsonText(big, settings())!.decrypted).toBe(20_000);
+    for (const text of hostile) expect(decryptJsonText(text, settings())!.decrypted).toBe(0);
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 });

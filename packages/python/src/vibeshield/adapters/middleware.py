@@ -35,7 +35,10 @@ from .request_pipeline import (
     check_unbuffered_body,
     decode_query_string,
     decode_wsgi_text,
+    buffers_response,
     decrypt_json_response,
+    oversized_response,
+    DEFAULT_MAX_RESPONSE_BYTES,
     encode_wsgi_text,
     global_cache,
     headers_as,
@@ -87,7 +90,8 @@ class _VibeShieldMiddleware:
         cache_store: Optional[VibeShieldCache] = None,
         credential_headers: Sequence[str] = DEFAULT_CREDENTIAL_HEADERS,
         crypto_allow_plaintext: bool = True,
-        crypto_allow_legacy_ciphertext: bool = True,
+        crypto_allow_legacy_ciphertext: bool = False,
+        crypto_max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
     ):
         self.app = app
         self.options = MiddlewareOptions(
@@ -107,6 +111,7 @@ class _VibeShieldMiddleware:
             credential_headers=credential_headers,
             crypto_allow_plaintext=crypto_allow_plaintext,
             crypto_allow_legacy_ciphertext=crypto_allow_legacy_ciphertext,
+            crypto_max_response_bytes=crypto_max_response_bytes,
         )
 
 
@@ -262,6 +267,7 @@ class _AsgiResponseRelay:
         self._start: Optional[Dict[str, Any]] = None
         self._chunks: List[bytes] = []
         self._buffering = False
+        self._buffered_size = 0
         self._failed = False
         self.complete = False
 
@@ -283,7 +289,14 @@ class _AsgiResponseRelay:
     async def _on_start(self, message) -> None:
         self._start = {**message, "headers": list(message.get("headers", []))}
         content_type = _asgi_header(self._start["headers"], b"content-type")
-        self._buffering = self._options.crypto_active and is_json_content_type(content_type)
+        try:
+            self._buffering = buffers_response(
+                self._options, content_type, _asgi_header(self._start["headers"], b"content-length")
+            )
+        except Exception as error:
+            await self._fail(error)
+            return
+        self._buffered_size = 0
         self._capture.start(self._start.get("status", 200), self._start["headers"])
         if not self._buffering:
             await self._responder.send(message)
@@ -297,6 +310,20 @@ class _AsgiResponseRelay:
                 self._finish(self._start["headers"] if self._start else [])
             return
         self._chunks.append(message.get("body", b""))
+        self._buffered_size += len(self._chunks[-1])
+        if self._buffered_size > self._options.crypto_max_response_bytes:
+            # Sınırı aşan (ya da bitmeyen) yanıt belleğe alınmaz: çözülmeden akmaya devam eder.
+            try:
+                oversized_response(self._options)
+            except Exception as error:
+                await self._fail(error)
+                return
+            await self.release()
+            self._capture.abandon()
+            if final:
+                await self._responder.send({"type": "http.response.body", "body": b"", "more_body": False})
+                self._finish(self._start["headers"])
+            return
         if final:
             body = b"".join(self._chunks)
             headers = self._start["headers"]
@@ -351,7 +378,7 @@ class VibeShieldASGIMiddleware(_VibeShieldMiddleware):
     Options: `validation_schema` (JSON body), `query_schema` (query string, every method),
     `max_body_bytes` (default 10 MiB; larger buffered bodies get 413), `crypto_secret` (str of at
     least 32 characters or 32 bytes), `crypto_fields`, `crypto_allow_plaintext`,
-    `crypto_allow_legacy_ciphertext`, `logging`, and the cache options `cache_enabled`, `cache_ttl`
+    `crypto_allow_legacy_ciphertext`, `crypto_max_response_bytes`, `logging`, and the cache options `cache_enabled`, `cache_ttl`
     (seconds, default 60, at most one
     year), `cache_limit` (entries, default 500), `max_entry_bytes` (default 1 MiB),
     `vary_by_credentials`, `credential_headers`, `key_generator` and `cache_store`.
@@ -668,11 +695,18 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
             state["status"] = status
             state["headers"] = list(response_headers)
             content_type = _wsgi_header(state["headers"], "content-type")
-            state["buffering"] = options.crypto_active and is_json_content_type(content_type)
+            state["buffering"] = buffers_response(options, content_type, _wsgi_header(state["headers"], "content-length"))
             capture.start(_strict_status_code(status), state["headers"], status if isinstance(status, str) else None)
             if state["buffering"]:
-                # `write()` ile yazılan veri de gövdenin parçasıdır; atılmaz, biriktirilir.
-                return state["written"].append
+                # `write()` ile yazılan veri de gövdenin parçasıdır; atılmaz, biriktirilir. Biriktirme
+                # bırakıldıysa (sınır aşıldı) doğrudan sunucuya yazılır.
+                def buffering_write(data: bytes):
+                    if state["buffering"]:
+                        state["written"].append(data)
+                    else:
+                        state["write"](data)
+
+                return buffering_write
             state["forwarded"] = True
             write = start_response(status, response_headers, exc_info)
 
@@ -694,11 +728,23 @@ class VibeShieldWSGIMiddleware(_VibeShieldMiddleware):
         """Uygulamanın yanıtını parça parça iletir (SSE ve sonsuz üreteçler tek blokta toplanmaz)."""
         options = self.options
         buffered: List[bytes] = []
+        buffered_size = 0
         sent_any = False
         try:
             for chunk in response_iterable:
                 if state["buffering"]:
                     buffered.append(chunk)
+                    buffered_size += len(chunk)
+                    if buffered_size + sum(map(len, state["written"])) > options.crypto_max_response_bytes:
+                        # Sınırı aşan (ya da bitmeyen) yanıt belleğe alınmaz: çözülmeden akmaya devam eder.
+                        oversized_response(options)
+                        state["buffering"] = False
+                        state["forwarded"] = True
+                        state["write"] = start_response(state["status"], state["headers"])
+                        capture.abandon()
+                        sent_any = True
+                        yield b"".join(state["written"]) + b"".join(buffered)
+                        buffered = []
                 else:
                     capture.add(chunk)
                     sent_any = sent_any or bool(chunk)
