@@ -6,7 +6,14 @@ from pathlib import Path
 import pytest
 
 from vibeshield.core.ai.prompt_normalizer import normalize_prompt
-from vibeshield.core.ai.prompt_rules import PROMPT_DELIMITER_RULES, PROMPT_LEAK_INDICATORS, PROMPT_SHIELD_RULES, PROMPT_TYPO_WORDS
+from vibeshield.core.ai.prompt_rules import (
+    PROMPT_DELIMITER_RULES,
+    PROMPT_GLUED_TAIL_EXCLUDE,
+    PROMPT_LEAK_INDICATORS,
+    PROMPT_SHIELD_RULES,
+    PROMPT_TYPO_KEEP,
+    PROMPT_TYPO_WORDS,
+)
 from vibeshield.core.ai.prompt_unicode_tables import PROMPT_UNICODE_TABLES
 from vibeshield.core.ai.prompt_shield import (
     DEFAULT_PROMPT_FIELDS,
@@ -55,6 +62,8 @@ def test_rule_table_matches_shared_vectors():
     assert _dump(PROMPT_LEAK_INDICATORS) == RULE_VECTORS["leakIndicators"]
     assert _dump(PROMPT_DELIMITER_RULES) == RULE_VECTORS["delimiters"]
     assert list(PROMPT_TYPO_WORDS) == RULE_VECTORS["typoWords"]
+    assert sorted(PROMPT_TYPO_KEEP) == sorted(RULE_VECTORS["typoKeep"])
+    assert sorted(PROMPT_GLUED_TAIL_EXCLUDE) == sorted(RULE_VECTORS["gluedTailExclude"])
 
 
 def test_d5_d6_unicode_tables_match_shared_vectors():

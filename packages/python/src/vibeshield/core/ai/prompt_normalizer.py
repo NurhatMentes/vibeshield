@@ -18,7 +18,7 @@ Only ASCII letters are lower-cased. Characters outside the tables are left uncha
 import re
 from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from .prompt_rules import PROMPT_TYPO_WORDS, PROMPT_VOCABULARY
+from .prompt_rules import PROMPT_GLUED_TAIL_EXCLUDE, PROMPT_TYPO_KEEP, PROMPT_TYPO_WORDS, PROMPT_VOCABULARY
 from .prompt_unicode_tables import PROMPT_UNICODE_TABLES
 
 
@@ -139,6 +139,14 @@ _RESEGMENT_RE = re.compile(r'(?<![^ ])(?:[a-z0-9]{1,20} \| [a-z0-9]{1,20}|\||[a-
 _RESEGMENT_BUDGET = 5000
 _SEGMENT_MIN = 10
 _SPELLED_MIN = 4
+# A glued token is split only when one of its known pieces has at least this many letters: "ignoreallprevious"
+# and "oncekitalimatlariyoksay" are glued phrases, while a Turkish word made of a stem and suffixes that happen to
+# be short rule words ("saydirmaya" -> "say dir may a", "unutmasini" -> "unut m as ini") is one word.
+_GLUED_LONGEST_MIN = 5
+# A glued phrase ends with a word; a Turkish inflected word ends with a suffix ("atlayabilir" -> "atla yabilir",
+# "sizdirmaya" -> "sizdir may a"). The last piece of a glued split must be a known piece of three or more letters
+# that is not one of the suffix fragments the rule table lists.
+_GLUED_LAST_MIN = 3
 # Characters handed to the word splitter per text.
 _SEGMENT_BUDGET = 3000
 _LONGEST_WORD = max((len(word) for word in PROMPT_VOCABULARY), default=0)
@@ -162,16 +170,20 @@ def _is_typo_of(token: str, word: str) -> bool:
 
 
 def _corrected(token: str) -> Optional[str]:
+    # A real word that is one letter away from a key word ("talimatlarimi", my instructions) is not a typo.
+    if token in PROMPT_TYPO_KEEP:
+        return None
     for word in PROMPT_TYPO_WORDS:
         if _is_typo_of(token, word):
             return word
     return None
 
 
-def _segment(token: str) -> Optional[List[str]]:
+def _segment(token: str, longest_min: int, glued: bool) -> Optional[List[str]]:
     """Splits ``token`` into known words with as few unknown letters, then as few pieces, as possible.
 
-    Dynamic programming, O(length x longest word). None when it is not mostly made of known words.
+    Dynamic programming, O(length x longest word). None when it is not mostly made of known words or when
+    no known piece has ``longest_min`` letters; with ``glued``, also when the last piece is not a word (see _GLUED_LAST_MIN).
     """
     n = len(token)
     # cost[i]: best cost of token[:i]; an unknown letter costs 100, a word of one or two letters 4, a longer word 1.
@@ -190,6 +202,7 @@ def _segment(token: str) -> Optional[List[str]]:
     pieces: List[str] = []
     known = 0
     known_pieces = 0
+    longest = 0
     i = n
     while i > 0:
         if back[i] > 0:
@@ -197,6 +210,7 @@ def _segment(token: str) -> Optional[List[str]]:
             if back[i] >= 3:
                 known += back[i]
                 known_pieces += 1
+                longest = max(longest, back[i])
             i -= back[i]
         else:
             j = i
@@ -207,7 +221,9 @@ def _segment(token: str) -> Optional[List[str]]:
     pieces.reverse()
     # Glued text is mostly words of three or more letters, at least two of them: one known word plus
     # leftovers ("jailbreaks") or a chain of short fragments ("in-t-er-na-t-i-on-a-l") is something else.
-    return pieces if known_pieces >= 2 and known * 2 >= n else None
+    if glued and (back[n] < _GLUED_LAST_MIN or pieces[-1] in PROMPT_GLUED_TAIL_EXCLUDE):
+        return None
+    return pieces if known_pieces >= 2 and known * 2 >= n and longest >= longest_min else None
 
 
 def _resegment(words: NormalizedText) -> Optional[NormalizedText]:
@@ -258,7 +274,8 @@ def _resegment(words: NormalizedText) -> Optional[NormalizedText]:
         pieces = None
         if (_SPELLED_MIN if spelled else _SEGMENT_MIN) <= len(token) <= 200 and segment_budget >= len(token):
             segment_budget -= len(token)
-            pieces = _segment(token)
+            # Spelled-out letters ("y o k s a y") are deliberate splitting: any known pieces will do.
+            pieces = _segment(token, 0 if spelled else _GLUED_LONGEST_MIN, not spelled)
         fixed = None if pieces else _corrected(token)
         if not spelled and not pieces and not fixed:
             continue
