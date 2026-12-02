@@ -480,6 +480,22 @@ or `skipAuth` do not count) appears in the route's own code, in every function o
 in a router-level guard (`router.use(requireAuth)`, `app.use('/api/*', jwt())` for paths under that prefix,
 `APIRouter(dependencies=[...])`, `@bp.before_request`).
 
+The same checks (admin path → `auth-admin-route`, state-changing method → `auth-state-changing-route`, user-scoped object by id →
+`auth-object-route`) apply to these forms as well:
+
+| Form | Route | Counts as guarded | Explicitly public |
+|------|-------|-------------------|-------------------|
+| NestJS: methods decorated with `@Get` / `@Post` / `@Put` / `@Patch` / `@Delete` / `@All` / `@Head` / `@Options` in a class decorated with `@Controller(...)` | controller prefix + method path (`@Controller('admin')` + `@Delete('users/:id')` → `admin/users/:id`); a controller class whose name contains `admin` makes every route on it an admin route | `@UseGuards(...)` or `@Roles(...)` on the class or the method, a guard-looking name in the method's decorators, parameters or body (`@CurrentUser()`, `req.user`), or `app.useGlobalGuards(...)` / an `APP_GUARD` provider in the same file | `@Public()`, `@IsPublic()`, `@PublicRoute()`, `@AllowAnonymous()`, `@Anonymous()`, `@SkipAuth()`, `@NoAuth()` on the class or method |
+| Hapi / Fastify route objects: `server.route({ method, path, handler, options })` and `server.route([{...}, ...])` on a router-like name or a name assigned from `Hapi.server(...)` / `new Server(...)`; Fastify's `url` key is read like `path` | `method` (a string, a list, `'*'` = every method, a variable = unknown, treated as state-changing) and `path` | a guard-looking name anywhere in the object (`options: { auth: 'jwt' }`, `pre: [...]`, `onRequest: [fastify.authenticate]`), a guarded `handler` function of the same file, or `server.auth.default(...)` in the same file | `auth: false` (also in `config`) |
+| `module.exports = handler`, `module.exports = (req, res) => ...`, `module.exports = function (req, res) {...}` (serverless functions) | the method is unknown: reported as `auth-state-changing-route` unless the handler only lets `GET` through, as for `export default function handler(req, res)` | a guard-looking name in the handler | — |
+| Flask `app.add_url_rule('/path', endpoint, view_func, methods=[...])` (also `view_func=`, blueprints) | as `@app.route`; without `methods`, a `MethodView` class of the same file (`View.as_view('x')`) adds `POST` when it defines `post` / `put` / `patch` / `delete` | a guard-looking name in the call (`view_func=login_required(v)`), on the blueprint (`@bp.before_request`), or in every definition of the view in the same file | — |
+| Django `path(...)`, `re_path(...)`, `url(...)` inside `urlpatterns = [...]`, `urlpatterns += [...]` or `urlpatterns.append/extend/insert(...)` | the pattern (`^`, `$` and `(?P<name>...)` groups are normalised), prefixed by an inline `include([...])`. With a view defined in the same file (`view`, `View.as_view()`) the view decides whether the route changes state (a `'POST'` / `'PUT'` / `'PATCH'` / `'DELETE'` literal, `@require_POST`, a generic edit view or DRF viewset base, a `post` / `put` / `patch` / `delete` / `create` / `update` / `destroy` method); with a view of another file the path alone decides. `include(...)`, `admin.site.urls` and `router.urls` are mounts, not routes | a guard-looking name in the call (`staff_member_required(views.x)`) or in every definition of the view in the same file: `@login_required`, `@permission_required`, `@staff_member_required`, `@user_passes_test`, `LoginRequiredMixin`, `PermissionRequiredMixin`, `UserPassesTestMixin`, DRF `permission_classes = [IsAuthenticated]` / `[IsAdminUser]` | DRF `AllowAny`, Django `@login_not_required` |
+
+An explicit public marker removes the finding, except on an admin path: `@Public()` on `@Controller('admin')`, `auth: false` on
+`/admin/...` and `AllowAny` on an `admin/` pattern are reported as `auth-admin-route`, because that is exactly the dangerous case.
+A route of a file that shows no authentication at all is reported as `auth-unguarded-route` (Python only) for `add_url_rule`
+like for `@app.route`, and for a Django pattern only when its view is defined in the same file.
+
 **Result.** `{ safe, heuristic: true, complete, findings }`; a finding is `{ rule, line, severity, pattern, suggestion, excerpt }`
 (the same keys in Python). `excerpt` is at most one line and 120 characters (code points), rebuilt from tokens: comments are
 dropped, every string literal is shown as `'…'`, and template text, regex bodies and JSX text are left out. Identifiers and
@@ -584,11 +600,14 @@ used to change them. They include route code and front-end / test HTTP client ca
 
 | Held-out set | Vulnerable snippets reported | ... at `high` / `critical` | Benign snippets reported | ... at `high` / `critical` |
 |--------------|------------------------------|----------------------------|--------------------------|----------------------------|
-| JavaScript / TypeScript | 81 of 100 | 75 of 100 | 14 of 100 | 7 of 100 |
-| Python | 88 of 100 | 80 of 100 | 17 of 100 | 8 of 100 |
+| JavaScript / TypeScript | 83 of 100 | 77 of 100 | 14 of 100 | 7 of 100 |
+| Python | 90 of 100 | 81 of 100 | 17 of 100 | 8 of 100 |
 
 By detector (reported / total, vulnerable then benign): JavaScript RCE 35/40 and 8/35, deserialization 19/25 and 0/20,
-missing auth 27/35 and 6/45; Python RCE 36/40 and 3/35, deserialization 22/25 and 0/20, missing auth 30/35 and 14/45.
+missing auth 29/35 and 6/45; Python RCE 36/40 and 3/35, deserialization 22/25 and 0/20, missing auth 32/35 and 14/45.
+The four vulnerable snippets gained when NestJS, Hapi, Django and `add_url_rule` routes were added to the missing-auth detector
+are in exactly those forms; the `measured` block of the file keeps the counts from when it was committed (81 / 75 and 88 / 80),
+which the suites use as floors.
 
 *Development set* (`test-vectors/static-detectors-dev-corpus.json`): 601 snippets that were written as a held-out set for the first
 version of the rules. The rules were changed afterwards with these results in view, so the numbers below describe code the
@@ -596,8 +615,8 @@ rules have seen and say nothing about unseen code.
 
 | Development set | Vulnerable snippets reported | ... at `high` / `critical` | Benign snippets reported | ... at `high` / `critical` |
 |-----------------|------------------------------|----------------------------|--------------------------|----------------------------|
-| JavaScript / TypeScript | 121 of 150 | 110 of 150 | 27 of 151 | 12 of 151 |
-| Python | 128 of 150 | 113 of 150 | 34 of 150 | 15 of 150 |
+| JavaScript / TypeScript | 122 of 150 | 111 of 150 | 27 of 151 | 12 of 151 |
+| Python | 130 of 150 | 114 of 150 | 34 of 150 | 15 of 150 |
 
 *Library code.* An independent reviewer ran an earlier revision of this branch over 300 files sampled from a `node_modules` tree
 and 300 from a Python `site-packages` tree, code that is assumed benign: 14 of 300 JavaScript files were reported (7 at `high` /
@@ -605,6 +624,18 @@ and 300 from a Python `site-packages` tree, code that is assumed benign: 14 of 3
 `globals()` / `locals()`, dynamic `getattr` / `setattr` and the sink names matched without an import were restored. The same
 script on the current rules reports 15 of 300 JavaScript files (14 at `high` / `critical`) and 39 of 300 Python files (31 at
 `high` / `critical`); most of the Python increase is `py-dynamic-attribute`.
+
+*Framework code (missing-auth detector).* When NestJS, Hapi / Fastify route objects, `module.exports` handlers, Django
+`urlpatterns` and `add_url_rule` were added, the detector was run before and after the change over 3 065 TypeScript files of NestJS
+code (the NestJS repository's samples, integration fixtures and packages, three applications built on it), 996 files of Hapi and
+Fastify code (both repositories with their tests, six Hapi plugins and example applications), 8 558 files of a `node_modules` tree,
+4 123 files of Django and twelve Django apps from PyPI, and 332 files of Flask and nine Flask extensions. Newly reported: 82 NestJS
+files, of which 81 are the NestJS repository's own samples and test fixtures that declare `POST` / `DELETE` routes without any
+authentication, and one application controller whose routes are guarded by a custom decorator of another file
+(`@MaintenanceRoute()`); 16 Hapi / Fastify test and example files with unauthenticated `POST` routes (and 4 Fastify test files
+that were already reported gained findings); one Django test URL
+configuration (a `social-login` view, not on the public list); one Flask extension (`flask_debugtoolbar`, its static-file route in
+a file without authentication, `auth-unguarded-route`). No `node_modules` file was newly reported, and no earlier finding was lost.
 
 **Read these numbers as an upper bound on quality.** Both snippet corpora were written by the author of the rules and are small;
 they contain ordinary application code, not code written to evade the scanner. A report on a benign snippet is not always
@@ -657,10 +688,20 @@ real code bases expect fewer detections and more noise than in the tables, as th
   where the value comes from.
 - **Missing-auth detector.** It understands Express-style routers (also Koa, Fastify, Hono shapes), Next.js handlers
   (`export function POST`, `export const POST = ...`, `export { POST }`, and for the pages API `export default function handler`,
-  `export default async (req, res) => ...` and `export default handler`) and Flask / FastAPI decorators only: NestJS decorators,
-  Hapi-style route objects, `module.exports = (req, res) => ...`, Django views and `add_url_rule` are not seen, and neither is a
-  router held in a name that is not conventional and not bound to a framework constructor in the same file.
-  A guard in another file (`router.post('/orders', ordersController.create)`) is invisible, so such routes are reported.
+  `export default async (req, res) => ...` and `export default handler`), NestJS controllers, Hapi / Fastify route objects passed
+  to `.route(...)`, `module.exports` request handlers with exactly the parameters `(req, res)`, Flask / FastAPI decorators, Flask
+  `add_url_rule` and Django `urlpatterns` only (see the table above). Not seen: a router held in a name that is not conventional
+  and not bound to a framework constructor in the same file, route objects that are not passed to `.route(...)` directly
+  (`module.exports = [{ method, path, handler }]`, `server.route(routes)`), `exports.handler = async (event) => ...`, DRF routers
+  (`router.register('admin/users', UserViewSet)`), a NestJS prefix held in a constant or set by `RouterModule`, a Django view
+  wrapped in a call (`csrf_exempt(view)`, judged by its path alone) and a module-level `urlpatterns` built in any other way.
+  A guard in another file (`router.post('/orders', ordersController.create)`) is invisible, so such routes are reported; this
+  includes `app.useGlobalGuards(...)` in `main.ts`, an `APP_GUARD` provider in a module file, `server.auth.default(...)` in a
+  plugin, Django's `LoginRequiredMiddleware`, DRF `DEFAULT_PERMISSION_CLASSES` in the settings, and a custom decorator whose name
+  does not look like a guard (`@MaintenanceRoute()`). A CommonJS controller module (`module.exports = async (req, res) => ...`)
+  is reported even when the router that mounts it has a guard. A Django function view is read as changing state only when it
+  shows it (a method literal, `@require_POST`, ...): a view that deletes on any request is judged like a `GET` route. Hapi
+  `auth: { mode: 'try' }` counts as a guard (the `auth` key looks like one).
   Public endpoints that change state (`POST /api/feedback`) are reported unless a path segment is on the public list (`login`,
   `register`, `webhooks`, `health`, `search`, ...); that same list hides `POST /api/webhooks/deploy`. In JavaScript, `GET` routes are
   only reported for admin paths and for `/<users|orders|invoices|...>/:id`-style paths, so `GET /api/users` returning every user

@@ -133,6 +133,27 @@ export interface AuthHeuristics {
   /** Receiver names that are routers by convention, and name endings that are. */
   conventionalReceivers: string[];
   conventionalReceiverSuffixes: string[];
+  /**
+   * Token sequences that install a guard for every route of the file (`app.useGlobalGuards(`, an `APP_GUARD`
+   * provider, Hapi's `server.auth.default(`). They apply to NestJS controllers and route objects only.
+   */
+  globalGuardSequences: string[][];
+  /** Names that mark a route as public on purpose (`@Public()`, DRF `AllowAny`, Django `login_not_required`). */
+  explicitPublicNames: string[];
+  /** Token sequences inside a route object that mark it public on purpose (Hapi `auth: false`). */
+  explicitPublicSequences: string[][];
+  /** NestJS method decorators that register a route; the method is the lower-cased name. */
+  nestRouteDecorators: string[];
+  /** NestJS decorators that count as a guard by their name alone. */
+  nestGuardDecorators: string[];
+  /** A name assigned from a call to one of these (`Hapi.server(...)`) may register route objects (`server.route({...})`). */
+  routeObjectConstructors: string[];
+  /** Django URL pattern functions read inside `urlpatterns`. */
+  djangoRouteFunctions: string[];
+  /** Method names that make a class-based view (Django, DRF, Flask `MethodView`) change state. */
+  viewStateChangingMethods: string[];
+  /** Names (decorators, generic views, mixins) that make a Django view change state. */
+  djangoStateChangingNames: string[];
 }
 
 export interface StaticDetectorData {
