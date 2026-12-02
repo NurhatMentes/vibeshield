@@ -1104,7 +1104,7 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
     "guardIdentifier": "auth(?!or(?!i[sz]))|permission|ownership|adminonly|(?:require|ensure|verify|assert)(?:role|admin|user|login|loggedin|owner|access|signedin)|(?:is|has|check)(?:role|admin|owner|loggedin|signedin|access)|current(?:user|admin|account|principal|identity)|getserversession|(?:verify|validate|check|decode|require)(?:token|jwt|session|apikey|accesstoken)|(?:login|admin|role|roles|token|jwt|user|staff|superuser|session|apikey)required|serversession|jwt|apikey|bearer|protect|guard|rbac",
     "guardIdentifierByLanguage": {
       "javascript": "^getsession$",
-      "python": "^$"
+      "python": "^(?:staffmemberrequired|userpassestest|userpassestestmixin)$"
     },
     "guardNegation": "^no(?=auth|guard|protect|login|permission|jwt|token)|^(?:skip|public|without|disable|bypass|ignore|optional|allowanon|anonymous)|unprotected|unauthenticated|unguarded|unsecured",
     "guardSequences": [
@@ -1342,6 +1342,93 @@ export const STATIC_DETECTOR_DATA: StaticDetectorData = {
       "_bp",
       "blueprint",
       "app"
+    ],
+    "globalGuardSequences": [
+      [
+        "useGlobalGuards",
+        "("
+      ],
+      [
+        "APP_GUARD"
+      ],
+      [
+        "auth",
+        ".",
+        "default",
+        "("
+      ]
+    ],
+    "explicitPublicNames": [
+      "Public",
+      "IsPublic",
+      "PublicRoute",
+      "AllowAnonymous",
+      "Anonymous",
+      "SkipAuth",
+      "NoAuth",
+      "AllowAny",
+      "login_not_required"
+    ],
+    "explicitPublicSequences": [
+      [
+        "auth",
+        ":",
+        "false"
+      ]
+    ],
+    "nestRouteDecorators": [
+      "Get",
+      "Post",
+      "Put",
+      "Patch",
+      "Delete",
+      "All",
+      "Head",
+      "Options"
+    ],
+    "nestGuardDecorators": [
+      "UseGuards",
+      "Roles"
+    ],
+    "routeObjectConstructors": [
+      "server",
+      "Server"
+    ],
+    "djangoRouteFunctions": [
+      "path",
+      "re_path",
+      "url"
+    ],
+    "viewStateChangingMethods": [
+      "post",
+      "put",
+      "patch",
+      "delete",
+      "create",
+      "update",
+      "partial_update",
+      "destroy"
+    ],
+    "djangoStateChangingNames": [
+      "require_POST",
+      "CreateView",
+      "UpdateView",
+      "DeleteView",
+      "FormView",
+      "BaseCreateView",
+      "BaseUpdateView",
+      "BaseDeleteView",
+      "ModelViewSet",
+      "CreateAPIView",
+      "UpdateAPIView",
+      "DestroyAPIView",
+      "ListCreateAPIView",
+      "RetrieveUpdateAPIView",
+      "RetrieveDestroyAPIView",
+      "RetrieveUpdateDestroyAPIView",
+      "CreateModelMixin",
+      "UpdateModelMixin",
+      "DestroyModelMixin"
     ]
   }
 };

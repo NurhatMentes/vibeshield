@@ -5335,29 +5335,81 @@
    }
   },
   {
-   "name": "blind spot: frameworks whose routes are not understood",
+   "name": "NestJS controller and Hapi route object (a blind spot before these forms were read)",
    "detector": "auth",
    "language": "javascript",
    "code": "@Controller('admin')\nexport class AdminController {\n  @Delete('users/:id')\n  remove(@Param('id') id: string) { return this.users.remove(id); }\n}\nserver.route({ method: 'DELETE', path: '/admin/cache', handler: clearCache });",
-   "expect": [],
+   "expect": [
+    [
+     "auth-admin-route",
+     3
+    ],
+    [
+     "auth-admin-route",
+     6
+    ]
+   ],
    "result": {
-    "safe": true,
+    "safe": false,
     "heuristic": true,
     "complete": true,
-    "findings": []
+    "findings": [
+     {
+      "rule": "auth-admin-route",
+      "line": 3,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "@Delete('…')"
+     },
+     {
+      "rule": "auth-admin-route",
+      "line": 6,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "server.route({ method: '…', path: '…', handler: clearCache });"
+     }
+    ]
    }
   },
   {
-   "name": "blind spot: Django views and add_url_rule",
+   "name": "Django urlpatterns and add_url_rule (a blind spot before these forms were read)",
    "detector": "auth",
    "language": "python",
    "code": "def delete_user(request, user_id):\n    User.objects.get(pk=user_id).delete()\n\nurlpatterns = [path('users/<int:user_id>/delete/', delete_user)]\napp.add_url_rule('/admin/users/<int:uid>/delete', view_func=delete_user, methods=['POST'])",
-   "expect": [],
+   "expect": [
+    [
+     "auth-object-route",
+     4
+    ],
+    [
+     "auth-admin-route",
+     5
+    ]
+   ],
    "result": {
-    "safe": true,
+    "safe": false,
     "heuristic": true,
     "complete": true,
-    "findings": []
+    "findings": [
+     {
+      "rule": "auth-object-route",
+      "line": 4,
+      "severity": "warning",
+      "pattern": "Route reading a user-scoped object by id without a visible authentication or ownership check",
+      "suggestion": "Authenticate the caller and compare it with the owner of the object (requireOwnership / @require_ownership).",
+      "excerpt": "urlpatterns = [path('…', delete_user)]"
+     },
+     {
+      "rule": "auth-admin-route",
+      "line": 5,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "app.add_url_rule('…', view_func=delete_user, methods=['…'])"
+     }
+    ]
    }
   },
   {
@@ -8820,6 +8872,906 @@
     "heuristic": true,
     "complete": true,
     "findings": []
+   }
+  },
+  {
+   "name": "NestJS: admin controller without a guard",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "@Controller('admin')\nexport class AdminController {\n  @Get('users')\n  list() { return this.users.findAll(); }\n\n  @Delete('users/:id')\n  remove(@Param('id') id: string) { return this.users.remove(id); }\n}",
+   "expect": [
+    [
+     "auth-admin-route",
+     3
+    ],
+    [
+     "auth-admin-route",
+     6
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-admin-route",
+      "line": 3,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "@Get('…')"
+     },
+     {
+      "rule": "auth-admin-route",
+      "line": 6,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "@Delete('…')"
+     }
+    ]
+   }
+  },
+  {
+   "name": "NestJS: state-changing and object routes; a list GET is clean",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "@Controller('orders')\nexport class OrdersController {\n  @Post()\n  create(@Body() dto: CreateOrderDto) { return this.orders.create(dto); }\n\n  @Get(':id')\n  findOne(@Param('id') id: string) { return this.orders.findOne(id); }\n\n  @Get()\n  findAll() { return this.orders.findAll(); }\n}",
+   "expect": [
+    [
+     "auth-state-changing-route",
+     3
+    ],
+    [
+     "auth-object-route",
+     6
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-state-changing-route",
+      "line": 3,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "@Post()"
+     },
+     {
+      "rule": "auth-object-route",
+      "line": 6,
+      "severity": "warning",
+      "pattern": "Route reading a user-scoped object by id without a visible authentication or ownership check",
+      "suggestion": "Authenticate the caller and compare it with the owner of the object (requireOwnership / @require_ownership).",
+      "excerpt": "@Get('…')"
+     }
+    ]
+   }
+  },
+  {
+   "name": "NestJS: @UseGuards on the class or the method and @Roles count as guards",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "@UseGuards(JwtAuthGuard)\n@Controller('admin')\nexport class AdminController {\n  @Delete('users/:id')\n  remove(@Param('id') id: string) { return this.users.remove(id); }\n}\n\n@Controller('orders')\nexport class OrdersController {\n  @UseGuards(AuthGuard('jwt'))\n  @Post()\n  create(@Body() dto: CreateOrderDto) { return this.orders.create(dto); }\n\n  @Roles('admin')\n  @Patch(':id')\n  update(@Param('id') id: string, @Body() dto: UpdateOrderDto) { return this.orders.update(id, dto); }\n}",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "NestJS: an APP_GUARD provider in the same file guards every route",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "@Controller('admin')\nexport class AdminController {\n  @Post('reindex')\n  reindex() { return this.search.reindex(); }\n}\n\n@Module({\n  controllers: [AdminController],\n  providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }],\n})\nexport class AppModule {}",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "NestJS: @Public() opts out of a global guard, which is still reported on an admin path",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "@Controller('orders')\nexport class OrdersController {\n  @Public()\n  @Post('quote')\n  quote(@Body() dto: QuoteDto) { return this.pricing.quote(dto); }\n}\n\n@Controller('admin')\nexport class AdminController {\n  @Public()\n  @Delete('cache')\n  clear() { return this.cache.reset(); }\n}\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  app.useGlobalGuards(new JwtAuthGuard(app.get(Reflector)));\n}",
+   "expect": [
+    [
+     "auth-admin-route",
+     11
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-admin-route",
+      "line": 11,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "@Delete('…')"
+     }
+    ]
+   }
+  },
+  {
+   "name": "NestJS: a guard in the method body or a current-user parameter",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "@Controller('orders')\nexport class OrdersController {\n  @Post()\n  create(@CurrentUser() user: User, @Body() dto: CreateOrderDto) { return this.orders.create(user, dto); }\n\n  @Delete(':id')\n  remove(@Req() req: Request, @Param('id') id: string) {\n    if (!req.user) throw new ForbiddenException();\n    return this.orders.remove(id);\n  }\n}",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "NestJS: prefix from an options object; the body after a return-type literal is read",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "@Controller({ path: 'admin/reports', version: '1' })\nexport class ReportsController {\n  @Post()\n  async generate(): Promise<{ id: string }> {\n    return this.reports.generate();\n  }\n}\n\n@Controller('payments')\nexport class PaymentsController {\n  @Post('refund')\n  async refund(@Body() dto: RefundDto): Promise<{ ok: boolean }> {\n    await this.authz.assertCanRefund(dto);\n    return { ok: true };\n  }\n}",
+   "expect": [
+    [
+     "auth-admin-route",
+     3
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-admin-route",
+      "line": 3,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "@Post()"
+     }
+    ]
+   }
+  },
+  {
+   "name": "NestJS look-alikes: route decorators on classes that are not controllers",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "@Injectable()\nexport class CacheService {\n  @Get('admin/keys')\n  keys() { return []; }\n}\n\nclass Mapper {\n  @Delete() remove() {}\n}\n\nconst meta = { class: 'x' };\n@Get('admin')\nfunction notAMethod() {}",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "Hapi: route objects without auth",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "server.route({ method: 'DELETE', path: '/admin/cache', handler: clearCache });\nserver.route({\n  method: 'POST',\n  path: '/orders',\n  handler: async (request, h) => createOrder(request.payload)\n});\nserver.route({ method: 'GET', path: '/users/{id}', handler: getUser });\nserver.route({ method: 'GET', path: '/products', handler: listProducts });",
+   "expect": [
+    [
+     "auth-admin-route",
+     1
+    ],
+    [
+     "auth-state-changing-route",
+     2
+    ],
+    [
+     "auth-object-route",
+     7
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-admin-route",
+      "line": 1,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "server.route({ method: '…', path: '…', handler: clearCache });"
+     },
+     {
+      "rule": "auth-state-changing-route",
+      "line": 2,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "server.route({"
+     },
+     {
+      "rule": "auth-object-route",
+      "line": 7,
+      "severity": "warning",
+      "pattern": "Route reading a user-scoped object by id without a visible authentication or ownership check",
+      "suggestion": "Authenticate the caller and compare it with the owner of the object (requireOwnership / @require_ownership).",
+      "excerpt": "server.route({ method: '…', path: '…', handler: getUser });"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Hapi: an array of route objects, method lists and the wildcard method",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "server.route([\n  { method: 'GET', path: '/health', handler: () => 'ok' },\n  { method: ['PUT', 'PATCH'], path: '/profiles/{profileId}', handler: updateProfile },\n  { method: '*', path: '/admin/{p*}', handler: proxyAdmin }\n]);",
+   "expect": [
+    [
+     "auth-state-changing-route",
+     3
+    ],
+    [
+     "auth-admin-route",
+     4
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-state-changing-route",
+      "line": 3,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "{ method: ['…', '…'], path: '…', handler: updateProfile },"
+     },
+     {
+      "rule": "auth-admin-route",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "{ method: '…', path: '…', handler: proxyAdmin }"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Hapi: route-level auth and a guarded handler of the same file",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "server.route({ method: 'POST', path: '/orders', options: { auth: 'jwt' }, handler: createOrder });\nserver.route({ method: 'DELETE', path: '/orders/{id}', handler: removeOrder });\nfunction removeOrder(request, h) {\n  if (!request.auth.isAuthenticated) return h.response().code(401);\n  return orders.remove(request.params.id);\n}",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "Hapi: a default strategy guards every route; auth: false opts out and is reported on an admin path",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "server.auth.strategy('session', 'cookie', options);\nserver.auth.default('session');\nserver.route({ method: 'POST', path: '/orders', handler: createOrder });\nserver.route({ method: 'POST', path: '/feedback', options: { auth: false }, handler: saveFeedback });\nserver.route({ method: 'DELETE', path: '/admin/users/{id}', options: { auth: false }, handler: removeUser });",
+   "expect": [
+    [
+     "auth-admin-route",
+     5
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-admin-route",
+      "line": 5,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "server.route({ method: '…', path: '…', options: { auth: false }, handler: removeUser });"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Hapi: auth: false without a default strategy is an explicit public route",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "server.route({ method: 'POST', path: '/feedback', options: { auth: false }, handler: saveFeedback });\nserver.route({ method: 'POST', path: '/admin/feedback', config: { auth: false }, handler: saveFeedback });",
+   "expect": [
+    [
+     "auth-admin-route",
+     2
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-admin-route",
+      "line": 2,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "server.route({ method: '…', path: '…', config: { auth: false }, handler: saveFeedback });"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Route objects: a server from Hapi.server() and Fastify's url key",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "const api = Hapi.server({ port: 3000 });\napi.route({ method: 'PUT', path: '/settings', handler: saveSettings });\nfastify.route({ method: 'POST', url: '/orders', preHandler: fastify.auth([fastify.verifyJWT]), handler: create });\nfastify.route({ method: 'DELETE', url: '/orders/:id', handler: remove });",
+   "expect": [
+    [
+     "auth-state-changing-route",
+     2
+    ],
+    [
+     "auth-state-changing-route",
+     4
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-state-changing-route",
+      "line": 2,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "api.route({ method: '…', path: '…', handler: saveSettings });"
+     },
+     {
+      "rule": "auth-state-changing-route",
+      "line": 4,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "fastify.route({ method: '…', url: '…', handler: remove });"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Route-object look-alikes: route() of unrelated objects, objects without method or path, a variable",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "const map = new Map();\nmap.route({ from: 'a', to: 'b' });\nrouter.route({ origin: start, destination: end });\ndirections.route({ method: 'DRIVING', path: '/admin' });\nserver.route(routes);\nserver.route({ method: 'POST', handler: noPath });",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "module.exports of a (req, res) handler: the method is unknown, so it may change state",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "module.exports = async (req, res) => {\n  await db.orders.insert(req.body);\n  res.status(201).end();\n};",
+   "expect": [
+    [
+     "auth-state-changing-route",
+     1
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-state-changing-route",
+      "line": 1,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "module.exports = async (req, res) => {"
+     }
+    ]
+   }
+  },
+  {
+   "name": "module.exports of a named handler of the same file",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "function handler(req, res) {\n  res.json(stats());\n}\nmodule.exports = handler;",
+   "expect": [
+    [
+     "auth-state-changing-route",
+     4
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-state-changing-route",
+      "line": 4,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "module.exports = handler;"
+     }
+    ]
+   }
+  },
+  {
+   "name": "module.exports handlers that only allow GET or check a session",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "module.exports = function (req, res) {\n  if (req.method !== 'GET') return res.status(405).end();\n  res.json(listProducts());\n};\nmodule.exports = async function handler(req, res) {\n  const session = await getServerSession(req, res, authOptions);\n  if (!session) return res.status(401).end();\n  await db.posts.create(req.body);\n};",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "module.exports look-alikes: a router, an object, middleware with next, a property",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "const router = express.Router();\nmodule.exports = router;\nmodule.exports = { handler };\nmodule.exports = (req, res, next) => { console.log(req.url); next(); };\nmodule.exports.helper = (req, res) => res.end();\nexports.handler = async (event) => ({ statusCode: 200 });",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "module.exports look-alikes: helpers that take more than (req, res)",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "function finalhandler(req, res, options) {\n  return function (err) { res.statusCode = 500; res.end(); };\n}\nmodule.exports = finalhandler;\nmodule.exports = async (request, response, config = {}, methods = {}) => {\n  await methods.createReadStream(config.public);\n};",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "Django urlpatterns with views in another file: the path alone decides",
+   "detector": "auth",
+   "language": "python",
+   "code": "from django.urls import path, re_path, include\nfrom django.contrib import admin\nfrom . import views\n\nurlpatterns = [\n    path('admin/', admin.site.urls),\n    path('admin/stats/', views.stats),\n    path('users/<int:pk>/', views.user_detail),\n    re_path(r'^admin/users/(?P<user_id>[0-9]+)/delete/$', views.delete_user),\n    path('api/', include('api.urls')),\n    path('', views.home),\n]",
+   "expect": [
+    [
+     "auth-admin-route",
+     7
+    ],
+    [
+     "auth-object-route",
+     8
+    ],
+    [
+     "auth-admin-route",
+     9
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-admin-route",
+      "line": 7,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "path('…', views.stats),"
+     },
+     {
+      "rule": "auth-object-route",
+      "line": 8,
+      "severity": "warning",
+      "pattern": "Route reading a user-scoped object by id without a visible authentication or ownership check",
+      "suggestion": "Authenticate the caller and compare it with the owner of the object (requireOwnership / @require_ownership).",
+      "excerpt": "path('…', views.user_detail),"
+     },
+     {
+      "rule": "auth-admin-route",
+      "line": 9,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "re_path( '…', views.delete_user),"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Django function views of the same file",
+   "detector": "auth",
+   "language": "python",
+   "code": "from django.http import JsonResponse\nfrom django.urls import path\n\ndef delete_order(request, order_id):\n    if request.method == 'POST':\n        Order.objects.filter(pk=order_id).delete()\n    return JsonResponse({'ok': True})\n\ndef order_list(request):\n    return JsonResponse(list(Order.objects.values()))\n\nurlpatterns = [\n    path('orders/<int:order_id>/delete/', delete_order),\n    path('orders/', order_list),\n]",
+   "expect": [
+    [
+     "auth-state-changing-route",
+     13
+    ],
+    [
+     "auth-unguarded-route",
+     14
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-state-changing-route",
+      "line": 13,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "path('…', delete_order),"
+     },
+     {
+      "rule": "auth-unguarded-route",
+      "line": 14,
+      "severity": "warning",
+      "pattern": "Read-only route in a file that shows no authentication at all",
+      "suggestion": "Confirm that every route of this file is meant to be public, or add an authentication check (@require_auth).",
+      "excerpt": "path('…', order_list),"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Django decorators, mixins and a guard at the call site",
+   "detector": "auth",
+   "language": "python",
+   "code": "@login_required\ndef delete_order(request, order_id):\n    if request.method == 'POST':\n        Order.objects.filter(pk=order_id).delete()\n\n@staff_member_required\ndef admin_stats(request):\n    return render(request, 'stats.html')\n\n@user_passes_test(lambda u: u.is_superuser)\ndef admin_purge(request):\n    Cache.purge()\n\nclass OrderDeleteView(UserPassesTestMixin, DeleteView):\n    model = Order\n    def test_func(self):\n        return check_staff(self)\n\n@permission_required('orders.change_order')\ndef edit_order(request, pk):\n    if request.method == 'POST':\n        save(request.POST)\n\nclass AdminDashboard(LoginRequiredMixin, TemplateView):\n    template_name = 'dash.html'\n\nurlpatterns = [\n    path('orders/<int:order_id>/delete/', delete_order),\n    path('admin/stats/', admin_stats),\n    path('admin/purge/', admin_purge),\n    path('orders/<int:pk>/remove/', OrderDeleteView.as_view()),\n    path('orders/<int:pk>/edit/', edit_order),\n    path('admin/', AdminDashboard.as_view()),\n    path('admin/export/', staff_member_required(views.export)),\n]",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "Django class-based views and DRF permission classes; AllowAny is reported on an admin path",
+   "detector": "auth",
+   "language": "python",
+   "code": "from rest_framework import viewsets, permissions\nfrom rest_framework.views import APIView\n\nclass InvoiceViewSet(viewsets.ModelViewSet):\n    queryset = Invoice.objects.all()\n\nclass ReportView(APIView):\n    permission_classes = [permissions.IsAdminUser]\n    def post(self, request):\n        return Response(build_report())\n\nclass QuoteView(APIView):\n    permission_classes = [permissions.AllowAny]\n    def post(self, request):\n        return Response(quote(request.data))\n\nclass AdminPingView(APIView):\n    permission_classes = [AllowAny]\n    def delete(self, request):\n        return Response(flush())\n\nclass HomeView(TemplateView):\n    template_name = 'home.html'\n\nurlpatterns = [\n    path('invoices/', InvoiceViewSet.as_view({'get': 'list', 'post': 'create'})),\n    path('reports/', ReportView.as_view()),\n    path('quotes/', QuoteView.as_view()),\n    path('admin/ping/', AdminPingView.as_view()),\n    path('', HomeView.as_view()),\n]",
+   "expect": [
+    [
+     "auth-state-changing-route",
+     26
+    ],
+    [
+     "auth-admin-route",
+     29
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-state-changing-route",
+      "line": 26,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "path('…', InvoiceViewSet.as_view({'…': '…', '…': '…'})),"
+     },
+     {
+      "rule": "auth-admin-route",
+      "line": 29,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "path('…', AdminPingView.as_view()),"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Django login_not_required is an explicit public marker",
+   "detector": "auth",
+   "language": "python",
+   "code": "from django.contrib.auth.decorators import login_not_required\n\n@login_not_required\ndef feedback(request):\n    if request.method == 'POST':\n        Feedback.objects.create(text=request.POST['text'])\n\n@login_not_required\ndef admin_reset(request):\n    if request.method == 'POST':\n        reset_everything()\n\nurlpatterns = [path('feedback/', feedback), path('admin/reset/', admin_reset)]",
+   "expect": [
+    [
+     "auth-admin-route",
+     13
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-admin-route",
+      "line": 13,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "urlpatterns = [path('…', feedback), path('…', admin_reset)]"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Django: an inline include() adds its prefix; urlpatterns += and append are read",
+   "detector": "auth",
+   "language": "python",
+   "code": "urlpatterns = [\n    path('admin/tools/', include([\n        path('flush/', flush_cache),\n        path('users/<int:pk>/', user_info),\n    ])),\n]\nurlpatterns += [path('orders/<int:order_id>/', order_detail)]\nurlpatterns.append(url(r'^admin/backup/$', backup))",
+   "expect": [
+    [
+     "auth-admin-route",
+     3
+    ],
+    [
+     "auth-admin-route",
+     4
+    ],
+    [
+     "auth-object-route",
+     7
+    ],
+    [
+     "auth-admin-route",
+     8
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-admin-route",
+      "line": 3,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "path('…', flush_cache),"
+     },
+     {
+      "rule": "auth-admin-route",
+      "line": 4,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "path('…', user_info),"
+     },
+     {
+      "rule": "auth-object-route",
+      "line": 7,
+      "severity": "warning",
+      "pattern": "Route reading a user-scoped object by id without a visible authentication or ownership check",
+      "suggestion": "Authenticate the caller and compare it with the owner of the object (requireOwnership / @require_ownership).",
+      "excerpt": "urlpatterns += [path('…', order_detail)]"
+     },
+     {
+      "rule": "auth-admin-route",
+      "line": 8,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "urlpatterns.append(url( '…', backup))"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Django look-alikes: path() and url() outside urlpatterns, other list names",
+   "detector": "auth",
+   "language": "python",
+   "code": "import os\np = path('admin/delete/', view)\nurl('admin/users/<int:pk>/delete/', delete_user)\npatterns = [path('admin/', admin_view)]\nurlpatterns = [x for x in routes]\nsite_path = os.path.join(BASE, 'admin')",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "Flask add_url_rule follows the route decorator logic",
+   "detector": "auth",
+   "language": "python",
+   "code": "from flask import Flask\nfrom flask.views import MethodView\n\napp = Flask(__name__)\n\ndef delete_user(user_id):\n    User.query.filter_by(id=user_id).delete()\n\nclass OrderAPI(MethodView):\n    def get(self, order_id):\n        return Order.query.get(order_id).to_dict()\n    def post(self):\n        return create_order(request.json)\n\napp.add_url_rule('/admin/users/<int:user_id>/delete', view_func=delete_user, methods=['POST'])\napp.add_url_rule('/orders', view_func=OrderAPI.as_view('orders'))\napp.add_url_rule('/users/<int:user_id>', 'user', show_user)\napp.add_url_rule('/about', 'about', about)",
+   "expect": [
+    [
+     "auth-admin-route",
+     15
+    ],
+    [
+     "auth-state-changing-route",
+     16
+    ],
+    [
+     "auth-object-route",
+     17
+    ],
+    [
+     "auth-unguarded-route",
+     18
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-admin-route",
+      "line": 15,
+      "severity": "critical",
+      "pattern": "Admin route without a visible authentication or role check",
+      "suggestion": "Put an authentication and role guard on the route (requireRole(['admin']) / @require_role(['admin'])).",
+      "excerpt": "app.add_url_rule('…', view_func=delete_user, methods=['…'])"
+     },
+     {
+      "rule": "auth-state-changing-route",
+      "line": 16,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "app.add_url_rule('…', view_func=OrderAPI.as_view('…'))"
+     },
+     {
+      "rule": "auth-object-route",
+      "line": 17,
+      "severity": "warning",
+      "pattern": "Route reading a user-scoped object by id without a visible authentication or ownership check",
+      "suggestion": "Authenticate the caller and compare it with the owner of the object (requireOwnership / @require_ownership).",
+      "excerpt": "app.add_url_rule('…', '…', show_user)"
+     },
+     {
+      "rule": "auth-unguarded-route",
+      "line": 18,
+      "severity": "warning",
+      "pattern": "Read-only route in a file that shows no authentication at all",
+      "suggestion": "Confirm that every route of this file is meant to be public, or add an authentication check (@require_auth).",
+      "excerpt": "app.add_url_rule('…', '…', about)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Flask add_url_rule with a guarded blueprint, a wrapped view and a decorated view",
+   "detector": "auth",
+   "language": "python",
+   "code": "from flask_login import login_required\n\nadmin_bp = Blueprint('admin', __name__)\n\n@admin_bp.before_request\n@login_required\ndef require_login():\n    pass\n\nadmin_bp.add_url_rule('/users/<int:uid>/delete', view_func=delete_user, methods=['POST'])\napp.add_url_rule('/orders', view_func=login_required(create_order), methods=['POST'])\n\n@login_required\ndef update_profile():\n    save(request.form)\n\napp.add_url_rule('/profile', view_func=update_profile, methods=['POST'])\nbp.add_url_rule('/settings', 'settings', save_settings, methods=['POST'])",
+   "expect": [
+    [
+     "auth-state-changing-route",
+     18
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-state-changing-route",
+      "line": 18,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "bp.add_url_rule('…', '…', save_settings, methods=['…'])"
+     }
+    ]
+   }
+  },
+  {
+   "name": "add_url_rule look-alikes: a receiver that is not a router, a rule held in a variable",
+   "detector": "auth",
+   "language": "python",
+   "code": "registry.add_url_rule('/admin/flush', view_func=flush, methods=['POST'])\napp.add_url_rule(rule, view_func=view, methods=['POST'])",
+   "expect": [],
+   "result": {
+    "safe": true,
+    "heuristic": true,
+    "complete": true,
+    "findings": []
+   }
+  },
+  {
+   "name": "blind spot: guards installed in another file or by a custom decorator, route lists outside server.route()",
+   "detector": "auth",
+   "language": "javascript",
+   "code": "@Controller('orders')\nexport class OrdersController {\n  @MaintenanceRoute()\n  @Post()\n  create(@Body() dto: Dto) { return this.orders.create(dto); }\n}\nserver.route({ method: 'POST', path: '/orders', options: { auth: { mode: 'try' } }, handler: create });\nmodule.exports = [{ method: 'DELETE', path: '/admin/cache', handler: clearCache }];\nexports.handler = async (event) => ({ statusCode: 200 });",
+   "expect": [
+    [
+     "auth-state-changing-route",
+     4
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-state-changing-route",
+      "line": 4,
+      "severity": "high",
+      "pattern": "POST/PUT/PATCH/DELETE handler without a visible authentication check",
+      "suggestion": "Authenticate the caller before changing state (requireAuth / @require_auth), or confirm the endpoint is meant to be public.",
+      "excerpt": "@Post()"
+     }
+    ]
+   }
+  },
+  {
+   "name": "blind spot: Django DRF routers, wrapped views and views that change state without a method check",
+   "detector": "auth",
+   "language": "python",
+   "code": "from rest_framework.routers import DefaultRouter\n\nrouter = DefaultRouter()\nrouter.register(r'admin/users', UserViewSet)\n\ndef purge(request):\n    Cache.objects.all().delete()\n\nurlpatterns = [\n    path('api/', include(router.urls)),\n    path('orders/<int:pk>/purge/', csrf_exempt(purge)),\n    path('cache/purge/', purge),\n]",
+   "expect": [
+    [
+     "auth-object-route",
+     11
+    ],
+    [
+     "auth-unguarded-route",
+     12
+    ]
+   ],
+   "result": {
+    "safe": false,
+    "heuristic": true,
+    "complete": true,
+    "findings": [
+     {
+      "rule": "auth-object-route",
+      "line": 11,
+      "severity": "warning",
+      "pattern": "Route reading a user-scoped object by id without a visible authentication or ownership check",
+      "suggestion": "Authenticate the caller and compare it with the owner of the object (requireOwnership / @require_ownership).",
+      "excerpt": "path('…', csrf_exempt(purge)),"
+     },
+     {
+      "rule": "auth-unguarded-route",
+      "line": 12,
+      "severity": "warning",
+      "pattern": "Read-only route in a file that shows no authentication at all",
+      "suggestion": "Confirm that every route of this file is meant to be public, or add an authentication check (@require_auth).",
+      "excerpt": "path('…', purge),"
+     }
+    ]
    }
   },
   {
