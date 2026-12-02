@@ -426,6 +426,17 @@ def _hostile(size: int):
         ("nested multi-line templates", "`\n${" * (size // 6) + "}`" * (size // 6)),
         ("stray backticks around calls", _fill("a[0] /`/\neval(x)\n", size)),
         ("template text with quotes and comments", "`\n" + _fill("x('/* \"\n", size)[:size - 4] + "`"),
+        ("NestJS controllers", _fill("@Controller('admin') class A { @Delete(':id') @UseGuards(G) x(@Param('id') id) { return 1; } }\n", size)),
+        ("decorated class keywords", _fill("@Controller() class ", size)),
+        ("controller members without bodies", "@Controller('admin') class A {\n" + _fill("@Get() x\n", size)[:max(0, size - 40)] + "}"),
+        ("route objects", _fill("server.route({ method: ['PUT', 'POST'], path: '/admin/{id}', options: { auth: false }, handler: h });\n", size)),
+        ("nested route objects", "server.route({ method: 'POST', path: '/admin', options: " + "{ a: " * (size // 10) + "1" + " }" * (size // 10) + " });"),
+        ("nested route registrations", "server.route({ method: 'POST', path: '/admin', handler: " * (size // 64) + "h" + " })" * (size // 64)),
+        ("module.exports handlers", _fill("module.exports = (req, res) => save(req,\n", size)),
+        ("urlpatterns", "urlpatterns = [\n" + _fill("    path('admin/users/<int:pk>/', view),\n", size)[:max(0, size - 20)] + "]"),
+        ("nested includes", "urlpatterns = [" + "path('admin/', include([" * (size // 32) + "path('x/', v)" + "]))" * (size // 32) + "]"),
+        ("add_url_rule calls", _fill("app.add_url_rule('/admin/x', 'e', view, methods=['POST'])\n", size)),
+        ("nested add_url_rule calls", "app.add_url_rule('/admin/x', 'e', " * (size // 40) + "v" + ")" * (size // 40)),
     ]
 
 

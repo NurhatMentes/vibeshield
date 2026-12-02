@@ -448,7 +448,18 @@ describe('static detectors: linear time on hostile input', () => {
     ['template text with interpolations', '`\n' + fill('${a}\n').slice(0, size - 4) + '`'],
     ['nested multi-line templates', '`\n${'.repeat(Math.floor(size / 6)) + '}`'.repeat(Math.floor(size / 6))],
     ['stray backticks around calls', fill('a[0] /`/\neval(x)\n')],
-    ['template text with quotes and comments', '`\n' + fill("x('/* \"\n").slice(0, size - 4) + '`']
+    ['template text with quotes and comments', '`\n' + fill("x('/* \"\n").slice(0, size - 4) + '`'],
+    ['NestJS controllers', fill("@Controller('admin') class A { @Delete(':id') @UseGuards(G) x(@Param('id') id) { return 1; } }\n")],
+    ['decorated class keywords', fill('@Controller() class ')],
+    ['controller members without bodies', "@Controller('admin') class A {\n" + fill('@Get() x\n').slice(0, size - 40) + '}'],
+    ['route objects', fill("server.route({ method: ['PUT', 'POST'], path: '/admin/{id}', options: { auth: false }, handler: h });\n")],
+    ['nested route objects', "server.route({ method: 'POST', path: '/admin', options: " + '{ a: '.repeat(size / 10) + '1' + ' }'.repeat(size / 10) + ' });'],
+    ['nested route registrations', "server.route({ method: 'POST', path: '/admin', handler: ".repeat(size / 64) + 'h' + ' })'.repeat(size / 64)],
+    ['module.exports handlers', fill('module.exports = (req, res) => save(req,\n')],
+    ['urlpatterns', 'urlpatterns = [\n' + fill("    path('admin/users/<int:pk>/', view),\n").slice(0, size - 20) + ']'],
+    ['nested includes', 'urlpatterns = [' + "path('admin/', include([".repeat(size / 32) + "path('x/', v)" + ']))'.repeat(size / 32) + ']'],
+    ['add_url_rule calls', fill("app.add_url_rule('/admin/x', 'e', view, methods=['POST'])\n")],
+    ['nested add_url_rule calls', "app.add_url_rule('/admin/x', 'e', ".repeat(size / 40) + 'v' + ')'.repeat(size / 40)]
   ];
 
   it.each(hostile)('%s', (_name, source) => {
