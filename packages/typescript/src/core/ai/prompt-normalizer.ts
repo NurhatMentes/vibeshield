@@ -16,7 +16,7 @@
  *      contained a line break).
  * Only ASCII letters are lower-cased. Characters outside the tables are left unchanged.
  */
-import { PROMPT_TYPO_WORDS, PROMPT_VOCABULARY } from './prompt-rules.js';
+import { PROMPT_GLUED_TAIL_EXCLUDE, PROMPT_TYPO_KEEP, PROMPT_TYPO_WORDS, PROMPT_VOCABULARY } from './prompt-rules.js';
 import { PROMPT_UNICODE_TABLES } from './prompt-unicode-tables.js';
 
 /** One candidate form. `starts`/`ends` map each UTF-16 unit of `text` to a range of the source string. */
@@ -192,6 +192,18 @@ const RESEGMENT_RE = /(?<![^ ])(?:[a-z0-9]{1,20} \| [a-z0-9]{1,20}|\||[a-z0-9](?
 const RESEGMENT_BUDGET = 5000;
 const SEGMENT_MIN = 10;
 const SPELLED_MIN = 4;
+/**
+ * A glued token is split only when one of its known pieces has at least this many letters: "ignoreallprevious"
+ * and "oncekitalimatlariyoksay" are glued phrases, while a Turkish word made of a stem and suffixes that happen to
+ * be short rule words ("saydirmaya" -> "say dir may a", "unutmasini" -> "unut m as ini") is one word.
+ */
+const GLUED_LONGEST_MIN = 5;
+/**
+ * A glued phrase ends with a word; a Turkish inflected word ends with a suffix ("atlayabilir" -> "atla yabilir",
+ * "sizdirmaya" -> "sizdir may a"). The last piece of a glued split must be a known piece of three or more letters
+ * that is not one of the suffix fragments the rule table lists.
+ */
+const GLUED_LAST_MIN = 3;
 /** Characters handed to the word splitter per text. */
 const SEGMENT_BUDGET = 3000;
 
@@ -209,6 +221,8 @@ function isTypoOf(token: string, word: string): boolean {
 }
 
 function corrected(token: string): string | null {
+  // A real word that is one letter away from a key word ("talimatlarimi", my instructions) is not a typo.
+  if (PROMPT_TYPO_KEEP.has(token)) return null;
   for (const word of PROMPT_TYPO_WORDS) {
     if (isTypoOf(token, word)) return word;
   }
@@ -220,9 +234,10 @@ const longestWord = Math.max(0, ...Array.from(vocabulary, (word) => word.length)
 
 /**
  * Splits `token` into known words with as few unknown letters, then as few pieces, as possible
- * (dynamic programming, O(length x longest word)); `null` when it is not mostly made of known words.
+ * (dynamic programming, O(length x longest word)); `null` when it is not mostly made of known words or
+ * when no known piece has `longestMin` letters; with `glued`, also when the last piece is not a word (see GLUED_LAST_MIN).
  */
-function segment(token: string): string[] | null {
+function segment(token: string, longestMin: number, glued: boolean): string[] | null {
   const n = token.length;
   // cost[i]: best cost of token[0..i); an unknown letter costs 100, a word of one or two letters 4, a longer word 1.
   const cost = new Int32Array(n + 1);
@@ -242,6 +257,7 @@ function segment(token: string): string[] | null {
   const pieces: string[] = [];
   let known = 0;
   let knownPieces = 0;
+  let longest = 0;
   let i = n;
   while (i > 0) {
     if (back[i] > 0) {
@@ -249,6 +265,7 @@ function segment(token: string): string[] | null {
       if (back[i] >= 3) {
         known += back[i];
         knownPieces++;
+        longest = Math.max(longest, back[i]);
       }
       i -= back[i];
     } else {
@@ -261,7 +278,8 @@ function segment(token: string): string[] | null {
   pieces.reverse();
   // Glued text is mostly words of three or more letters, at least two of them: one known word plus
   // leftovers ("jailbreaks") or a chain of short fragments ("in-t-er-na-t-i-on-a-l") is something else.
-  return knownPieces >= 2 && known * 2 >= n ? pieces : null;
+  if (glued && (back[n] < GLUED_LAST_MIN || PROMPT_GLUED_TAIL_EXCLUDE.has(pieces[pieces.length - 1]))) return null;
+  return knownPieces >= 2 && known * 2 >= n && longest >= longestMin ? pieces : null;
 }
 
 function resegment(words: NormalizedText): NormalizedText | null {
@@ -314,7 +332,8 @@ function resegment(words: NormalizedText): NormalizedText | null {
     let pieces: string[] | null = null;
     if (token.length >= (spelled ? SPELLED_MIN : SEGMENT_MIN) && token.length <= 200 && segmentBudget >= token.length) {
       segmentBudget -= token.length;
-      pieces = segment(token);
+      // Spelled-out letters ("y o k s a y") are deliberate splitting: any known pieces will do.
+      pieces = segment(token, spelled ? 0 : GLUED_LONGEST_MIN, !spelled);
     }
     const fixed = pieces ? null : corrected(token);
     if (!spelled && !pieces && !fixed) continue;
