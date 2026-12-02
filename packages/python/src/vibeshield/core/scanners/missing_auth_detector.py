@@ -8,9 +8,10 @@ from .scan_context import run_scan
 def detect_missing_auth_middleware(code: str, *, language: Optional[str] = None, max_length: Optional[int] = None) -> Dict[str, Any]:
     """
     Looks for route handlers that show no authentication check: admin routes, POST/PUT/PATCH/DELETE
-    handlers and routes that read a user-scoped object by id. Understands Flask / FastAPI decorators
-    (Python), and Express-style routers and Next.js handler exports (``language="javascript"`` or
-    ``"typescript"``).
+    handlers and routes that read a user-scoped object by id. Understands Flask / FastAPI decorators,
+    Flask ``add_url_rule`` and Django ``urlpatterns`` (Python), and Express-style routers, NestJS
+    controllers, Hapi / Fastify route objects, Next.js handler exports and ``module.exports`` request
+    handlers (``language="javascript"`` or ``"typescript"``).
 
     Experimental heuristic, not a replacement for a SAST tool or code review. "No check" means no
     identifier that looks like a guard (``login_required``, ``current_user``, ``require_auth``,
